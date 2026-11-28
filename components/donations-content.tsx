@@ -3001,7 +3001,7 @@ export function DonationsContent() {
                           </td>
 
                           <td className="py-3 px-4 text-muted-foreground">
-                            {lead.city || "Hrvatska"}
+                            {lead.city ? lead.city : <span className="italic text-muted-foreground/70">—</span>}
                           </td>
 
                           <td className="py-3 px-4">
@@ -4098,7 +4098,7 @@ export function DonationsContent() {
                 </div>
                 <div className="text-muted-foreground">
                   {(donorSentItem?.contact_person || donorLead?.contact_person) ? `Kontakt: ${donorSentItem?.contact_person || donorLead?.contact_person} · ` : ""}
-                  {donorSentItem ? (donorSentItem.oib ? `OIB: ${donorSentItem.oib}` : "Poslani registar") : (donorLead?.city || "Hrvatska")}
+                  {donorSentItem ? (donorSentItem.oib ? `OIB: ${donorSentItem.oib}` : "Poslani registar") : (donorLead?.city || "—")}
                 </div>
                 <div className="font-mono text-[11px] text-primary">
                   {donorSentItem ? (donorSentItem.recipient_email || donorSentItem.email_norm) : donorLead?.email}

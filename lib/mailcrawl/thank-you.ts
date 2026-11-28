@@ -13,6 +13,11 @@ import {
   normalizeOrganizationName,
   type GeminiCallOptions,
 } from '@/lib/mailcrawl/ai'
+import {
+  cleanScrapedContextForAi,
+  sanitizeLeadNameForEmail,
+  validateAiDraft,
+} from '@/lib/mailcrawl/ai-guardrails'
 import { enqueueGeminiRequest } from '@/lib/mailcrawl/gemini-rate-limiter'
 import { createSmtpTransporter } from '@/lib/mailcrawl/mailer'
 import { getCampaignSettings, isOptedOut } from '@/lib/mailcrawl/db'
@@ -130,9 +135,8 @@ export function buildPersonalizedThankYouDraft(ctx: DonorThankYouContext): Thank
   const dateFormatted = ctx.donatedAt ? formatDateDMY(ctx.donatedAt, ctx.donatedAt) : ''
   const meaningfulNote = extractMeaningfulDonationNote(ctx.donationNote)
   const greeting = buildDonorGreeting(ctx)
-  const donorName = String(ctx.name || 'Donator').trim()
+  const donorName = sanitizeLeadNameForEmail(ctx.name || 'Donator')
   const contact = String(ctx.contactPerson || '').trim()
-  const cityMention = ctx.city ? ` (${ctx.city})` : ''
 
   const datePhrase = dateFormatted ? ` evidentiranu dana ${dateFormatted}` : ''
   const purposePhrase = meaningfulNote
@@ -192,8 +196,8 @@ Još jednom Vam iskreno hvala na povjerenju, plemenitosti i podršci našem radu
   const subject = `Iskrena zahvala ${entityWord === 'obrt' ? 'obrtu' : entityWord === 'udruga' ? 'udruzi' : 'tvrtki'} ${donorName} na donaciji za očuvanje baštine`
 
   const opener = contact
-    ? `u ime Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović” najiskrenije zahvaljujemo Vama osobno i ${entityNounInstrumental}${cityMention} na vrijednoj donaciji u iznosu od ${amountFormatted}${datePhrase}${purposePhrase}.`
-    : `u ime Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović” najiskrenije zahvaljujemo ${entityNounInstrumental}${cityMention} na vrijednoj donaciji u iznosu od ${amountFormatted}${datePhrase}${purposePhrase}.`
+    ? `u ime Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović” najiskrenije zahvaljujemo Vama osobno i ${entityNounInstrumental} na vrijednoj donaciji u iznosu od ${amountFormatted}${datePhrase}${purposePhrase}.`
+    : `u ime Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović” najiskrenije zahvaljujemo ${entityNounInstrumental} na vrijednoj donaciji u iznosu od ${amountFormatted}${datePhrase}${purposePhrase}.`
 
   const activityBridge = ctx.activityCategory
     ? ` Posebno cijenimo što uz vlastitu djelatnost (${ctx.activityCategory}) pokazujete istinsku društvenu odgovornost i brigu za očuvanje hrvatske kulturne i obiteljske baštine.`
@@ -225,7 +229,7 @@ async function callGeminiThankYou(
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`
   const makeRequest = (withZeroThinking: boolean) => {
     const generationConfig: Record<string, any> = {
-      temperature: 0.65,
+      temperature: 0.35,
       responseMimeType: 'application/json',
     }
     if (withZeroThinking && /(?:2\.5|3\.|gemini-3|flash)/i.test(cleanModel)) {
@@ -300,29 +304,35 @@ export async function generateAiThankYouDraft(
   const meaningfulNote = extractMeaningfulDonationNote(ctx.donationNote)
   const greeting = buildDonorGreeting(ctx)
 
+  const cleanDonorName = sanitizeLeadNameForEmail(ctx.name)
+  const verifiedActivity = cleanScrapedContextForAi(
+    [ctx.activityCategory, ctx.activitySummary].filter(Boolean).join(' — '),
+    500
+  )
+
   const prompt = `Uloga: Predsjedništvo i tajništvo neprofitne udruge Hrvatsko rodoslovno društvo Pavao Ritter Vitezović.
 Zadatak: Napiši iskren, topao, kulturan i profesionalan e-mail ZAHVALE za već zaprimljenu donaciju (ne tražimo novu uplatu i ne spominjemo uplatnicu niti barkod!).
 
 Podaci o donatoru i uplati:
 - Vrsta donatora: ${memberDonor ? 'Član/ica Društva (dodatna dobrovoljna donacija uz članstvo)' : individual ? 'Fizička osoba / građanin' : getEntityLabelCroatian(ctx.entityType)}
-- Naziv / Ime i prezime donatora: ${ctx.name}
+- Naziv / Ime i prezime donatora: ${cleanDonorName}
 ${ctx.contactPerson ? `- Kontakt osoba: ${ctx.contactPerson}${ctx.contactRole ? ` (${ctx.contactRole})` : ''}` : ''}
-${ctx.city ? `- Mjesto / grad: ${ctx.city}` : ''}
-${ctx.activityCategory || ctx.activitySummary ? `- Djelatnost: ${[ctx.activityCategory, ctx.activitySummary].filter(Boolean).join(' — ').slice(0, 600)}` : ''}
+${verifiedActivity ? `- Djelatnost: ${verifiedActivity}` : ''}
 - Iznos donacije: ${amountFormatted}
 ${dateFormatted ? `- Datum donacije: ${dateFormatted}` : ''}
 ${meaningfulNote ? `- Svrha / napomena uplate: ${meaningfulNote}` : ''}
 ${customInstruction ? `- Posebna uputa administratora: ${customInstruction}` : ''}
 
-Obavezna pravila:
-1. Jezik: isključivo hrvatski jezik s ispravnim dijakritičkim znakovima (č, ć, ž, š, đ).
-2. Zamjenice iz poštovanja (Vi, Vas, Vam, Vama, Vaš, Vaša, Vaše, Vašeg, Vašem, Vašu, Vašim, Vaših) OBAVEZNO piši velikim početnim slovom!
-3. Kada spominješ društvo, OBAVEZNO koristi puni naziv: Hrvatsko rodoslovno društvo Pavao Ritter Vitezović.
-4. Prvi redak tijela poruke započni točnim oslovljavanjem: "${greeting}".
-5. Napiši 2 do 3 skladna odlomka zahvale (ukupno ~80–130 riječi), bez ponovnog traženja novca, uplatnica ili potpisa na kraju (službeni potpis društva automatski se dodaje u podnožje HTML poruke).
-6. Vrati isključivo valjani JSON objekt:
+Obavezna pravila (uključujući zabranu halucinacija):
+1. ZABRANA LOKACIJA I IZMIŠLJANJA: NIKADA ne spominji gradove, mjesta, regije ni adrese donatora (osim ako to nije izričito zatraženo u posebnoj uputi ili dio samog naziva donatora) i ne izmišljaj činjenice, godine ni projekte kojih nema u podacima iznad.
+2. Jezik: isključivo hrvatski jezik s ispravnim dijakritičkim znakovima (č, ć, ž, š, đ).
+3. Zamjenice iz poštovanja (Vi, Vas, Vam, Vama, Vaš, Vaša, Vaše, Vašeg, Vašem, Vašu, Vašim, Vaših) OBAVEZNO piši velikim početnim slovom!
+4. Kada spominješ društvo, OBAVEZNO koristi puni naziv: Hrvatsko rodoslovno društvo Pavao Ritter Vitezović.
+5. Prvi redak tijela poruke započni točnim oslovljavanjem: "${greeting}".
+6. Napiši 2 do 3 skladna odlomka zahvale (ukupno ~80–130 riječi), bez ponovnog traženja novca, uplatnica ili potpisa na kraju (službeni potpis društva automatski se dodaje u podnožje HTML poruke).
+7. Vrati isključivo valjani JSON objekt:
 {
-  "subject": "Topao i konkretan naslov zahvale na hrvatskom jeziku",
+  "subject": "Topao i konkretan naslov zahvale na hrvatskom jeziku (bez spominjanja mjesta/grada)",
   "body": "Oslovljavanje i 2-3 odlomka teksta zahvale odvojena praznim retkom",
   "personalization_note": "Kratka napomena za administratora kako je poruka personalizirana"
 }`
@@ -378,10 +388,27 @@ Obavezna pravila:
     const parsed = JSON.parse(rawText)
     if (parsed?.subject) subjectText = String(parsed.subject).trim()
     if (parsed?.body) bodyText = String(parsed.body).trim()
-    if (parsed?.personalization_note) noteText = `${String(parsed.personalization_note).trim()} [Model: ${model}]`
+    if (parsed?.personalization_note) noteText = `${String(parsed.personalization_note).trim()} [Provjereno · Model: ${model}]`
   } catch {
     const cleaned = rawText.replace(/```json|```/g, '').trim()
     if (cleaned) bodyText = cleaned
+  }
+
+  const validation = validateAiDraft({
+    subject: subjectText,
+    text: bodyText,
+    leadName: cleanDonorName,
+    customInstruction,
+    groundingCorpus: `${ctx.name} ${ctx.activityCategory || ''} ${ctx.activitySummary || ''} ${dateFormatted} ${amountFormatted} ${meaningfulNote}`,
+    minWords: 35,
+    maxWords: 220,
+  })
+  if (!validation.valid) {
+    return {
+      ...fallback,
+      personalizationNote: `${fallback.personalizationNote} [Zaštita od halucinacija aktivirana: ${validation.issues.join('; ')}]`,
+      usedModel: model,
+    }
   }
 
   return {

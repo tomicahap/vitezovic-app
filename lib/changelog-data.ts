@@ -19,6 +19,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
     isLatest: true,
     changes: [
       {
+        type: "poboljsanje",
+        text: "Uklanjanje halucinacija mjesta i neprovjerenih činjenica u AI tekstovima i scraperu modula Donacije (lib/mailcrawl/ai-guardrails.ts, lib/mailcrawl/ai.ts, lib/mailcrawl/thank-you.ts, lib/mailcrawl/scraper.ts, lib/mailcrawl/serper.ts, components/donations-content.tsx): AI pozivi i brzi predlošci (uključujući zahvale donatorima) sada potpuno izostavljaju nagađanje gradova/mjesta i lažnu familijarnost („Prateći Vaš rad...”), koriste sniženu temperaturu (0,35) i ugrađenu provjeru svakog izlaza protiv neovlaštenih lokacija, izmišljenih godina/tradicija i nepopunjenih oznaka (uz automatski korektivni pokušaj i siguran povrat na provjereni predložak), dok scraper mjesto preuzima isključivo iz potvrđenog poštanskog broja ili eksplicitne oznake adrese bez slijepe zamjene pojmom pretrage."
+      },
+      {
         type: "ispravak",
         text: "Jasno odvojena AI priprema nacrta od slanja e-mailova u modulu Donacije i kampanje (components/email-send-progress-banner.tsx, lib/bulk-email-stream.ts, app/api/admin/mailcrawl/leads/bulk-generate/route.ts, components/donations-content.tsx): dodan je posebni način prikaza mode=\"prepare\" za traku napretka (prikazuje „Pripremljeno: X / Y”, bedž „Bez slanja e-pošte”, tekst „Trenutno pripremam nacrt” i gumb „Zaustavi pripremu” umjesto obmanjujućih poruka za slanje), akcije „AI pripremi” i „Brzi predložak” vizualno su odvojene od gumba „Pošalji odabrane” uz izričitu napomenu da se e-mailovi šalju isključivo klikom na gumbe za slanje."
       },

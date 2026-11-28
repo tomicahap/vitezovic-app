@@ -5,6 +5,7 @@ import { serperSearchOrganic, serperSearchPlaces, type SerperSearchResult } from
 import { tavilySearch } from './tavily'
 import { firecrawlScrapePage } from './firecrawl'
 import { hasValidMailDomain } from './mx-check'
+import { cleanScrapedContextForAi } from './ai-guardrails'
 import { CompanyStorage } from '@/src/services/scrapers/companyStorage'
 
 const USER_AGENTS = [
@@ -296,19 +297,82 @@ export const CROATIAN_CITIES = [
   'Pakrac', 'Daruvar', 'Slatina', 'Valpovo', 'Sisak', 'Ogulin', 'Otočac', 'Krk', 'Kastav',
 ]
 
-export function extractCity(text: string, defaultCity: string = ''): string {
-  if (!text) return defaultCity
-  const postalMatch = text.match(/\b([1-5]\d{4})\s+([A-ZČĆŽŠĐ][a-zčćžšđ]+(?:\s+[A-ZČĆŽŠĐa-zčćžšđ]+)?)/)
-  if (postalMatch && postalMatch[2]) {
-    const c = postalMatch[2].trim()
-    if (CROATIAN_CITIES.some((city) => c.toLowerCase().startsWith(city.toLowerCase()))) {
-      return c
+const CITY_TRAILING_STOPWORDS = new Set([
+  'hrvatska', 'croatia', 'tel', 'telefon', 'mob', 'mobitel', 'fax', 'email', 'mail',
+  'web', 'oib', 'iban', 'kontakt', 'contact', 'radno', 'vrijeme', 'ulica', 'trg',
+  'pon', 'uto', 'sri', 'čet', 'pet', 'sub', 'ned', 'hr', 'sva', 'prava', 'copyright',
+  'gdpr', 'info', 'ured', 'd.o.o', 'j.d.o.o', 'obrt', 'udruga',
+])
+
+function trimCapturedCity(rawPlace: string): string {
+  const words = rawPlace
+    .replace(/[,.;:|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+
+  const kept: string[] = []
+  for (const w of words.slice(0, 3)) {
+    const norm = w.toLowerCase().replace(/[.]/g, '')
+    if (CITY_TRAILING_STOPWORDS.has(norm)) break
+    if (/^\d/.test(w)) break
+    kept.push(w)
+  }
+  return kept.join(' ').trim()
+}
+
+function matchPostalCity(segment: string): string {
+  if (!segment) return ''
+  const regex = /(?:HR\s*[-–]?\s*)?\b([1-5]\d{4})\s+([A-ZČĆŽŠĐ][a-zčćžšđ]+(?:\s+(?:na|pod|kod|pri|u|nad|i)?\s*[A-ZČĆŽŠĐa-zčćžšđ]+){0,2})/g
+  let m: RegExpExecArray | null
+  while ((m = regex.exec(segment)) !== null) {
+    const idx = m.index
+    const before = segment.slice(Math.max(0, idx - 25), idx).toLowerCase()
+    if (/(?:tel|mob|fax|oib|mb|iban|kn|eur|br\.?|broj|račun|id)\s*[:.#-]?\s*$/i.test(before)) {
+      continue
+    }
+    const candidate = trimCapturedCity(m[2] || '')
+    if (!candidate || candidate.length < 2) continue
+
+    const isKnownCity = CROATIAN_CITIES.some(
+      (c) => candidate.toLowerCase() === c.toLowerCase() || candidate.toLowerCase().startsWith(c.toLowerCase() + ' ')
+    )
+    const after = segment.slice(idx + m[0].length, idx + m[0].length + 45).toLowerCase()
+    const hasAddressContext =
+      /HR\s*[-–]?/i.test(m[0]) ||
+      /\b(?:ulica|ul\.|trg|cesta|put|avenija|bb|adresa|sjedište|hrvatska|croatia)\b/i.test(before + ' ' + after) ||
+      /^[\s,|]*(?:hrvatska|croatia)\b/i.test(after)
+
+    if (isKnownCity || hasAddressContext) {
+      return candidate
     }
   }
-  for (const city of CROATIAN_CITIES) {
-    const reg = new RegExp(`\\b${city.trim()}\\b`, 'i')
-    if (reg.test(text)) return city.trim()
+  return ''
+}
+
+/**
+ * Izvlači mjesto/sjedište isključivo iz strukturiranog poštanskog broja (10000-53299)
+ * ili izričitog polja adrese/sjedišta. Nikada ne nagađa grad iz nasumičnih riječi u tekstu.
+ */
+export function extractCity(text: string, defaultCity: string = ''): string {
+  if (!text) return defaultCity
+
+  const postalCity = matchPostalCity(text)
+  if (postalCity) return postalCity
+
+  const labelRegex = /\b(?:sjedište|mjesto|grad|adresa)\s*[:\-]\s*([^|\n.;]{2,70})/gi
+  let lm: RegExpExecArray | null
+  while ((lm = labelRegex.exec(text)) !== null) {
+    const snippet = (lm[1] || '').trim()
+    const fromPostal = matchPostalCity(snippet)
+    if (fromPostal) return fromPostal
+    for (const city of CROATIAN_CITIES) {
+      const reg = new RegExp(`\\b${city.trim()}\\b`, 'i')
+      if (reg.test(snippet)) return city.trim()
+    }
   }
+
   return defaultCity
 }
 
@@ -407,7 +471,9 @@ export async function crawlCompanyWebsite(
     $doc('script, style, noscript, svg, iframe').remove()
 
     const docTitle = $doc('title').first().text().trim() || $doc('h1').first().text().trim() || ''
-    if (docTitle && (!rawTitle || rawTitle === hints.name)) rawTitle = docTitle
+    if (collectSublinks && docTitle && !hints.name && !rawTitle) {
+      rawTitle = docTitle
+    }
     if (!metaDesc) {
       metaDesc = $doc('meta[name="description"]').attr('content') || $doc('meta[property="og:description"]').attr('content') || ''
     }
@@ -518,7 +584,11 @@ export async function crawlCompanyWebsite(
 
   const cleanName = hints.name || cleanCompanyName(rawTitle) || baseUrlObj.hostname.replace(/^www\./, '')
   const entityType = detectEntityType(`${cleanName} ${combinedText.slice(0, 1200)}`, hints.entity_type)
-  const city = extractCity(combinedText, hints.city || '')
+  const city =
+    extractCity(hints.address || '', '') ||
+    extractCity(subpageTexts, '') ||
+    extractCity(homeText.slice(-2000), '') ||
+    extractCity(combinedText, hints.city || '')
 
   const summaryParts: string[] = []
   if (metaDesc) summaryParts.push(metaDesc.trim())
@@ -526,7 +596,8 @@ export async function crawlCompanyWebsite(
   if (summaryParts.length === 0 && h1Text) summaryParts.push(`${h1Text}. ${h2Text}`)
   if (hints.snippet && summaryParts.join(' ').length < 120) summaryParts.push(hints.snippet)
 
-  const activitySummary = summaryParts.join(' — ').replace(/\s+/g, ' ').trim().slice(0, 800)
+  const rawSummary = summaryParts.join(' — ').replace(/\s+/g, ' ').trim()
+  const activitySummary = cleanScrapedContextForAi(rawSummary, 800)
 
   return {
     name: cleanName,
@@ -748,7 +819,7 @@ async function processDirectoryEntry(
   const combined = `${entry.title} ${entry.snippet}`
   const oib = extractOib(combined)
   const contact = extractContactPerson(combined)
-  const city = extractCity(combined, context.city)
+  let city = extractCity(entry.address || '', '') || extractCity(combined, entry.verifiedCity || '')
 
   const compName = cleanCompanyName(entry.title)
   if (!compName || compName.length < 3) return null
@@ -773,6 +844,7 @@ async function processDirectoryEntry(
     const bodyTxt = $d('body').text().replace(/\s+/g, ' ')
     if (!dirOib) dirOib = extractOib(bodyTxt)
     if (!dirContact.person) dirContact = extractContactPerson(bodyTxt)
+    if (!city) city = extractCity(bodyTxt, '')
 
     $d('a[href^="http"]').each((_, el) => {
       const href = $d(el).attr('href') || ''
@@ -1000,6 +1072,7 @@ export async function discoverCroatianEntities(
               snippet: `${cr.companyName} ${cr.address || ''} ${cr.place || ''} OIB: ${cr.oib || ''}`,
               phone: cr.phone || undefined,
               address: cr.address || undefined,
+              verifiedCity: cr.place || undefined,
               category: cr.activityName || undefined,
               source: 'Lokalni registar tvrtki',
             })
@@ -1012,6 +1085,7 @@ export async function discoverCroatianEntities(
             snippet: `${cr.companyName} ${cr.address || ''} ${cr.place || ''} OIB: ${cr.oib || ''}`,
             phone: cr.phone || undefined,
             address: cr.address || undefined,
+            verifiedCity: cr.place || undefined,
             category: cr.activityName || undefined,
             source: 'Lokalni registar tvrtki',
           })
@@ -1050,6 +1124,7 @@ export async function discoverCroatianEntities(
             snippet: `${cr.companyName} ${cr.address || ''} ${cr.place || ''} OIB: ${cr.oib || ''}`,
             phone: cr.phone || undefined,
             address: cr.address || undefined,
+            verifiedCity: cr.place || undefined,
             source: 'Croatia.biz katalog',
           })
         } else if (cr.companyName) {
@@ -1059,6 +1134,7 @@ export async function discoverCroatianEntities(
             snippet: `${cr.companyName} ${cr.address || ''} ${cr.place || ''} OIB: ${cr.oib || ''}`,
             phone: cr.phone || undefined,
             address: cr.address || undefined,
+            verifiedCity: cr.place || undefined,
             source: 'Croatia.biz katalog',
           })
         }
@@ -1166,7 +1242,7 @@ export async function discoverCroatianEntities(
       } else {
         const hints: Partial<Lead> & { snippet?: string } = {
           activity_category: entry.item.category || cleanQuery || 'Opće poslovanje',
-          city,
+          city: entry.item.verifiedCity || '',
           address: entry.item.address || '',
           phone: entry.item.phone || '',
           snippet: entry.item.snippet,

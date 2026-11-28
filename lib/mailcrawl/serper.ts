@@ -7,6 +7,7 @@ export interface SerperSearchResult {
   snippet: string
   phone?: string
   address?: string
+  verifiedCity?: string
   category?: string
   source?: string
 }
