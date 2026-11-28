@@ -19,6 +19,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
     isLatest: true,
     changes: [
       {
+        type: "ispravak",
+        text: "Jasno odvojena AI priprema nacrta od slanja e-mailova u modulu Donacije i kampanje (components/email-send-progress-banner.tsx, lib/bulk-email-stream.ts, app/api/admin/mailcrawl/leads/bulk-generate/route.ts, components/donations-content.tsx): dodan je posebni način prikaza mode=\"prepare\" za traku napretka (prikazuje „Pripremljeno: X / Y”, bedž „Bez slanja e-pošte”, tekst „Trenutno pripremam nacrt” i gumb „Zaustavi pripremu” umjesto obmanjujućih poruka za slanje), akcije „AI pripremi” i „Brzi predložak” vizualno su odvojene od gumba „Pošalji odabrane” uz izričitu napomenu da se e-mailovi šalju isključivo klikom na gumbe za slanje."
+      },
+      {
         type: "novo",
         text: "Izvoz knjiga u modulu Knjižnica (/library, lib/library-export.ts, lib/library-pdf.ts, app/api/library/export/pdf/route.ts, components/library-content.tsx): putem izbornika „Izvezi knjige” moguće je izvesti trenutno filtrirane knjige ili cijeli katalog u Excel tablicu (.xlsx), CSV datoteku (.csv s UTF-8 BOM kodiranjem) ili službeni A4 Landscape PDF katalog s ugrađenim hrvatskim znakovima, sažetkom fonda, statusima prava/digitalizacije i evidencijom posudbi (uz upis u Dnevnik aktivnosti)."
       },

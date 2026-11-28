@@ -64,6 +64,7 @@ export async function POST(req: NextRequest) {
             type: 'progress',
             total,
             processed,
+            prepared: generated,
             sent: generated,
             failed,
             skipped: 0,
@@ -92,6 +93,7 @@ export async function POST(req: NextRequest) {
                     type: 'progress',
                     total,
                     processed,
+                    prepared: generated,
                     sent: generated,
                     failed,
                     skipped: 0,
@@ -104,6 +106,7 @@ export async function POST(req: NextRequest) {
                     type: 'progress',
                     total,
                     processed,
+                    prepared: generated,
                     sent: generated,
                     failed,
                     skipped: 0,
@@ -127,6 +130,7 @@ export async function POST(req: NextRequest) {
               type: 'progress',
               total,
               processed,
+              prepared: generated,
               sent: generated,
               failed,
               skipped: 0,
@@ -145,6 +149,7 @@ export async function POST(req: NextRequest) {
               type: 'progress',
               total,
               processed,
+              prepared: generated,
               sent: generated,
               failed,
               skipped: 0,
@@ -157,13 +162,21 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const hasExplicitIds = Array.isArray(ids) && ids.length > 0
+      const message =
+        total === 0
+          ? hasExplicitIds
+            ? 'Među odabranim kontaktima nema zapisa koji čekaju pripremu nacrta (već poslani, donatori i odbijeni se preskaču).'
+            : 'Nema novih subjekata koji čekaju pripremu nacrta.'
+          : `Pripremljeno ${generated} od ${total} nacrta (nijedan e-mail nije poslan).${failed > 0 ? ` Neuspjelo: ${failed}.` : ''}`
+
       return {
         ok: true,
         cancelled,
         generated,
         failed,
         total,
-        message: `Pripremljeno ${generated} od ${total} nacrta mailova.${failed > 0 ? ` Neuspjelo: ${failed}.` : ''}`,
+        message,
       }
     }
 
@@ -173,6 +186,7 @@ export async function POST(req: NextRequest) {
         emit({
           type: 'done',
           cancelled: res.cancelled,
+          prepared: res.generated,
           sent: res.generated,
           failed: res.failed,
           skipped: 0,

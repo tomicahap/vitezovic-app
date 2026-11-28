@@ -70,7 +70,7 @@ export async function consumeEmailSendStream<T = any>(
       throw new Error(errMsg)
     }
 
-    const finalSent = Number(data?.sentCount ?? data?.count ?? 0)
+    const finalSent = Number(data?.generated ?? data?.prepared ?? data?.sentCount ?? data?.count ?? 0)
     const finalFailed = Number(data?.failedCount ?? data?.errors ?? 0)
     const finalSkipped = Number(data?.skippedDoNotContactCount ?? 0)
     onProgress({
@@ -115,7 +115,7 @@ export async function consumeEmailSendStream<T = any>(
         status: 'running',
         total: Number(evt.total ?? state.total),
         processed: Number(evt.processed ?? state.processed),
-        sent: Number(evt.sent ?? state.sent),
+        sent: Number(evt.prepared ?? evt.sent ?? state.sent),
         failed: Number(evt.failed ?? state.failed),
         skipped: Number(evt.skipped ?? state.skipped),
         currentName: evt.currentName ?? state.currentName,
@@ -138,7 +138,7 @@ export async function consumeEmailSendStream<T = any>(
         status: wasCancelled ? 'cancelled' : 'done',
         total: Number(evt.total ?? state.total),
         processed: Number(evt.processed ?? state.processed),
-        sent: Number(evt.sent ?? finalResult?.sentCount ?? finalResult?.count ?? state.sent),
+        sent: Number(evt.prepared ?? evt.sent ?? finalResult?.generated ?? finalResult?.sentCount ?? finalResult?.count ?? state.sent),
         failed: Number(evt.failed ?? finalResult?.failedCount ?? finalResult?.errors ?? state.failed),
         skipped: Number(evt.skipped ?? finalResult?.skippedDoNotContactCount ?? state.skipped),
         pausedReason: evt.pausedReason ?? finalResult?.pausedReason ?? null,
@@ -149,7 +149,7 @@ export async function consumeEmailSendStream<T = any>(
     }
 
     if (evt.type === 'error') {
-      const msg = String(evt.error || evt.message || 'Greška pri slanju e-pošte.')
+      const msg = String(evt.error || evt.message || 'Greška tijekom obrade zahtjeva.')
       state = {
         ...state,
         active: false,
@@ -183,7 +183,7 @@ export async function consumeEmailSendStream<T = any>(
   }
 
   if (!finalResult) {
-    throw new Error('Veza sa poslužiteljem je prekinuta prije završetka slanja.')
+    throw new Error('Veza s poslužiteljem je prekinuta prije završetka obrade.')
   }
 
   if (finalResult.error && !finalResult.success && !finalResult.ok) {

@@ -5,10 +5,12 @@ import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
+  Bot,
   CheckCircle2,
   Clock,
   Mail,
   RefreshCw,
+  Sparkles,
   Square,
   AlertTriangle,
   ShieldAlert,
@@ -20,6 +22,7 @@ interface EmailSendProgressBannerProps {
   onCancel?: () => void
   cancelling?: boolean
   title?: string
+  mode?: "send" | "prepare"
 }
 
 function formatDurationSeconds(sec: number): string {
@@ -35,6 +38,7 @@ export function EmailSendProgressBanner({
   onCancel,
   cancelling = false,
   title,
+  mode = "send",
 }: EmailSendProgressBannerProps) {
   const [nowMs, setNowMs] = React.useState(() => Date.now())
 
@@ -68,6 +72,23 @@ export function EmailSendProgressBanner({
   const isRunning = progress.active || progress.status === "running"
   const isError = progress.status === "error"
   const isCancelled = progress.status === "cancelled"
+  const isPrepare = mode === "prepare"
+
+  const defaultHeading = isPrepare
+    ? isRunning
+      ? "Priprema nacrta u tijeku (bez slanja e-mailova)"
+      : isCancelled
+      ? "Priprema nacrta zaustavljena (nijedan e-mail nije poslan)"
+      : isError
+      ? "Greška pri pripremi nacrta"
+      : "Priprema nacrta završena — spremno za pregled i slanje"
+    : isRunning
+    ? "Slanje e-mailova u tijeku"
+    : isCancelled
+    ? "Slanje zaustavljeno"
+    : isError
+    ? "Greška pri slanju"
+    : "Slanje završeno"
 
   return (
     <div
@@ -77,7 +98,9 @@ export function EmailSendProgressBanner({
           : isCancelled || progress.pausedReason
           ? "border-amber-300 bg-[#FEFCE8] dark:bg-amber-950/20"
           : isRunning
-          ? "border-[#D97706]/60 bg-[#FEFCE8] dark:bg-amber-950/20"
+          ? isPrepare
+            ? "border-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/20"
+            : "border-[#D97706]/60 bg-[#FEFCE8] dark:bg-amber-950/20"
           : "border-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/20"
       }`}
     >
@@ -85,7 +108,11 @@ export function EmailSendProgressBanner({
         <div className="flex items-center gap-2.5 min-w-0">
           {isRunning ? (
             <div className="h-8 w-8 rounded-lg bg-[#1E3A5F] text-white flex items-center justify-center shrink-0">
-              <RefreshCw className="h-4 w-4 animate-spin text-[#D97706]" />
+              {isPrepare ? (
+                <Bot className="h-4 w-4 animate-pulse text-sky-300" />
+              ) : (
+                <RefreshCw className="h-4 w-4 animate-spin text-[#D97706]" />
+              )}
             </div>
           ) : isError ? (
             <div className="h-8 w-8 rounded-lg bg-red-600 text-white flex items-center justify-center shrink-0">
@@ -104,19 +131,19 @@ export function EmailSendProgressBanner({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-bold text-[#1E3A5F] dark:text-foreground">
-                {title ||
-                  progress.label ||
-                  (isRunning
-                    ? "Slanje e-mailova u tijeku"
-                    : isCancelled
-                    ? "Slanje zaustavljeno"
-                    : isError
-                    ? "Greška pri slanju"
-                    : "Slanje završeno")}
+                {title || progress.label || defaultHeading}
               </span>
               <span className="inline-flex items-center gap-1 rounded-md bg-[#1E3A5F] text-white px-2.5 py-0.5 text-xs font-bold font-mono border border-[#D97706]">
-                Poslano: {progress.sent} / {total}
+                {isPrepare ? "Pripremljeno" : "Poslano"}: {progress.sent} / {total}
               </span>
+              {isPrepare && (
+                <Badge
+                  variant="outline"
+                  className="bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-950/40 dark:text-sky-200 dark:border-sky-700 text-[11px] font-semibold"
+                >
+                  Bez slanja e-pošte
+                </Badge>
+              )}
               {total > 0 && (
                 <span className="text-xs font-semibold text-[#7C2D12] dark:text-amber-300 font-mono">
                   ({pct}%)
@@ -126,9 +153,19 @@ export function EmailSendProgressBanner({
 
             {progress.currentName || progress.currentEmail ? (
               <div className="text-xs text-muted-foreground mt-0.5 truncate flex items-center gap-1.5">
-                <Mail className="h-3 w-3 shrink-0 text-[#7C2D12]" />
+                {isPrepare ? (
+                  <Sparkles className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                ) : (
+                  <Mail className="h-3 w-3 shrink-0 text-[#7C2D12]" />
+                )}
                 <span className="truncate">
-                  {isRunning ? "Trenutno šaljem:" : "Zadnji obrađeni:"}{" "}
+                  {isPrepare
+                    ? isRunning
+                      ? "Trenutno pripremam nacrt:"
+                      : "Zadnji pripremljeni nacrt:"
+                    : isRunning
+                    ? "Trenutno šaljem:"
+                    : "Zadnji obrađeni:"}{" "}
                   <strong className="text-foreground">{progress.currentName || "Primatelj"}</strong>
                   {progress.currentEmail ? (
                     <span className="font-mono ml-1">({progress.currentEmail})</span>
@@ -155,7 +192,11 @@ export function EmailSendProgressBanner({
               disabled={cancelling}
             >
               <Square className="h-3 w-3 fill-current" />
-              {cancelling ? "Zaustavljam..." : "Zaustavi slanje"}
+              {cancelling
+                ? "Zaustavljam..."
+                : isPrepare
+                ? "Zaustavi pripremu"
+                : "Zaustavi slanje"}
             </Button>
           )}
         </div>
@@ -166,7 +207,7 @@ export function EmailSendProgressBanner({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-300 font-semibold">
-            Uspješno: {progress.sent}
+            {isPrepare ? "Pripremljeno" : "Uspješno"}: {progress.sent}
           </Badge>
           {progress.failed > 0 && (
             <Badge variant="outline" className="bg-red-50 text-red-700 border-red-300 font-semibold">

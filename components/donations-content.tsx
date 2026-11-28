@@ -1630,19 +1630,20 @@ export function DonationsContent() {
             ...prog,
             label:
               mode === "template"
-                ? "Brza priprema nacrta predloškom"
-                : "Gemini AI priprema nacrta mailova",
+                ? "Brza priprema nacrta predloškom (ne šalje e-poštu)"
+                : "Gemini AI priprema nacrta (ne šalje e-poštu)",
           }),
         controller.signal
       )
 
       if (result?.total === 0) {
-        toast.info("Nema novih subjekata bez pripremljenog nacrta.")
+        toast.info(result.message || "Nema odabranih subjekata za pripremu nacrta.")
       } else if (result?.cancelled) {
-        toast.info(result.message || "Priprema nacrta zaustavljena.")
+        toast.info(result.message || "Priprema nacrta je zaustavljena (nijedan e-mail nije poslan).")
       } else {
         toast.success(
-          result?.message || `Pripremljeno ${result?.generated || 0} novih nacrta mailova!`
+          result?.message ||
+            `Pripremljeno ${result?.generated || 0} nacrta mailova (nijedan e-mail nije poslan). Slanje pokrećete gumbom „Pošalji”.`
         )
       }
       fetchStats()
@@ -1655,7 +1656,7 @@ export function DonationsContent() {
           status: "cancelled",
           finishedAt: new Date().toISOString(),
         }))
-        toast.info("Priprema nacrta je zaustavljena.")
+        toast.info("Priprema nacrta je zaustavljena (nijedan e-mail nije poslan).")
         fetchStats()
         fetchLeads()
       } else {
@@ -2670,6 +2671,7 @@ export function DonationsContent() {
             />
           )}
           <EmailSendProgressBanner
+            mode="prepare"
             progress={draftGenProgress}
             onCancel={draftGenProgress.active ? () => draftGenAbortRef.current?.abort() : undefined}
           />
@@ -2732,7 +2734,7 @@ export function DonationsContent() {
                 disabled={draftGenProgress.active}
                 onClick={() => handleBulkGenerate(undefined, "template")}
                 className="h-9 text-xs"
-                title="Odmah priprema nacrte za sve nove subjekte bez pozivanja Gemini AI-ja"
+                title="Priprema i sprema nacrte za sve nove subjekte bez slanja e-mailova i bez pozivanja Gemini AI-ja"
               >
                 <Zap className="h-3.5 w-3.5 mr-1.5 text-emerald-600" />
                 Brzi predložak za nove
@@ -2743,6 +2745,7 @@ export function DonationsContent() {
                 disabled={draftGenProgress.active}
                 onClick={() => handleBulkGenerate(undefined, "gemini")}
                 className="h-9 text-xs"
+                title="Priprema i sprema personalizirane AI nacrte za nove subjekte bez slanja e-mailova"
               >
                 <Bot className="h-3.5 w-3.5 mr-1.5 text-amber-500" />
                 AI generiraj sve nacrte
@@ -2806,23 +2809,16 @@ export function DonationsContent() {
           {/* Sticky HRD Bulk Action Bar */}
           {selectedLeadIds.length > 0 && (
             <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#1E3A5F] border-b-2 border-[#D97706] text-white shadow-lg">
-              <div className="flex items-center gap-2 text-xs font-semibold">
-                <CheckCircle2 className="h-4 w-4 text-[#D97706]" />
-                <span>Odabrano subjekata: {selectedLeadIds.length}</span>
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <CheckCircle2 className="h-4 w-4 text-[#D97706]" />
+                  <span>Odabrano subjekata: {selectedLeadIds.length}</span>
+                </div>
+                <span className="text-[11px] text-slate-200/90 pl-6">
+                  Priprema samo sprema nacrt — e-mailovi se šalju isključivo na Pošalji
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={Boolean(bulkSendJob?.running)}
-                  onClick={() =>
-                    setBulkSendDialog({ open: true, mode: "initial", ids: selectedLeadIds })
-                  }
-                  className="h-8 text-xs bg-[#D97706] hover:bg-amber-600 text-white font-semibold border border-amber-300/30"
-                >
-                  <Send className="h-3.5 w-3.5 mr-1.5" />
-                  Pošalji odabrane ({selectedLeadIds.length})
-                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -2830,6 +2826,7 @@ export function DonationsContent() {
                   disabled={draftGenProgress.active}
                   onClick={() => handleBulkGenerate(selectedLeadIds, "gemini")}
                   className="h-8 text-xs"
+                  title="Generira personalizirane AI nacrte za odabrane kontakte bez slanja e-mailova"
                 >
                   <Bot className="h-3.5 w-3.5 mr-1 text-amber-600" />
                   AI pripremi
@@ -2841,10 +2838,26 @@ export function DonationsContent() {
                   disabled={draftGenProgress.active}
                   onClick={() => handleBulkGenerate(selectedLeadIds, "template")}
                   className="h-8 text-xs"
+                  title="Priprema brzi predložak za odabrane kontakte bez slanja e-mailova"
                 >
                   <Zap className="h-3.5 w-3.5 mr-1 text-emerald-600" />
                   Brzi predložak
                 </Button>
+                <span className="h-5 w-px bg-white/25 mx-0.5 hidden sm:inline-block" />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={Boolean(bulkSendJob?.running)}
+                  onClick={() =>
+                    setBulkSendDialog({ open: true, mode: "initial", ids: selectedLeadIds })
+                  }
+                  className="h-8 text-xs bg-[#D97706] hover:bg-amber-600 text-white font-semibold border border-amber-300/30"
+                  title="Otvara potvrdu skupnog slanja e-mailova za odabrane kontakte"
+                >
+                  <Send className="h-3.5 w-3.5 mr-1.5" />
+                  Pošalji odabrane ({selectedLeadIds.length})
+                </Button>
+                <span className="h-5 w-px bg-white/25 mx-0.5 hidden sm:inline-block" />
                 <Button
                   type="button"
                   size="sm"
@@ -3061,10 +3074,15 @@ export function DonationsContent() {
                                     <Eye className="h-3 w-3 mr-1" />
                                     Pregledaj
                                   </>
+                                ) : isDraftReady ? (
+                                  <>
+                                    <Eye className="h-3 w-3 mr-1" />
+                                    Pregledaj i pošalji
+                                  </>
                                 ) : (
                                   <>
-                                    <Send className="h-3 w-3 mr-1" />
-                                    {isDraftReady ? "Pregledaj i pošalji" : "Pripremi mail"}
+                                    <Sparkles className="h-3 w-3 mr-1" />
+                                    Pripremi nacrt
                                   </>
                                 )}
                               </Button>
