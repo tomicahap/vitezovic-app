@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation"
 import { useAuth } from "@/contexts/auth-context"
 import { getInquiryPermissions, getFunctionsPermissions, getUserAccessRights } from "@/lib/inquiry-permissions"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
+import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
 import { useGmailUnreadCount } from "@/lib/gmail-unread-client"
 import { cn } from "@/lib/utils"
 import {
@@ -298,7 +299,10 @@ export function DesktopHeaderNav({ activeItem, className, showBar = false }: Des
           )}
         >
           {navContent}
-          <HeaderUserLogout />
+          <div className="flex items-center gap-2.5 shrink-0">
+            <BirthdayIndicatorButton />
+            <HeaderUserLogout />
+          </div>
         </header>
         {/* Placeholder spacer kako sadržaj stranice ne bi bio prekriven fiksnim zaglavljem */}
         <div className="print:hidden hidden md:block h-[52px] w-full shrink-0" aria-hidden="true" />

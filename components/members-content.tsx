@@ -47,6 +47,7 @@ import {
 import { AdminMembersCleanupDialog } from "@/components/admin-members-cleanup-dialog"
 import { MemberNumberingAuditDialog } from "@/components/member-numbering-audit-dialog"
 import { getMemberDateIssues, inspectMemberDate } from "@/lib/date-validation"
+import { getBirthdayOffsetDays, getMembersInBirthdayWindow } from "@/lib/birthdays"
 import { findDuplicateMemberIds } from "@/lib/member-duplicates"
 import { auditMemberNumbering } from "@/lib/member-numbering"
 import { getMissingMemberFields } from "@/lib/member-missing-fields"
@@ -62,22 +63,9 @@ function formatDate(dateStr: string | null | undefined) {
 }
 
 function getUpcomingBirthdayDiff(birthDate?: string | null): number | null {
-  if (!birthDate) return null;
-  const inspected = inspectMemberDate(birthDate);
-  if (!inspected.isoDate) return null;
-  const parts = inspected.isoDate.split('-').map(Number);
-  if (parts.length !== 3) return null;
-  const [, month, day] = parts;
-  if (!month || !day) return null;
-
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  let nextBday = new Date(today.getFullYear(), month - 1, day);
-  if (nextBday.getTime() < today.getTime()) {
-    nextBday = new Date(today.getFullYear() + 1, month - 1, day);
-  }
-  const diffDays = Math.round((nextBday.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-  return diffDays >= 0 && diffDays <= 15 ? diffDays : null;
+  const offset = getBirthdayOffsetDays(birthDate);
+  if (!offset) return null;
+  return offset.diffDays >= -2 && offset.diffDays <= 15 ? offset.diffDays : null;
 }
 
 function MembershipBadge({ member }: { member: any }) {
@@ -210,6 +198,13 @@ export function MembersContent() {
   })
 
   React.useEffect(() => {
+    if (searchParams?.get('birthday') === '1') {
+      setBirthdayWindowFilter(true)
+      if (canViewMembers && activeTab !== 'members') {
+        setActiveTab('members')
+      }
+      return
+    }
     if (searchParams?.get('tab') === 'organization' && activeTab !== 'organization') {
       setActiveTab('organization')
     } else if (!canViewMembers && canViewFunctions && activeTab !== 'organization') {
@@ -233,6 +228,9 @@ export function MembersContent() {
   const [numberingAuditOpen, setNumberingAuditOpen] = React.useState(false)
   const [invalidDateFilter, setInvalidDateFilter] = React.useState(false)
   const [duplicateFilter, setDuplicateFilter] = React.useState(false)
+  const [birthdayWindowFilter, setBirthdayWindowFilter] = React.useState(
+    () => searchParams?.get('birthday') === '1'
+  )
   const [boardAnnouncementOpen, setBoardAnnouncementOpen] = React.useState(false)
   const [boardAnnouncementInitialTab, setBoardAnnouncementInitialTab] = React.useState<"edit" | "history">("edit")
   const [boardHistory, setBoardHistory] = React.useState<BoardAnnouncementHistoryItem[]>([])
@@ -347,13 +345,20 @@ export function MembersContent() {
     [members, memberActions.krivi_datumi]
   )
   const duplicateMemberIds = React.useMemo(() => findDuplicateMemberIds(members), [members])
+  const birthdayWindowMatches = React.useMemo(() => getMembersInBirthdayWindow(members, 2), [members])
+  const birthdayWindowIds = React.useMemo(
+    () => new Set(birthdayWindowMatches.map((b) => b.id)),
+    [birthdayWindowMatches]
+  )
   const numberingAudit = React.useMemo(() => auditMemberNumbering(members), [members])
   const canAuditNumbering = canEdit || memberActions.duplikati
 
   const hasActiveSearch = searchTerm.trim().length > 0
 
   const sortedMembers = React.useMemo(() => {
-    let sortableItems = [...filteredMembers]
+    let sortableItems = birthdayWindowFilter && !hasActiveSearch
+      ? members.filter((m) => birthdayWindowIds.has(m.id))
+      : [...filteredMembers]
     if (!hasActiveSearch) {
       if (memberActions.krivi_datumi && invalidDateFilter) {
         sortableItems = sortableItems.filter((m) => getMemberDateIssues(m).length > 0)
@@ -404,7 +409,7 @@ export function MembersContent() {
       })
     }
     return sortableItems
-  }, [filteredMembers, hasActiveSearch, sortConfig, memberActions.krivi_datumi, memberActions.duplikati, invalidDateFilter, duplicateFilter, duplicateMemberIds])
+  }, [filteredMembers, members, hasActiveSearch, sortConfig, memberActions.krivi_datumi, memberActions.duplikati, invalidDateFilter, duplicateFilter, duplicateMemberIds, birthdayWindowFilter, birthdayWindowIds])
 
   const requestSort = (key: string) => {
     let direction: 'asc' | 'desc' = 'asc'
@@ -452,7 +457,7 @@ export function MembersContent() {
 
   React.useEffect(() => {
     setCurrentPage(1)
-  }, [filteredMembers.length, sortedMembers.length, searchTerm, pageSize, sortConfig, invalidDateFilter, duplicateFilter])
+  }, [filteredMembers.length, sortedMembers.length, searchTerm, pageSize, sortConfig, invalidDateFilter, duplicateFilter, birthdayWindowFilter])
 
   const allSelected = currentPageMembers.length > 0 && currentPageMembers.every((member) => selectedMemberIds.includes(member.id))
 
@@ -950,12 +955,32 @@ export function MembersContent() {
                       </button>
                     </div>
                   )}
+                  {(birthdayWindowIds.size > 0 || birthdayWindowFilter) && (
+                    <div>
+                      <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                        ROĐENDANI (±2 DANA)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setBirthdayWindowFilter(!birthdayWindowFilter)}
+                        className={`rounded-full border transition-all px-4 py-2 text-xs font-bold flex items-center gap-1.5 ${
+                          birthdayWindowFilter
+                            ? "bg-pink-600 text-white border-pink-600 shadow-md shadow-pink-600/20"
+                            : "bg-pink-50 text-pink-900 border-pink-300 hover:border-pink-500"
+                        }`}
+                        title="Prikaži samo članove koji su imali, imaju danas ili će imati rođendan unutar ±2 dana"
+                      >
+                        <Cake className="h-3.5 w-3.5" />
+                        ROĐENDANI ±2 DANA ({birthdayWindowIds.size})
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <button
                   type="button"
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-100/90 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-2xs transition-all hover:bg-slate-200/80 hover:border-slate-400 hover:text-slate-900 shrink-0 self-start md:self-end min-h-[38px]"
-                  onClick={() => { setInvalidDateFilter(false); setDuplicateFilter(false); clearFilters() }}
+                  onClick={() => { setInvalidDateFilter(false); setDuplicateFilter(false); setBirthdayWindowFilter(false); clearFilters() }}
                 >
                   <Filter className="h-3.5 w-3.5 text-slate-600" />
                   Očisti filtere

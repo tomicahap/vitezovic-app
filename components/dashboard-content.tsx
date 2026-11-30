@@ -32,7 +32,8 @@ import { useAuth } from "@/contexts/auth-context"
 import { useSettings } from "@/contexts/settings-context"
 import { useActivityLog } from "@/contexts/activity-log-context"
 import { DesktopHeaderNav, HeaderUserLogout } from "@/components/desktop-header-nav"
-import { getUserAccessRights, getInquiryPermissions } from "@/lib/inquiry-permissions"
+import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
+import { getUserAccessRights, getInquiryPermissions, getMemberActionPermissions } from "@/lib/inquiry-permissions"
 import { fetchPendingPollsForMember } from "@/lib/polls-client"
 import { confirmAction } from "@/components/ui/confirm-dialog"
 import { DashboardFeedbackWidget } from "@/components/inquiry-feedback-stats"
@@ -489,6 +490,8 @@ export function DashboardContent() {
               <Sparkles className="h-3.5 w-3.5 text-amber-600 animate-pulse" />
               <span>Što je novo?</span>
             </button>
+
+            <BirthdayIndicatorButton />
 
             <HeaderUserLogout />
           </div>
@@ -1456,7 +1459,7 @@ export function DashboardContent() {
                                 >
                                   Ne kontaktirati
                                 </span>
-                              ) : (user?.role === "admin" || user?.role === "moderator") && b.member.email ? (
+                              ) : (user?.role === "admin" || user?.role === "moderator" || getMemberActionPermissions(user).rodjendanske_cestitke) && b.member.email ? (
                                 <button
                                   type="button"
                                   onClick={() => setBirthdayMember(b.member)}

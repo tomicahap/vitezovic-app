@@ -12,11 +12,27 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v30.11.2026",
+    dateLabel: "30/11/2026",
+    title: "Globalna ikona rođendanske torte (±2 dana) uz „Što je novo?” na svim modulima",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Globalni podsjetnik za rođendane (±2 dana) s ikonom torte u zaglavlju svih modula (lib/birthdays.ts, components/birthday-indicator-button.tsx, components/dashboard-content.tsx, components/desktop-header-nav.tsx, components/app-sidebar.tsx, app/admin/donations/page.tsx): kad god barem jedan živući i neispisani član na dan prijave ima, je imao ili će imati rođendan unutar ±2 dana, uz gumb „Što je novo?” i na gornjoj traci svih modula (na računalu i mobitelu) automatski se prikazuje mala ikona torte s brojačem slavljenika; kad nema takvih rođendana, ikona se ne prikazuje."
+      },
+      {
+        type: "novo",
+        text: "Pregled slavljenika i filtrirani prikaz u Registru članova (components/birthday-indicator-button.tsx, components/members-content.tsx): klik na ikonu torte otvara dijalog koji prikazuje isključivo članove unutar prozora ±2 dana (uz relativnu oznaku „Jučer”, „Danas!”, „Sutra”, „Za 2 dana”, „Prije 2 dana”, datum rođenja, godine, poštivanje zabrane „Ne kontaktirati” te mogućnost slanja čestitke za ovlaštene korisnike), kao i izravni prečac „Prikaži u Članovima” (/members?birthday=1) s posebnim filterom za rođendane ±2 dana."
+      }
+    ]
+  },
+  {
     version: "v28.11.2026",
     dateLabel: "28/11/2026",
     title: "Praćenje kvota besplatnih API alata i centralni Gemini API rate limiter (9/10 RPM)",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "poboljsanje",

@@ -34,6 +34,7 @@ import {
 } from "lucide-react"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
+import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useAuth } from "@/contexts/auth-context"
@@ -141,7 +142,7 @@ export function AppFooter() {
               title="Kliknite za pregled svih promjena u verzijama (Changelog)"
               className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 text-xs font-mono font-bold text-[#b58442] dark:text-[#CEA369] hover:bg-amber-500/20 hover:underline transition-colors"
             >
-              v28.11.2026
+              v30.11.2026
             </Link>
           </div>
           <span className="hidden sm:inline text-border">•</span>
@@ -397,7 +398,7 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
 
         <Link
           href="/changelog"
-          title={isCollapsed ? "Popis promjena (v28.11.2026)" : undefined}
+          title={isCollapsed ? "Popis promjena (v30.11.2026)" : undefined}
           onClick={() => setMobileMenuOpen(false)}
           className={cn(
             "flex items-center justify-between rounded-lg py-1.5 text-xs transition-colors",
@@ -413,7 +414,7 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
           </span>
           {!isCollapsed && (
             <span className="rounded bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-mono font-bold text-[#b58442] shrink-0">
-              v28.11.2026
+              v30.11.2026
             </span>
           )}
         </Link>
@@ -477,6 +478,7 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
         </Link>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <BirthdayIndicatorButton compact />
           <GlobalQuickSearch variant="icon" />
           {user && (
             <div className="flex items-center gap-1.5 pr-0.5">
