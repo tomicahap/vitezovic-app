@@ -6,7 +6,7 @@ import { useState, useMemo, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import {
   Search, Plus, Calendar, Clock, MapPin, Users, Paperclip, Image as ImageIcon,
-  ChevronLeft, ChevronRight, Loader2, Mic, X, Youtube, Mail, FileText, Pencil, Save, RefreshCw, Landmark
+  ChevronLeft, ChevronRight, Loader2, Mic, X, Youtube, Mail, FileText, Pencil, Save, RefreshCw, Landmark, FolderOpen, CloudUpload
 } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -40,6 +40,7 @@ import { AddLibraryDialog } from "./add-library-dialog"
 import { ExternalLibrary } from "@/types/external-library"
 import { LecturesMap } from "./lectures-map-wrapper"
 import { EventPdfPreviewDialog } from "./event-pdf-preview-dialog"
+import { EventsDriveMigrationModal } from "./events-drive-migration-modal"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -66,7 +67,7 @@ const formatDate = formatDateLong
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function LecturesContent() {
-  const { lectures, isLoading, updateLecture } = useLectures()
+  const { lectures, isLoading, updateLecture, refreshLectures } = useLectures()
   const { members } = useMembers()
   const { user } = useAuth()
   const { addLog } = useActivityLog()
@@ -85,6 +86,7 @@ export function LecturesContent() {
     }
   }, [user?.id])
   const canEdit = user?.role === "admin" || user?.accessRights?.lectures?.edit === true
+  const isAdmin = user?.role === "admin"
 
   const [search, setSearch] = useState("")
   const [typeFilter, setTypeFilter] = useState("all")
@@ -98,6 +100,7 @@ export function LecturesContent() {
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list')
   const [selectedLibrary, setSelectedLibrary] = useState<ExternalLibrary | null>(null)
   const [showAddLibrary, setShowAddLibrary] = useState(false)
+  const [driveMigrationOpen, setDriveMigrationOpen] = useState(false)
 
   // ── Rename Lecture State
   const [renameLecture, setRenameLecture] = useState<Lecture | null>(null)
@@ -192,6 +195,17 @@ export function LecturesContent() {
               <Button variant="ghost" size="sm" onClick={() => { setSearch(""); setTypeFilter("all"); setStatusFilter("all"); setYearFilter("all"); setPage(1) }}
                 className="gap-1.5 text-muted-foreground text-xs">
                 <X className="h-3.5 w-3.5" /> Poništi filtere
+              </Button>
+            )}
+            {isAdmin && activeTab === 'lectures' && (
+              <Button
+                variant="outline"
+                className="gap-2 border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 font-semibold text-xs md:text-sm h-9"
+                onClick={() => setDriveMigrationOpen(true)}
+                title="Analiziraj i prebaci postojeće slike i priloge predavanja i gostovanja u mapu SJEDNICE I PREDAVANJA na Google Driveu"
+              >
+                <CloudUpload className="h-4 w-4" />
+                Migracija na Drive
               </Button>
             )}
             {canEdit && (
@@ -453,6 +467,18 @@ export function LecturesContent() {
                             </div>
 
                             <div className="flex items-center gap-2">
+                              {lecture.drive_folder_url && (
+                                <a
+                                  href={lecture.drive_folder_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100"
+                                  title="Otvori Google Drive mapu događaja"
+                                >
+                                  <FolderOpen className="h-3 w-3" /> Drive mapa
+                                </a>
+                              )}
                               <button
                                 type="button"
                                 onClick={e => {
@@ -577,6 +603,17 @@ export function LecturesContent() {
         />
       )}
       {showAdd && <AddLectureDialog onClose={() => setShowAdd(false)} />}
+      {isAdmin && (
+        <EventsDriveMigrationModal
+          open={driveMigrationOpen}
+          defaultScope="lecture"
+          user={user}
+          onClose={() => setDriveMigrationOpen(false)}
+          onCompleted={() => {
+            refreshLectures()
+          }}
+        />
+      )}
       {selectedLibrary && <LibraryContactLogsDialog library={selectedLibrary} onClose={() => setSelectedLibrary(null)} />}
       {showAddLibrary && <AddLibraryDialog onClose={() => setShowAddLibrary(false)} />}
 

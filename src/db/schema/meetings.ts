@@ -25,6 +25,8 @@ export const meetings = sqliteTable('meetings', {
   youtubeUrl: text('youtube_url'),
   notificationSentAt: text('notification_sent_at'),
   notificationRecipients: text('notification_recipients'),
+  driveFolderId: text('drive_folder_id'),
+  driveFolderUrl: text('drive_folder_url'),
   createdBy: text('created_by'),
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),

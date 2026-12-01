@@ -3,6 +3,11 @@ import { DatabaseService } from '@/lib/database'
 import { inferCityFromLocationOrTitle } from '@/lib/croatia-cities'
 import { TrashService, extractActor } from '@/lib/trash'
 import { parseExternalAttendees } from '@/lib/attendance'
+import {
+  ensureEventDriveFolder,
+  isGoogleDriveConfigured,
+  trashDriveItem,
+} from '@/lib/event-drive'
 
 const db = DatabaseService as any
 
@@ -77,7 +82,15 @@ export async function POST(request: NextRequest) {
         youtube_url: data.youtube_url ?? null,
         created_by: data.created_by ?? null,
       })
-      const lecture = db.getLecture(lectureId)
+      let lecture = db.getLecture(lectureId)
+      if (lecture && isGoogleDriveConfigured()) {
+        try {
+          await ensureEventDriveFolder('lecture', lecture)
+          lecture = db.getLecture(lectureId)
+        } catch (driveErr) {
+          console.warn('[Lectures] Automatsko kreiranje Drive mape pri dodavanju predavanja nije uspjelo:', driveErr)
+        }
+      }
       return NextResponse.json({ success: true, lecture: parseLecture(lecture) })
     }
 
@@ -118,12 +131,33 @@ export async function POST(request: NextRequest) {
           : JSON.stringify(data.notification_recipients || [])
       }
       db.updateLecture(id, updatePayload)
+      if (oldLecture && data.attachments !== undefined) {
+        try {
+          const oldAtts = typeof oldLecture.attachments === 'string'
+            ? JSON.parse(oldLecture.attachments || '[]')
+            : (oldLecture.attachments || [])
+          const nextAtts = Array.isArray(data.attachments) ? data.attachments : []
+          const remainingDriveIds = new Set(
+            nextAtts.map((a: any) => String(a?.driveFileId || '').trim()).filter(Boolean)
+          )
+          for (const oldAtt of Array.isArray(oldAtts) ? oldAtts : []) {
+            const oldDriveId = String(oldAtt?.driveFileId || '').trim()
+            if (oldDriveId && !remainingDriveIds.has(oldDriveId)) {
+              await trashDriveItem(oldDriveId)
+            }
+          }
+        } catch {}
+      }
       return NextResponse.json({ success: true })
     }
 
     if (action === 'delete' && id) {
       const actor = extractActor(request, body)
+      const oldLecture = db.getLecture(id)
       TrashService.trashLecture(id, actor)
+      if (oldLecture?.drive_folder_id) {
+        await trashDriveItem(String(oldLecture.drive_folder_id))
+      }
       return NextResponse.json({ success: true })
     }
 

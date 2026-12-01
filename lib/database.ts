@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 32
+const DB_SCHEMA_VERSION = 33
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -817,6 +817,7 @@ db.exec(`
     googleServiceAccountJson TEXT,
     googleDriveFolderId TEXT,
     googleDriveResearchFolderId TEXT,
+    googleDriveEventsFolderId TEXT,
     paymentEmailSubject TEXT DEFAULT 'Obavijest o članarini',
     paymentEmailBody TEXT,
     paymentSlipUrl TEXT,
@@ -844,6 +845,8 @@ db.exec(`
     next_meeting_location TEXT,
     next_meeting_agenda TEXT, -- JSON
     youtube_url TEXT,
+    drive_folder_id TEXT,
+    drive_folder_url TEXT,
     created_by TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -1222,6 +1225,8 @@ try {
       attachments TEXT,
       status TEXT DEFAULT 'scheduled',
       youtube_url TEXT,
+      drive_folder_id TEXT,
+      drive_folder_url TEXT,
       created_by TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -1352,6 +1357,11 @@ try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveUrl TEXT') } catch (e)
 try { db.exec('ALTER TABLE settings ADD COLUMN googleServiceAccountJson TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveFolderId TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveResearchFolderId TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveEventsFolderId TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE meetings ADD COLUMN drive_folder_id TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE meetings ADD COLUMN drive_folder_url TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE lectures ADD COLUMN drive_folder_id TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE lectures ADD COLUMN drive_folder_url TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveOnlyDownload INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN dropboxAppKey TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN dropboxAppSecret TEXT') } catch (e) {}
@@ -1438,6 +1448,8 @@ try {
       attachments TEXT,  -- JSON
       status TEXT DEFAULT 'scheduled',
       youtube_url TEXT,
+      drive_folder_id TEXT,
+      drive_folder_url TEXT,
       created_by TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -2381,6 +2393,11 @@ export class DatabaseService {
         'ALTER TABLE research_inquiries ADD COLUMN drive_folder_id TEXT',
         'ALTER TABLE research_inquiries ADD COLUMN drive_folder_url TEXT',
         'ALTER TABLE settings ADD COLUMN googleDriveResearchFolderId TEXT',
+        'ALTER TABLE settings ADD COLUMN googleDriveEventsFolderId TEXT',
+        'ALTER TABLE meetings ADD COLUMN drive_folder_id TEXT',
+        'ALTER TABLE meetings ADD COLUMN drive_folder_url TEXT',
+        'ALTER TABLE lectures ADD COLUMN drive_folder_id TEXT',
+        'ALTER TABLE lectures ADD COLUMN drive_folder_url TEXT',
         'ALTER TABLE settings ADD COLUMN adminName TEXT',
         'ALTER TABLE settings ADD COLUMN adminPassword TEXT',
         'ALTER TABLE settings ADD COLUMN adminPersonalNotes TEXT DEFAULT ""',

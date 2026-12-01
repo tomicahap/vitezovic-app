@@ -27,8 +27,14 @@ export interface MeetingAttachment {
   id: string
   name: string
   url: string
-  fileType: 'image' | 'pdf' | 'word'
+  fileType: string
   size?: number
+  mimeType?: string
+  sha256?: string | null
+  storage?: 'google_drive' | 'local'
+  driveFileId?: string | null
+  driveWebViewLink?: string | null
+  driveFolderId?: string | null
 }
 
 export interface Meeting {
@@ -52,6 +58,8 @@ export interface Meeting {
   chairperson?: string
   minute_taker?: string
   youtube_url?: string
+  drive_folder_id?: string | null
+  drive_folder_url?: string | null
   notification_sent_at?: string | null
   notification_recipients?: string | null
   created_by?: string

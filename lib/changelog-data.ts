@@ -14,13 +14,17 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
     version: "v01.12.2026",
     dateLabel: "01/12/2026",
-    title: "Google Drive pohrana za Istraživanja („Istraživanja društva”) i automatski Excel backup članova i knjižnice",
+    title: "Google Drive pohrana za Istraživanja, Sjednice, Predavanja i Gostovanja te automatski Excel backup članova i knjižnice",
     badge: "Najnovije izdanje",
     isLatest: true,
     changes: [
       {
         type: "novo",
         text: "Automatske mape predmeta u „Istraživanja društva” na Google Driveu (lib/inquiry-drive.ts, lib/database.ts, src/db/client.ts, src/db/schema/other.ts, app/api/projects/inquiries/route.ts): prilikom ručnog otvaranja predmeta ili prebacivanja upita iz Gmail Inboxa sustav automatski pronalazi ili stvara glavnu mapu „Istraživanja društva” unutar Google Drive mape Društva te za svaki predmet kreira privatnu podmapu formata „#<ID> - <Ime i prezime> - <Predmet>” (Opcija A — privatno s ovlaštenim pregledom i preuzimanjem kroz CMS) i automatski upisuje njezin link u polje vanjske poveznice predmeta (external_link)."
+      },
+      {
+        type: "novo",
+        text: "Google Drive pohrana slika i priloga za Sjednice, Skupštine, Sastanke, Predavanja i Gostovanja u mapi „SJEDNICE I PREDAVANJA” (lib/event-drive.ts, app/api/events/upload/route.ts, app/api/events/drive/route.ts, app/api/events/drive/migrate/route.ts, components/events-drive-migration-modal.tsx, components/meeting-detail-dialog.tsx, components/lecture-detail-dialog.tsx, components/meetings-content.tsx, components/lectures-content.tsx): svaka sjednica, skupština, sastanak, predavanje, rodoslovno druženje i gostovanje dobiva privatnu podmapu formata „YYYY-MM-DD - Vrsta - Naslov (#ID)” unutar mape „SJEDNICE I PREDAVANJA”. Sve slike, galerije i dokumenti (do 50 MB) spremaju se i prikazuju izravno s Google Drivea bez opterećenja hosting diska, sinkronizirani su s Trash/Undelete sustavom (lib/trash.ts), a Administrator putem gumba „Migracija na Drive” može analizirati i sigurno prebaciti postojeće slike i priloge sa servera na Drive."
       },
       {
         type: "novo",
@@ -36,7 +40,7 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       },
       {
         type: "poboljsanje",
-        text: "Nadogradnja sheme baze na verziju 32 (DB_SCHEMA_VERSION = 32 / DRIZZLE_SCHEMA_VERSION = 32): dodani su stupci research_inquiries.drive_folder_id, research_inquiries.drive_folder_url i settings.googleDriveResearchFolderId (uključujući Postavke -> Google Drive, povrat starijih backupova u restoreDatabase() i Dry-Run provjeru u lib/backup.ts)."
+        text: "Nadogradnja sheme baze na verziju 33 (DB_SCHEMA_VERSION = 33 / DRIZZLE_SCHEMA_VERSION = 33): dodani su stupci drive_folder_id i drive_folder_url u tablice research_inquiries, meetings i lectures te settings.googleDriveResearchFolderId i settings.googleDriveEventsFolderId (uključujući Postavke -> Google Drive, povrat starijih backupova u restoreDatabase() i Dry-Run provjeru u lib/backup.ts)."
       }
     ]
   },

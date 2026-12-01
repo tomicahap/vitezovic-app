@@ -34,6 +34,7 @@ export const settings = sqliteTable('settings', {
   googleServiceAccountJson: text('googleServiceAccountJson'),
   googleDriveFolderId: text('googleDriveFolderId'),
   googleDriveResearchFolderId: text('googleDriveResearchFolderId'),
+  googleDriveEventsFolderId: text('googleDriveEventsFolderId'),
   meetingTypes: text('meetingTypes'), // JSON
   meetingLocations: text('meetingLocations'), // JSON
   gmailMailbox: text('gmailMailbox'),

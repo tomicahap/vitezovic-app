@@ -7,7 +7,7 @@ import {
   X, Calendar, Clock, MapPin, Users, FileText, Paperclip,
   Plus, Trash2, Check, CheckCircle, Image, File, FileType2, Download,
   Printer, Save, Edit3, Search, ChevronRight, ZoomIn, BarChart3, Mail,
-  Pencil, ChevronUp, ChevronDown
+  Pencil, ChevronUp, ChevronDown, FolderOpen, ExternalLink, Loader2
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -147,10 +147,12 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
   const canNotify = isAdmin || user?.accessRights?.meetings?.edit === true
 
   const [meeting, setMeeting] = useState<Meeting>(initialMeeting)
+  const loadedIdRef = useRef<number>(initialMeeting.id)
   const [activeTab, setActiveTab] = useState<Tab>("details")
   const [isDirty, setIsDirty] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [uploadingFile, setUploadingFile] = useState(false)
+  const [ensuringDriveFolder, setEnsuringDriveFolder] = useState(false)
   const [newAgendaText, setNewAgendaText] = useState("")
   const [addingAgenda, setAddingAgenda] = useState(false)
   const [attendeeSearch, setAttendeeSearch] = useState("")
@@ -171,8 +173,20 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    setMeeting(initialMeeting)
-    setIsDirty(false)
+    if (loadedIdRef.current !== initialMeeting.id) {
+      loadedIdRef.current = initialMeeting.id
+      setMeeting(initialMeeting)
+      setIsDirty(false)
+    } else {
+      setMeeting(prev => ({
+        ...prev,
+        attachments: initialMeeting.attachments ?? prev.attachments,
+        drive_folder_id: initialMeeting.drive_folder_id ?? prev.drive_folder_id,
+        drive_folder_url: initialMeeting.drive_folder_url ?? prev.drive_folder_url,
+        notification_sent_at: initialMeeting.notification_sent_at ?? prev.notification_sent_at,
+        notification_recipients: initialMeeting.notification_recipients ?? prev.notification_recipients,
+      }))
+    }
   }, [initialMeeting])
 
   function patch(updates: Partial<Meeting>) {
@@ -299,28 +313,98 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
 
   // ─── Attachments ──────────────────────────────────────────────────────────
 
+  function getEventAuthHeaders(): Record<string, string> {
+    if (!user) return {}
+    return {
+      "x-user-id": String(user.id ?? ""),
+      "x-user-role": String(user.role ?? ""),
+      "x-user-email": String(user.email ?? ""),
+    }
+  }
+
+  async function handleEnsureDriveFolder() {
+    if (ensuringDriveFolder) return
+    setEnsuringDriveFolder(true)
+    try {
+      const res = await fetch("/api/events/drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getEventAuthHeaders() },
+        body: JSON.stringify({
+          action: "ensure-folder",
+          entityType: "meeting",
+          entityId: meeting.id,
+          actor: user ? { id: user.id, name: user.name, role: user.role, email: user.email } : undefined,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.error) {
+        throw new Error(data.error || "Nije moguće kreirati Google Drive mapu sjednice.")
+      }
+      setMeeting(prev => ({
+        ...prev,
+        drive_folder_id: data.folderId || prev.drive_folder_id,
+        drive_folder_url: data.folderUrl || prev.drive_folder_url,
+      }))
+      await reloadMeetings()
+      toast.success(`Google Drive mapa je spremna („${data.folderName || meeting.title}”).`)
+    } catch (e: any) {
+      toast.error(e?.message || "Greška pri povezivanju s Google Driveom.")
+    } finally {
+      setEnsuringDriveFolder(false)
+    }
+  }
+
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files
     if (!files || files.length === 0) return
     setUploadingFile(true)
     try {
-      const newAttachments = [...(meeting.attachments || [])]
+      let uploadedCount = 0
+      let duplicateCount = 0
+      let latestAttachments = meeting.attachments || []
+      let nextFolderId = meeting.drive_folder_id
+      let nextFolderUrl = meeting.drive_folder_url
+
       for (let i = 0; i < files.length; i++) {
         const file = files[i]
         const form = new FormData()
         form.append("file", file)
-        const res = await fetch("/api/meetings/upload", { method: "POST", body: form })
-        if (res.ok) {
-          const { url, name, fileType, size } = await res.json()
-          newAttachments.push({ id: generateId(), name, url, fileType, size })
+        form.append("entityType", "meeting")
+        form.append("entityId", String(meeting.id))
+        const res = await fetch("/api/events/upload", {
+          method: "POST",
+          headers: getEventAuthHeaders(),
+          body: form,
+        })
+        const data = await res.json().catch(() => ({}))
+        if (res.ok && data.success) {
+          if (data.duplicate) duplicateCount++
+          else uploadedCount++
+          if (Array.isArray(data.attachments)) latestAttachments = data.attachments
+          if (data.drive_folder_id) nextFolderId = data.drive_folder_id
+          if (data.drive_folder_url) nextFolderUrl = data.drive_folder_url
         } else {
-          const err = await res.json()
-          toast.error(err.error || "Greška pri uploadu")
+          toast.error(data.error || `Greška pri uploadu datoteke "${file.name}".`)
         }
       }
-      patch({ attachments: newAttachments })
-    } catch { toast.error("Greška pri uploadu datoteke.") }
-    finally {
+
+      if (uploadedCount > 0 || duplicateCount > 0) {
+        setMeeting(prev => ({
+          ...prev,
+          attachments: latestAttachments,
+          drive_folder_id: nextFolderId,
+          drive_folder_url: nextFolderUrl,
+        }))
+        await reloadMeetings()
+        if (uploadedCount > 0) {
+          toast.success(`Preneseno na Google Drive (${uploadedCount} ${uploadedCount === 1 ? "datoteka" : "datoteke/a"}).`)
+        } else if (duplicateCount > 0) {
+          toast.info("Odabrana datoteka već postoji na ovoj sjednici.")
+        }
+      }
+    } catch {
+      toast.error("Greška pri prijenosu datoteke na Google Drive.")
+    } finally {
       setUploadingFile(false)
       if (fileInputRef.current) fileInputRef.current.value = ""
     }
@@ -447,6 +531,17 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
                   <CheckCircle className="h-3 w-3 text-emerald-600" />
                   Obavijest poslana {meeting.notification_sent_at ? formatInvitationDateTime(meeting.notification_sent_at) : ''}
                 </span>
+              )}
+              {meeting.drive_folder_url && (
+                <a
+                  href={meeting.drive_folder_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-colors"
+                  title="Otvori podmapu u SJEDNICE I PREDAVANJA na Google Driveu"
+                >
+                  <FolderOpen className="h-3 w-3" /> Google Drive mapa
+                </a>
               )}
             </div>
             {canEdit ? (
@@ -998,30 +1093,75 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
 
           {/* ── Tab: Prilozi ───────────────────────────────────────────────── */}
           {activeTab === "attachments" && (
-            <div className="p-6">
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <p className="text-sm font-semibold">Priložene datoteke</p>
-                  <p className="text-xs text-muted-foreground">Slike, PDF i Word dokumenti</p>
+            <div className="p-6 space-y-4">
+              {/* Google Drive mapa događaja */}
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <FolderOpen className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <div className="text-xs min-w-0">
+                    <p className="font-bold text-emerald-950">Google Drive mapa sjednice („SJEDNICE I PREDAVANJA”)</p>
+                    {meeting.drive_folder_url ? (
+                      <p className="text-[11px] text-emerald-900/80 truncate">
+                        Sve nove slike i dokumenti spremaju se izravno u ovu privatnu mapu na Google Driveu.
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-muted-foreground">
+                        Podmapa na Google Driveu još nije povezana (kreira se automatski pri prijenosu datoteka).
+                      </p>
+                    )}
+                  </div>
                 </div>
-                {isAdmin && (
+                {meeting.drive_folder_url ? (
+                  <a
+                    href={meeting.drive_folder_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 px-3 py-1.5 text-xs font-bold shadow-2xs shrink-0"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Otvori mapu na Driveu
+                  </a>
+                ) : canEdit ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={ensuringDriveFolder}
+                    onClick={handleEnsureDriveFolder}
+                    className="rounded-full h-8 text-xs border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100 font-bold"
+                  >
+                    {ensuringDriveFolder ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                    ) : (
+                      <FolderOpen className="h-3.5 w-3.5 mr-1.5" />
+                    )}
+                    Kreiraj Google Drive mapu
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-semibold">Priložene datoteke i slike</p>
+                  <p className="text-xs text-muted-foreground">Slike, PDF, Word, Excel, PowerPoint, ZIP (maks. 50 MB — pohrana izravno na Google Drive)</p>
+                </div>
+                {canEdit && (
                   <Button variant="outline" size="sm" className="gap-2"
                     onClick={() => fileInputRef.current?.click()} disabled={uploadingFile}>
-                    {uploadingFile ? <span className="animate-pulse">Uploading…</span> : <><Plus className="h-4 w-4" /> Dodaj datoteku</>}
+                    {uploadingFile ? <><Loader2 className="h-4 w-4 animate-spin" /> Prijenos na Drive…</> : <><Plus className="h-4 w-4" /> Dodaj datoteku</>}
                   </Button>
                 )}
                 <input ref={fileInputRef} type="file" className="hidden"
-                  accept="image/*,.pdf,.doc,.docx" multiple onChange={handleFileUpload} />
+                  accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.zip" multiple onChange={handleFileUpload} />
               </div>
 
               {(meeting.attachments || []).length === 0 ? (
                 <div className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-border py-12 text-center hover:border-accent transition-colors"
-                  onClick={() => isAdmin && fileInputRef.current?.click()}>
+                  onClick={() => canEdit && fileInputRef.current?.click()}>
                   <Paperclip className="mb-3 h-8 w-8 text-muted-foreground/40" />
                   <p className="text-sm text-muted-foreground">
-                    {isAdmin ? "Klikni ili povuci datoteku ovdje" : "Još nema priloženih datoteka"}
+                    {canEdit ? "Klikni ili povuci sliku ili dokument ovdje" : "Još nema priloženih datoteka"}
                   </p>
-                  <p className="mt-1 text-xs text-muted-foreground/60">Slike, PDF, Word • maks. 20 MB</p>
+                  <p className="mt-1 text-xs text-muted-foreground/60">Slike, PDF, Word, Excel, PowerPoint, ZIP • maks. 50 MB</p>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1033,14 +1173,29 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
                           <img src={att.url} alt={att.name}
                             className="h-full w-full object-cover cursor-pointer transition-transform group-hover:scale-105"
                             onClick={() => setLightboxImg({ url: att.url, name: att.name })} />
+                          <div className="absolute top-1.5 left-1.5">
+                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shadow-2xs ${
+                              att.driveFileId
+                                ? "bg-emerald-50/95 text-emerald-800 border-emerald-200"
+                                : "bg-white/90 text-slate-600 border-slate-200"
+                            }`}>
+                              {att.driveFileId ? "Drive" : "Server"}
+                            </span>
+                          </div>
                           <div className="absolute inset-0 flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 bg-black/40 transition-opacity">
                             <button onClick={() => setLightboxImg({ url: att.url, name: att.name })}
-                              className="rounded-full bg-white/90 p-1.5">
+                              className="rounded-full bg-white/90 p-1.5" title="Povećaj sliku">
                               <ZoomIn className="h-3.5 w-3.5" />
                             </button>
-                            {isAdmin && (
+                            {att.driveWebViewLink && (
+                              <a href={att.driveWebViewLink} target="_blank" rel="noopener noreferrer"
+                                className="rounded-full bg-white/90 p-1.5 text-emerald-800" title="Otvori na Google Driveu">
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                            {canEdit && (
                               <button onClick={() => removeAttachment(att.id)}
-                                className="rounded-full bg-red-500 p-1.5 text-white">
+                                className="rounded-full bg-red-500 p-1.5 text-white" title="Ukloni sliku">
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             )}
@@ -1054,25 +1209,48 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
                   )}
 
                   {/* Document list */}
-                  {meeting.attachments.filter(a => a.fileType !== "image").map(att => (
+                  {meeting.attachments.filter(a => a.fileType !== "image").map(att => {
+                    const isDriveAtt = Boolean(att.driveFileId)
+                    const downloadHref = isDriveAtt
+                      ? `${att.url}${String(att.url || "").includes("?") ? "&" : "?"}download=1`
+                      : att.url
+                    return (
                     <div key={att.id} className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3">
                       <FileIcon fileType={att.fileType} />
                       <div className="flex-1 min-w-0">
-                        <p className="truncate text-sm font-medium">{att.name}</p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <a href={att.url} target="_blank" rel="noopener noreferrer" className="truncate text-sm font-medium hover:underline">
+                            {att.name}
+                          </a>
+                          <span className={`shrink-0 text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                            isDriveAtt
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
+                          }`}>
+                            {isDriveAtt ? "Drive" : "Server"}
+                          </span>
+                        </div>
                         {att.size && <p className="text-xs text-muted-foreground">{formatBytes(att.size)}</p>}
                       </div>
-                      <a href={att.url} target="_blank" rel="noopener noreferrer" download
+                      {att.driveWebViewLink && (
+                        <a href={att.driveWebViewLink} target="_blank" rel="noopener noreferrer"
+                          className="rounded-lg p-1.5 text-emerald-700 hover:bg-emerald-50" title="Otvori na Google Driveu">
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
+                      )}
+                      <a href={downloadHref} target="_blank" rel="noopener noreferrer" download={att.name}
                         className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground" title="Preuzmi">
                         <Download className="h-4 w-4" />
                       </a>
-                      {isAdmin && (
+                      {canEdit && (
                         <button onClick={() => removeAttachment(att.id)}
-                          className="rounded-lg p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600">
+                          className="rounded-lg p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600" title="Ukloni">
                           <Trash2 className="h-4 w-4" />
                         </button>
                       )}
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

@@ -35,6 +35,8 @@ export class MeetingService {
       chairperson: m.chairperson,
       minuteTaker: m.minute_taker !== undefined ? m.minute_taker : m.minuteTaker,
       youtubeUrl: m.youtube_url !== undefined ? m.youtube_url : m.youtubeUrl,
+      driveFolderId: m.drive_folder_id !== undefined ? m.drive_folder_id : m.driveFolderId,
+      driveFolderUrl: m.drive_folder_url !== undefined ? m.drive_folder_url : m.driveFolderUrl,
       createdBy: m.created_by !== undefined ? m.created_by : m.createdBy,
     };
 
@@ -92,6 +94,8 @@ export class MeetingService {
       minute_taker: m.minuteTaker || m.minute_taker,
       created_by: m.createdBy || m.created_by,
       youtube_url: m.youtubeUrl || m.youtube_url,
+      drive_folder_id: m.driveFolderId || m.drive_folder_id || null,
+      drive_folder_url: m.driveFolderUrl || m.drive_folder_url || null,
       notification_sent_at: m.notificationSentAt || m.notification_sent_at || null,
       notification_recipients: m.notificationRecipients || m.notification_recipients || null,
       agenda,

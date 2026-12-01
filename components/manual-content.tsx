@@ -373,9 +373,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
         ]
       },
       {
-        title: "4. Evidencija prisutnih, vanjske osobe, prilozi i ispis PDF zapisnika",
+        title: "4. Evidencija prisutnih, vanjske osobe, Google Drive prilozi („SJEDNICE I PREDAVANJA”) i ispis PDF zapisnika",
         description:
-          "U detaljima sjednice označite prisutne članove, a po potrebi upišite i vanjske osobe (goste koji nisu članovi ni u bazi — u sučelju i PDF zapisniku jasno su istaknute ljubičastom bojom i oznakom „Nije član”). Upišite tekst zapisnika, priložite dokumente (PDF, Word, slike) te jednim klikom generirajte službeni PDF zapisnik spreman za ispis i potpis."
+          "U detaljima sjednice označite prisutne članove, a po potrebi upišite i vanjske osobe (goste koji nisu članovi ni u bazi — u sučelju i PDF zapisniku jasno su istaknute ljubičastom bojom i oznakom „Nije član”). Upišite tekst zapisnika, priložite dokumente i fotografije (PDF, Word, Excel, PowerPoint, slike do 50 MB — sustav ih automatski sprema na Google Drive u podmapu sjednice unutar mape „SJEDNICE I PREDAVANJA”, bez zauzimanja diska servera; Administrator gumbom „Migracija na Drive” može prebaciti i starije priloge sa servera) te jednim klikom generirajte službeni PDF zapisnik spreman za ispis i potpis."
       }
     ]
   },
@@ -398,9 +398,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Klikom na „+ Novo predavanje” unesite naslov teme, ime i prezime predavača, datum i vrijeme održavanja, lokaciju, kratki sažetak izlaganja i bilješke. Klikom na postojuću stavku otvara se široki prikaz detalja preko cijele radne površine (od lijevog izbornika do desnog ruba ekrana)."
       },
       {
-        title: "Slanje e-mail najave članovima i sažetka nakon održanog predavanja",
+        title: "Slanje e-mail najave članovima, sažetak i Google Drive pohrana fotografija i materijala",
         description:
-          "Kao i kod sjednica, iz detalja predavanja možete poslati e-mail pozivnicu članovima prije događaja te naknadni sažetak s materijalima ili poveznicom na snimku nakon što je predavanje održano."
+          "Kao i kod sjednica, iz detalja predavanja ili gostovanja možete poslati e-mail pozivnicu članovima prije događaja te naknadni sažetak s materijalima ili poveznicom na snimku nakon što je događaj održan. Sve učitane fotografije, prezentacije i dokumenti automatski se spremaju u podmapu događaja unutar Google Drive mape „SJEDNICE I PREDAVANJA” (uz gumb „Migracija na Drive” za prebacivanje ranijih priloga sa servera)."
       },
       {
         title: "Prilozi, evidencija prisutnih (članovi i vanjski gosti) i PDF ispis",

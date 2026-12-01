@@ -26,6 +26,8 @@ import {
   Save,
   RefreshCw,
   History,
+  FolderOpen,
+  CloudUpload,
 } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -60,6 +62,7 @@ import { AddMeetingDialog } from "./add-meeting-dialog"
 import { PollsList } from "./polls-list"
 import { AddPollDialog } from "./add-poll-dialog"
 import { EventPdfPreviewDialog } from "./event-pdf-preview-dialog"
+import { EventsDriveMigrationModal } from "./events-drive-migration-modal"
 import {
   BoardAnnouncementDialog,
   canUserSendBoardAnnouncement,
@@ -113,7 +116,7 @@ const PAGE_SIZE = 8
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function MeetingsContent() {
-  const { meetings, isLoading, updateMeeting } = useMeetings()
+  const { meetings, isLoading, updateMeeting, reload: reloadMeetings } = useMeetings()
   const { members } = useMembers()
   const { user } = useAuth()
   const { addLog } = useActivityLog()
@@ -148,6 +151,7 @@ export function MeetingsContent() {
   const [showAddDialog, setShowAddDialog] = useState(false)
   const [showAddPollDialog, setShowAddPollDialog] = useState(false)
   const [pdfPreviewMeeting, setPdfPreviewMeeting] = useState<Meeting | null>(null)
+  const [driveMigrationOpen, setDriveMigrationOpen] = useState(false)
   const [boardAnnouncementOpen, setBoardAnnouncementOpen] = useState(false)
   const [boardAnnouncementInitialTab, setBoardAnnouncementInitialTab] = useState<"edit" | "history">("edit")
   const canSendBoardAnnouncement = useMemo(
@@ -278,6 +282,17 @@ export function MeetingsContent() {
               </Button>
             )}
 
+            {isAdmin && activeTab === "meetings" && (
+              <Button
+                variant="outline"
+                className="gap-2 border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 font-semibold"
+                onClick={() => setDriveMigrationOpen(true)}
+                title="Analiziraj i prebaci postojeće slike i priloge sjednica i predavanja u mapu SJEDNICE I PREDAVANJA na Google Driveu"
+              >
+                <CloudUpload className="h-4 w-4" />
+                Migracija na Drive
+              </Button>
+            )}
             {canEdit && activeTab === "meetings" && (
               <Button
                 className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
@@ -683,6 +698,18 @@ export function MeetingsContent() {
                           {meeting.attachments.length}
                         </span>
                       )}
+                      {meeting.drive_folder_url && (
+                        <a
+                          href={meeting.drive_folder_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100"
+                          title="Otvori Google Drive mapu sjednice"
+                        >
+                          <FolderOpen className="h-3 w-3" /> Drive mapa
+                        </a>
+                      )}
                       {hasNextMeeting && (
                         <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-medium text-accent">
                           <CalendarDays className="h-3 w-3" />
@@ -794,6 +821,17 @@ export function MeetingsContent() {
           id={pdfPreviewMeeting.id}
           title={pdfPreviewMeeting.title}
           onClose={() => setPdfPreviewMeeting(null)}
+        />
+      )}
+      {isAdmin && (
+        <EventsDriveMigrationModal
+          open={driveMigrationOpen}
+          defaultScope="meeting"
+          user={user}
+          onClose={() => setDriveMigrationOpen(false)}
+          onCompleted={() => {
+            reloadMeetings()
+          }}
         />
       )}
 

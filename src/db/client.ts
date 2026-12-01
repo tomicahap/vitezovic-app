@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 32
+const DRIZZLE_SCHEMA_VERSION = 33
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -111,6 +111,8 @@ try {
   ensureColumn('meetings', 'youtube_url', 'TEXT');
   ensureColumn('meetings', 'notification_sent_at', 'TEXT');
   ensureColumn('meetings', 'notification_recipients', 'TEXT');
+  ensureColumn('meetings', 'drive_folder_id', 'TEXT');
+  ensureColumn('meetings', 'drive_folder_url', 'TEXT');
   ensureColumn('meetings', 'created_by', 'TEXT');
 
   // Lectures
@@ -122,6 +124,8 @@ try {
   ensureColumn('lectures', 'external_attendees', 'TEXT DEFAULT "[]"');
   ensureColumn('lectures', 'attachments', 'TEXT');
   ensureColumn('lectures', 'status', 'TEXT DEFAULT "scheduled"');
+  ensureColumn('lectures', 'drive_folder_id', 'TEXT');
+  ensureColumn('lectures', 'drive_folder_url', 'TEXT');
   ensureColumn('lectures', 'created_by', 'TEXT');
 
   // Votes
@@ -157,6 +161,7 @@ try {
 
   // Settings
   ensureColumn('settings', 'googleDriveResearchFolderId', 'TEXT');
+  ensureColumn('settings', 'googleDriveEventsFolderId', 'TEXT');
   ensureColumn('settings', 'adminName', 'TEXT');
   ensureColumn('settings', 'adminPassword', 'TEXT');
   ensureColumn('settings', 'adminPersonalNotes', 'TEXT DEFAULT ""');

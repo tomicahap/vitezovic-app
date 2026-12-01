@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { confirmAction } from "@/components/ui/confirm-dialog"
 import {
   X, Calendar, Clock, MapPin, Users, Paperclip, Plus,
-  Trash2, Check, CheckCircle, Image, File, FileType2, Download, Save, Search, ZoomIn, User, Youtube, ExternalLink, Mail, FileText, Pencil
+  Trash2, Check, CheckCircle, Image, File, FileType2, Download, Save, Search, ZoomIn, User, Youtube, ExternalLink, Mail, FileText, Pencil, FolderOpen, Loader2
 } from "lucide-react"
 import { EventPdfPreviewDialog } from "./event-pdf-preview-dialog"
 import { Button } from "@/components/ui/button"
@@ -87,6 +87,7 @@ export function LectureDetailDialog({ lecture: initial, onClose }: { lecture: Le
     }
   }, [user?.id, initial.id])
   const [lecture, setLecture] = useState<Lecture>(initial)
+  const loadedIdRef = useRef<number>(initial.id)
   const isSuperAdmin = user?.role === "admin"
   const isAdmin = user?.role === "admin" || user?.role === "moderator"
   const canEdit = isAdmin || user?.accessRights?.lectures?.edit === true
@@ -96,6 +97,7 @@ export function LectureDetailDialog({ lecture: initial, onClose }: { lecture: Le
   const [isDirty, setIsDirty] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [ensuringDriveFolder, setEnsuringDriveFolder] = useState(false)
   const [attendeeSearch, setAttendeeSearch] = useState("")
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null)
   const [showLocDrop, setShowLocDrop] = useState(false)
@@ -110,9 +112,21 @@ export function LectureDetailDialog({ lecture: initial, onClose }: { lecture: Le
   const [showPdfPreview, setShowPdfPreview] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => { 
-    setLecture(initial)
-    setIsDirty(false)
+  useEffect(() => {
+    if (loadedIdRef.current !== initial.id) {
+      loadedIdRef.current = initial.id
+      setLecture(initial)
+      setIsDirty(false)
+    } else {
+      setLecture(prev => ({
+        ...prev,
+        attachments: initial.attachments ?? prev.attachments,
+        drive_folder_id: initial.drive_folder_id ?? prev.drive_folder_id,
+        drive_folder_url: initial.drive_folder_url ?? prev.drive_folder_url,
+        notification_sent_at: initial.notification_sent_at ?? prev.notification_sent_at,
+        notification_recipients: initial.notification_recipients ?? prev.notification_recipients,
+      }))
+    }
   }, [initial])
 
   function patch(updates: Partial<Lecture>) {
@@ -192,23 +206,97 @@ export function LectureDetailDialog({ lecture: initial, onClose }: { lecture: Le
   }
 
   // Attachments
+  function getEventAuthHeaders(): Record<string, string> {
+    if (!user) return {}
+    return {
+      "x-user-id": String(user.id ?? ""),
+      "x-user-role": String(user.role ?? ""),
+      "x-user-email": String(user.email ?? ""),
+    }
+  }
+
+  async function handleEnsureDriveFolder() {
+    if (ensuringDriveFolder) return
+    setEnsuringDriveFolder(true)
+    try {
+      const res = await fetch("/api/events/drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getEventAuthHeaders() },
+        body: JSON.stringify({
+          action: "ensure-folder",
+          entityType: "lecture",
+          entityId: lecture.id,
+          actor: user ? { id: user.id, name: user.name, role: user.role, email: user.email } : undefined,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.error) {
+        throw new Error(data.error || "Nije moguće kreirati Google Drive mapu.")
+      }
+      setLecture(prev => ({
+        ...prev,
+        drive_folder_id: data.folderId || prev.drive_folder_id,
+        drive_folder_url: data.folderUrl || prev.drive_folder_url,
+      }))
+      await refreshLectures()
+      toast.success(`Google Drive mapa je spremna („${data.folderName || lecture.title}”).`)
+    } catch (e: any) {
+      toast.error(e?.message || "Greška pri povezivanju s Google Driveom.")
+    } finally {
+      setEnsuringDriveFolder(false)
+    }
+  }
+
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files
     if (!files || files.length === 0) return
     setUploading(true)
     try {
-      const newAttachments = [...(lecture.attachments || [])]
+      let uploadedCount = 0
+      let duplicateCount = 0
+      let latestAttachments = lecture.attachments || []
+      let nextFolderId = lecture.drive_folder_id
+      let nextFolderUrl = lecture.drive_folder_url
+
       for (let i = 0; i < files.length; i++) {
         const file = files[i]
         const form = new FormData()
         form.append("file", file)
-        const res = await fetch("/api/meetings/upload", { method: "POST", body: form })
-        if (res.ok) {
-          const { url, name, fileType, size } = await res.json()
-          newAttachments.push({ id: generateId(), name, url, fileType, size })
+        form.append("entityType", "lecture")
+        form.append("entityId", String(lecture.id))
+        const res = await fetch("/api/events/upload", {
+          method: "POST",
+          headers: getEventAuthHeaders(),
+          body: form,
+        })
+        const data = await res.json().catch(() => ({}))
+        if (res.ok && data.success) {
+          if (data.duplicate) duplicateCount++
+          else uploadedCount++
+          if (Array.isArray(data.attachments)) latestAttachments = data.attachments
+          if (data.drive_folder_id) nextFolderId = data.drive_folder_id
+          if (data.drive_folder_url) nextFolderUrl = data.drive_folder_url
+        } else {
+          toast.error(data.error || `Greška pri uploadu datoteke "${file.name}".`)
         }
       }
-      patch({ attachments: newAttachments })
+
+      if (uploadedCount > 0 || duplicateCount > 0) {
+        setLecture(prev => ({
+          ...prev,
+          attachments: latestAttachments,
+          drive_folder_id: nextFolderId,
+          drive_folder_url: nextFolderUrl,
+        }))
+        await refreshLectures()
+        if (uploadedCount > 0) {
+          toast.success(`Preneseno na Google Drive (${uploadedCount} ${uploadedCount === 1 ? "datoteka" : "datoteke/a"}).`)
+        } else if (duplicateCount > 0) {
+          toast.info("Odabrana datoteka već postoji na ovom događaju.")
+        }
+      }
+    } catch {
+      toast.error("Greška pri prijenosu datoteke na Google Drive.")
     } finally {
       setUploading(false)
       if (fileRef.current) fileRef.current.value = ""
@@ -267,6 +355,17 @@ export function LectureDetailDialog({ lecture: initial, onClose }: { lecture: Le
                   <CheckCircle className="h-3 w-3 text-emerald-600" />
                   Obavijest poslana {lecture.notification_sent_at ? formatInvitationDateTime(lecture.notification_sent_at) : ''}
                 </span>
+              )}
+              {lecture.drive_folder_url && (
+                <a
+                  href={lecture.drive_folder_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-colors"
+                  title="Otvori podmapu u SJEDNICE I PREDAVANJA na Google Driveu"
+                >
+                  <FolderOpen className="h-3 w-3" /> Google Drive mapa
+                </a>
               )}
             </div>
             {canEdit ? (
@@ -794,21 +893,70 @@ export function LectureDetailDialog({ lecture: initial, onClose }: { lecture: Le
           )}
 
           {tab === "attachments" && (
-            <div className="p-6">
-              <div className="mb-4 flex items-center justify-between">
-                <p className="text-sm font-semibold">Priložene datoteke</p>
+            <div className="p-6 space-y-4">
+              {/* Google Drive mapa događaja */}
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <FolderOpen className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <div className="text-xs min-w-0">
+                    <p className="font-bold text-emerald-950">Google Drive mapa događaja („SJEDNICE I PREDAVANJA”)</p>
+                    {lecture.drive_folder_url ? (
+                      <p className="text-[11px] text-emerald-900/80 truncate">
+                        Sve nove slike i dokumenti spremaju se izravno u ovu privatnu mapu na Google Driveu.
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-muted-foreground">
+                        Podmapa na Google Driveu još nije povezana (kreira se automatski pri prijenosu datoteka).
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {lecture.drive_folder_url ? (
+                  <a
+                    href={lecture.drive_folder_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 px-3 py-1.5 text-xs font-bold shadow-2xs shrink-0"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Otvori mapu na Driveu
+                  </a>
+                ) : canEdit ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={ensuringDriveFolder}
+                    onClick={handleEnsureDriveFolder}
+                    className="rounded-full h-8 text-xs border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100 font-bold"
+                  >
+                    {ensuringDriveFolder ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                    ) : (
+                      <FolderOpen className="h-3.5 w-3.5 mr-1.5" />
+                    )}
+                    Kreiraj Google Drive mapu
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-semibold">Priložene datoteke i slike</p>
+                  <p className="text-xs text-muted-foreground">Slike, PDF, Word, Excel, PowerPoint, ZIP (maks. 50 MB — pohrana izravno na Google Drive)</p>
+                </div>
                 {canEdit && (
                   <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
-                    {uploading ? "Uploading…" : <><Plus className="h-4 w-4" />Dodaj</>}
+                    {uploading ? <><Loader2 className="h-4 w-4 animate-spin" /> Prijenos na Drive…</> : <><Plus className="h-4 w-4" /> Dodaj</>}
                   </Button>
                 )}
-                <input ref={fileRef} type="file" className="hidden" accept="image/*,.pdf,.doc,.docx" multiple onChange={handleFileUpload} />
+                <input ref={fileRef} type="file" className="hidden" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.zip" multiple onChange={handleFileUpload} />
               </div>
               {attachCount === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border py-12 text-center"
+                <div className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-border py-12 text-center hover:border-accent transition-colors"
                   onClick={() => canEdit && fileRef.current?.click()}>
                   <Paperclip className="mb-3 h-8 w-8 text-muted-foreground/40" />
-                  <p className="text-sm text-muted-foreground">{canEdit ? "Klikni za dodavanje datoteke" : "Nema priloženih datoteka"}</p>
+                  <p className="text-sm text-muted-foreground">{canEdit ? "Klikni za dodavanje slike ili datoteke" : "Nema priloženih datoteka"}</p>
+                  <p className="mt-1 text-xs text-muted-foreground/60">Slike, PDF, Word, Excel, PowerPoint, ZIP • maks. 50 MB</p>
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -817,24 +965,56 @@ export function LectureDetailDialog({ lecture: initial, onClose }: { lecture: Le
                       {(lecture.attachments || []).filter(a => a.fileType === "image").map(att => (
                         <div key={att.id} className="group relative aspect-square overflow-hidden rounded-lg border border-border bg-secondary">
                           <img src={att.url} alt={att.name} className="h-full w-full object-cover cursor-pointer" onClick={() => setLightbox({ url: att.url, name: att.name })} />
+                          <div className="absolute top-1.5 left-1.5">
+                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shadow-2xs ${
+                              att.driveFileId
+                                ? "bg-emerald-50/95 text-emerald-800 border-emerald-200"
+                                : "bg-white/90 text-slate-600 border-slate-200"
+                            }`}>
+                              {att.driveFileId ? "Drive" : "Server"}
+                            </span>
+                          </div>
                           <div className="absolute inset-0 flex items-center justify-center gap-1 opacity-0 group-hover:opacity-100 bg-black/40 transition-opacity">
-                            <button onClick={() => setLightbox({ url: att.url, name: att.name })} className="rounded-full bg-white/90 p-1.5"><ZoomIn className="h-3.5 w-3.5" /></button>
-                            {canEdit && <button onClick={() => patch({ attachments: (lecture.attachments || []).filter(a => a.id !== att.id) })} className="rounded-full bg-red-500 p-1.5 text-white"><Trash2 className="h-3.5 w-3.5" /></button>}
+                            <button onClick={() => setLightbox({ url: att.url, name: att.name })} className="rounded-full bg-white/90 p-1.5" title="Povećaj sliku"><ZoomIn className="h-3.5 w-3.5" /></button>
+                            {att.driveWebViewLink && (
+                              <a href={att.driveWebViewLink} target="_blank" rel="noopener noreferrer" className="rounded-full bg-white/90 p-1.5 text-emerald-800" title="Otvori na Google Driveu"><ExternalLink className="h-3.5 w-3.5" /></a>
+                            )}
+                            {canEdit && <button onClick={() => patch({ attachments: (lecture.attachments || []).filter(a => a.id !== att.id) })} className="rounded-full bg-red-500 p-1.5 text-white" title="Ukloni sliku"><Trash2 className="h-3.5 w-3.5" /></button>}
                           </div>
                         </div>
                       ))}
                     </div>
                   )}
-                  {(lecture.attachments || []).filter(a => a.fileType !== "image").map(att => (
+                  {(lecture.attachments || []).filter(a => a.fileType !== "image").map(att => {
+                    const isDriveAtt = Boolean(att.driveFileId)
+                    const downloadHref = isDriveAtt
+                      ? `${att.url}${String(att.url || "").includes("?") ? "&" : "?"}download=1`
+                      : att.url
+                    return (
                     <div key={att.id} className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3">
                       <File className="h-5 w-5 text-muted-foreground" />
                       <div className="flex-1 min-w-0">
-                        <p className="truncate text-sm font-medium">{att.name}</p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <a href={att.url} target="_blank" rel="noopener noreferrer" className="truncate text-sm font-medium hover:underline">
+                            {att.name}
+                          </a>
+                          <span className={`shrink-0 text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                            isDriveAtt
+                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
+                          }`}>
+                            {isDriveAtt ? "Drive" : "Server"}
+                          </span>
+                        </div>
                       </div>
-                      <a href={att.url} download className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary"><Download className="h-4 w-4" /></a>
-                      {canEdit && <button onClick={() => patch({ attachments: (lecture.attachments || []).filter(a => a.id !== att.id) })} className="rounded-lg p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600"><Trash2 className="h-4 w-4" /></button>}
+                      {att.driveWebViewLink && (
+                        <a href={att.driveWebViewLink} target="_blank" rel="noopener noreferrer" className="rounded-lg p-1.5 text-emerald-700 hover:bg-emerald-50" title="Otvori na Google Driveu"><ExternalLink className="h-4 w-4" /></a>
+                      )}
+                      <a href={downloadHref} target="_blank" rel="noopener noreferrer" download={att.name} className="rounded-lg p-1.5 text-muted-foreground hover:bg-secondary" title="Preuzmi"><Download className="h-4 w-4" /></a>
+                      {canEdit && <button onClick={() => patch({ attachments: (lecture.attachments || []).filter(a => a.id !== att.id) })} className="rounded-lg p-1.5 text-muted-foreground hover:bg-red-50 hover:text-red-600" title="Ukloni"><Trash2 className="h-4 w-4" /></button>}
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

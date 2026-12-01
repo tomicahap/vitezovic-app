@@ -32,6 +32,7 @@ export interface AppSettings {
   googleServiceAccountJson: string | null
   googleDriveFolderId: string | null
   googleDriveResearchFolderId: string | null
+  googleDriveEventsFolderId: string | null
   meetingTypes: string[]
   meetingLocations: string[]
   gmailMailbox: string | null
@@ -101,7 +102,7 @@ interface SettingsContextType {
   addFunction: (name: string) => void
   removeFunction: (name: string) => void
   setGoogleDriveUrl: (url: string | null) => void
-  setGoogleDriveSettings: (json: string, folderId: string, researchFolderId?: string | null) => void
+  setGoogleDriveSettings: (json: string, folderId: string, researchFolderId?: string | null, eventsFolderId?: string | null) => void
   setGmailMailbox: (email: string | null) => void
   refreshSettings: () => Promise<void>
   addMeetingType: (type: string) => void
@@ -140,6 +141,7 @@ const defaultSettings: AppSettings = {
   googleServiceAccountJson: null,
   googleDriveFolderId: null,
   googleDriveResearchFolderId: null,
+  googleDriveEventsFolderId: null,
   meetingTypes: [
     'Opća sjednica', 'Sjednica uprave', 'Posebni odbor',
     'Radionica', 'Izvanredna sjednica',
@@ -463,12 +465,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     saveSettings({ googleDriveUrl: url }, `Ažuriranje Google Drive linka: ${url || 'uklonjeno'}`)
   }
 
-  const setGoogleDriveSettings = (json: string, folderId: string, researchFolderId?: string | null) => {
+  const setGoogleDriveSettings = (json: string, folderId: string, researchFolderId?: string | null, eventsFolderId?: string | null) => {
     setSettings(prev => ({
       ...prev,
       googleServiceAccountJson: json,
       googleDriveFolderId: folderId,
       googleDriveResearchFolderId: researchFolderId !== undefined ? researchFolderId : prev.googleDriveResearchFolderId,
+      googleDriveEventsFolderId: eventsFolderId !== undefined ? eventsFolderId : prev.googleDriveEventsFolderId,
     }))
   }
 

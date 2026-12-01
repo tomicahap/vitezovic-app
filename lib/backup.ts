@@ -639,14 +639,15 @@ export async function simulateBackupRestore(
         "missingDataEmailSubject",
         "birthdayEmailSubject",
         "googleDriveResearchFolderId",
+        "googleDriveEventsFolderId",
       ],
       trash_items: ["entity_type", "data_json", "deleted_by_name", "status"],
       board_announcements: ["subject", "message", "sender_name", "recipients_json", "attachments", "sent_at"],
       archive_member_contacts: ["member_id", "contacted", "contacted_at", "contact_result", "note"],
       external_users: ["name", "email", "is_active", "access_rights", "invitation_token"],
       projects: ["contributors", "contributor_template_id"],
-      meetings: ["attendee_ids", "external_attendees"],
-      lectures: ["attendee_ids", "external_attendees"],
+      meetings: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url"],
+      lectures: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url"],
     }
     const missingColumns: string[] = []
     for (const [tbl, cols] of Object.entries(criticalColumnsSpec)) {

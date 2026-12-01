@@ -9,12 +9,13 @@ import {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const { googleServiceAccountJson, googleDriveFolderId, googleDriveResearchFolderId, gmailMailbox, action } = body
+    const { googleServiceAccountJson, googleDriveFolderId, googleDriveResearchFolderId, googleDriveEventsFolderId, gmailMailbox, action } = body
 
     const currentSettings = DatabaseService.getSettings()
     const jsonToUse = googleServiceAccountJson ?? currentSettings?.googleServiceAccountJson
     const folderIdToUse = (googleDriveFolderId ?? currentSettings?.googleDriveFolderId ?? '').trim()
     const researchFolderIdToUse = (googleDriveResearchFolderId ?? currentSettings?.googleDriveResearchFolderId ?? '').trim()
+    const eventsFolderIdToUse = (googleDriveEventsFolderId ?? currentSettings?.googleDriveEventsFolderId ?? '').trim()
     const targetEmailToUse = (gmailMailbox ?? currentSettings?.gmailMailbox ?? '').trim()
 
     const validation = validateServiceAccountJson(jsonToUse)
@@ -80,6 +81,20 @@ export async function POST(request: NextRequest) {
               researchNote = ' Upozorenje: zadana mapa istraživanja nije pronađena (sustav će po potrebi stvoriti mapu "Istraživanja društva").'
             }
           }
+          if (eventsFolderIdToUse) {
+            try {
+              const evMeta = await drive.files.get({
+                fileId: eventsFolderIdToUse,
+                fields: 'id, name, trashed',
+                supportsAllDrives: true,
+              })
+              if (evMeta?.data?.id && !evMeta.data.trashed) {
+                researchNote += ` Mapa sjednica i predavanja: "${evMeta.data.name}".`
+              }
+            } catch {
+              researchNote += ' Upozorenje: zadana mapa sjednica/predavanja nije pronađena (sustav će po potrebi stvoriti mapu "SJEDNICE I PREDAVANJA").'
+            }
+          }
           const identityInfo = targetEmail
             ? `impersonirani račun: ${targetEmail}`
             : `Service Account: ${validation.credentials?.client_email}`
@@ -115,6 +130,9 @@ export async function POST(request: NextRequest) {
     }
     if (googleDriveResearchFolderId !== undefined) {
       updatePayload.googleDriveResearchFolderId = googleDriveResearchFolderId.trim() || null
+    }
+    if (googleDriveEventsFolderId !== undefined) {
+      updatePayload.googleDriveEventsFolderId = googleDriveEventsFolderId.trim() || null
     }
     if (gmailMailbox !== undefined && gmailMailbox.trim()) {
       updatePayload.gmailMailbox = gmailMailbox.trim()

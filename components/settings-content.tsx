@@ -2662,6 +2662,26 @@ export function SettingsContent() {
               </p>
             </div>
 
+            <div className="space-y-2">
+              <Label htmlFor="eventsFolderId">Google Drive mapa za SJEDNICE I PREDAVANJA (Folder ID — opcijski)</Label>
+              <Input
+                id="eventsFolderId"
+                placeholder="Automatski se stvara mapa „SJEDNICE I PREDAVANJA” unutar glavne mape"
+                value={settings.googleDriveEventsFolderId || ""}
+                onChange={(e) => {
+                  setGoogleDriveSettings(
+                    settings.googleServiceAccountJson || "",
+                    settings.googleDriveFolderId || "",
+                    settings.googleDriveResearchFolderId,
+                    e.target.value
+                  )
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Ako ostane prazno, sustav će automatski pronaći ili stvoriti mapu <strong>SJEDNICE I PREDAVANJA</strong> za sve priloge i fotografije sjednica, skupština, sastanaka, predavanja i gostovanja.
+              </p>
+            </div>
+
             <div className="flex items-center space-x-2 pt-2">
               <input
                 type="checkbox"
@@ -2691,6 +2711,7 @@ export function SettingsContent() {
                         googleServiceAccountJson: gmailServiceAccountJson,
                         googleDriveFolderId: settings.googleDriveFolderId,
                         googleDriveResearchFolderId: settings.googleDriveResearchFolderId,
+                        googleDriveEventsFolderId: settings.googleDriveEventsFolderId,
                         gmailMailbox: gmailTargetEmail,
                         action: 'test'
                       })
@@ -2725,6 +2746,7 @@ export function SettingsContent() {
                         googleServiceAccountJson: gmailServiceAccountJson,
                         googleDriveFolderId: settings.googleDriveFolderId,
                         googleDriveResearchFolderId: settings.googleDriveResearchFolderId,
+                        googleDriveEventsFolderId: settings.googleDriveEventsFolderId,
                         gmailMailbox: gmailTargetEmail
                       })
                     })

@@ -14,6 +14,12 @@ export interface LectureAttachment {
   url: string
   fileType: string
   size?: number
+  mimeType?: string
+  sha256?: string | null
+  storage?: 'google_drive' | 'local'
+  driveFileId?: string | null
+  driveWebViewLink?: string | null
+  driveFolderId?: string | null
 }
 
 export interface Lecture {
@@ -33,6 +39,8 @@ export interface Lecture {
   attachments: LectureAttachment[]
   status: 'scheduled' | 'completed' | 'cancelled'
   youtube_url?: string
+  drive_folder_id?: string | null
+  drive_folder_url?: string | null
   notification_sent_at?: string
   notification_recipients?: string | any[]
   created_by?: string
