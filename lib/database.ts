@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 31
+const DB_SCHEMA_VERSION = 32
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -816,6 +816,7 @@ db.exec(`
     gmailMailbox TEXT,
     googleServiceAccountJson TEXT,
     googleDriveFolderId TEXT,
+    googleDriveResearchFolderId TEXT,
     paymentEmailSubject TEXT DEFAULT 'Obavijest o članarini',
     paymentEmailBody TEXT,
     paymentSlipUrl TEXT,
@@ -1047,6 +1048,8 @@ db.exec(`
     source_messages TEXT,
     gmail_message_id TEXT,
     gmail_thread_id TEXT,
+    drive_folder_id TEXT,
+    drive_folder_url TEXT,
     notes TEXT,
     created_by TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -1348,6 +1351,7 @@ try { db.exec('ALTER TABLE members ADD COLUMN personal_todos TEXT DEFAULT "[]"')
 try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveUrl TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN googleServiceAccountJson TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveFolderId TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveResearchFolderId TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveOnlyDownload INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN dropboxAppKey TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN dropboxAppSecret TEXT') } catch (e) {}
@@ -1487,6 +1491,8 @@ try { db.exec('ALTER TABLE research_inquiries ADD COLUMN email_logs TEXT') } cat
 try { db.exec('ALTER TABLE research_inquiries ADD COLUMN gmail_message_id TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE research_inquiries ADD COLUMN gmail_thread_id TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE research_inquiries ADD COLUMN source_messages TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE research_inquiries ADD COLUMN drive_folder_id TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE research_inquiries ADD COLUMN drive_folder_url TEXT') } catch (e) {}
 try {
   // Normalize existing pending or unassigned active inquiries to 'unassigned'
   db.exec(`
@@ -2372,6 +2378,9 @@ export class DatabaseService {
         'ALTER TABLE research_inquiries ADD COLUMN gmail_message_id TEXT',
         'ALTER TABLE research_inquiries ADD COLUMN gmail_thread_id TEXT',
         'ALTER TABLE research_inquiries ADD COLUMN source_messages TEXT',
+        'ALTER TABLE research_inquiries ADD COLUMN drive_folder_id TEXT',
+        'ALTER TABLE research_inquiries ADD COLUMN drive_folder_url TEXT',
+        'ALTER TABLE settings ADD COLUMN googleDriveResearchFolderId TEXT',
         'ALTER TABLE settings ADD COLUMN adminName TEXT',
         'ALTER TABLE settings ADD COLUMN adminPassword TEXT',
         'ALTER TABLE settings ADD COLUMN adminPersonalNotes TEXT DEFAULT ""',

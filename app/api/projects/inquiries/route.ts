@@ -14,19 +14,31 @@ import {
   type InquiryAttachment,
   type InquirySourceMessage,
 } from '@/lib/inquiry-grouping'
-import { TrashService, extractActor, type TrashActor } from '@/lib/trash'
+import { TrashService, extractActor } from '@/lib/trash'
 import {
   getInquiryCaseCapabilities,
   getInquiryPermissions,
   getUserAccessRights,
-  parseAccessRights,
 } from '@/lib/inquiry-permissions'
+import {
+  extractEmailAddressFromRaw,
+  parseInquiryRow,
+  resolveAuthorizedActor,
+} from '@/lib/inquiry-auth-server'
+import {
+  buildInquiryDriveFileProxyUrl,
+  downloadDriveFileBuffer,
+  ensureInquiryDriveFolder,
+  isGoogleDriveConfigured,
+  moveDriveFileToFolder,
+  trashDriveItem,
+  uploadBufferToInquiryDriveFolder,
+} from '@/lib/inquiry-drive'
 import { assertEmailsAllowedToContact, DoNotContactBlockedError, getDoNotContactEmailSet } from '@/lib/do-not-contact'
 import { sendEmail } from '@/lib/mail'
 import { buildInquiryClosedEmail, INQUIRY_ARCHIVE_EMAIL } from '@/lib/inquiry-close-email'
 import { sanitizeInquiryFeedbackForClient } from '@/lib/inquiry-feedback'
 import { formatHrdEmailDate } from '@/lib/hrd-email-system'
-import { getMemberActiveFunctions } from '@/lib/utils'
 import { resolveServerSenderIdentity } from '@/lib/sender-role-server'
 import {
   getGoogleWorkspaceClients,
@@ -92,11 +104,7 @@ function extractSenderName(raw: string): string {
 }
 
 function extractEmailAddress(raw: string): string {
-  if (!raw) return ''
-  const match = raw.match(/<([^>]+)>/)
-  if (match) return match[1].trim().toLowerCase()
-  const emailMatch = raw.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)
-  return emailMatch ? emailMatch[0].trim().toLowerCase() : ''
+  return extractEmailAddressFromRaw(raw)
 }
 
 function extractPhoneFromText(text: string): string {
@@ -105,53 +113,7 @@ function extractPhoneFromText(text: string): string {
   return m ? m[0].trim() : ''
 }
 
-function parseInquiry(row: any) {
-  if (!row) return row
-  let attachments = []
-  if (row.attachments) {
-    try {
-      attachments = typeof row.attachments === 'string' ? JSON.parse(row.attachments) : row.attachments
-    } catch {
-      attachments = []
-    }
-  }
-  let emailLogs = []
-  if (row.email_logs) {
-    try {
-      emailLogs = typeof row.email_logs === 'string' ? JSON.parse(row.email_logs) : row.email_logs
-    } catch {
-      emailLogs = []
-    }
-  }
-  let sourceMessages: InquirySourceMessage[] = []
-  if (row.source_messages) {
-    try {
-      sourceMessages = typeof row.source_messages === 'string' ? JSON.parse(row.source_messages) : row.source_messages
-    } catch {
-      sourceMessages = []
-    }
-  }
-
-  // Normalize legacy 'pending' status to 'unassigned'
-  let normalizedStatus = row.status || 'unassigned'
-  if (normalizedStatus === 'pending') {
-    normalizedStatus = 'unassigned'
-  }
-
-  let requesterEmail = (row.requester_email || '').trim()
-  if (!requesterEmail && row.requester_contact) {
-    requesterEmail = extractEmailAddress(row.requester_contact)
-  }
-
-  return {
-    ...row,
-    status: normalizedStatus,
-    requester_email: requesterEmail,
-    attachments: Array.isArray(attachments) ? attachments : [],
-    email_logs: Array.isArray(emailLogs) ? emailLogs : [],
-    source_messages: Array.isArray(sourceMessages) ? sourceMessages : [],
-  }
-}
+const parseInquiry = parseInquiryRow
 
 function getUploadDir(): string {
   const uploadDir = process.env.UPLOAD_FOLDER || path.join(process.cwd(), 'data', 'uploads')
@@ -248,7 +210,20 @@ function mergeAttachmentsWithDeduplication(
   }
 }
 
-async function fetchAndStoreGmailMessage(
+interface ExtractedGmailAttachment {
+  id: string
+  name: string
+  buffer: Buffer
+  fileType: string
+  size: number
+  mimeType: string
+  sha256: string
+  source_gmail_message_id: string
+  source_date: string
+  source_subject: string
+}
+
+async function fetchGmailMessageData(
   gmail: any,
   gmailMessageId: string,
   targetEmail: string
@@ -262,7 +237,7 @@ async function fetchAndStoreGmailMessage(
   receivedAtIso: string
   cleanBodyText: string
   phoneFound: string
-  savedAttachments: InquiryAttachment[]
+  extractedAttachments: ExtractedGmailAttachment[]
 }> {
   const msg = await gmail.users.messages.get({
     userId: 'me',
@@ -312,7 +287,7 @@ async function fetchAndStoreGmailMessage(
 
   let plainText = ''
   let htmlText = ''
-  const savedAttachments: InquiryAttachment[] = []
+  const extractedAttachments: ExtractedGmailAttachment[] = []
 
   const partsToWalk: any[] = [payload]
   const allParts: any[] = []
@@ -325,7 +300,6 @@ async function fetchAndStoreGmailMessage(
     }
   }
 
-  const uploadDir = getUploadDir()
   const resolvedMsgId = msg.data.id || gmailMessageId
 
   for (const part of allParts) {
@@ -368,14 +342,6 @@ async function fetchAndStoreGmailMessage(
           }
 
           const sha256 = crypto.createHash('sha256').update(buffer).digest('hex')
-          const ext = path.extname(filename) || (rawMime.startsWith('image/') ? '.png' : '.bin')
-          const baseName = path
-            .basename(filename, ext)
-            .replace(/[^a-zA-Z0-9čćžšđČĆŽŠĐ_-]/g, '_')
-            .slice(0, 60)
-          const uniqueName = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${baseName}${ext}`
-          const filePath = path.join(uploadDir, uniqueName)
-          fs.writeFileSync(filePath, buffer)
 
           let fileType = 'document'
           if (rawMime.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(filename)) {
@@ -386,10 +352,10 @@ async function fetchAndStoreGmailMessage(
             fileType = 'word'
           }
 
-          savedAttachments.push({
+          extractedAttachments.push({
             id: generateId(),
             name: filename,
-            url: `/api/uploads/${uniqueName}`,
+            buffer,
             fileType,
             size: buffer.length,
             mimeType: rawMime,
@@ -400,7 +366,7 @@ async function fetchAndStoreGmailMessage(
           })
         }
       } catch (attErr) {
-        console.warn('[Inquiries] Greška pri spremanju privitka iz Gmaila:', attErr)
+        console.warn('[Inquiries] Greška pri čitanju privitka iz Gmaila:', attErr)
       }
     }
   }
@@ -419,7 +385,118 @@ async function fetchAndStoreGmailMessage(
     receivedAtIso,
     cleanBodyText,
     phoneFound,
-    savedAttachments,
+    extractedAttachments,
+  }
+}
+
+async function storeExtractedAttachmentsForInquiry(params: {
+  inquiry: any
+  extractedList: ExtractedGmailAttachment[]
+  existingAttachments: InquiryAttachment[]
+  supplementIndex: number
+  sourceMessageId: string
+}): Promise<{
+  mergedAttachments: InquiryAttachment[]
+  addedAttachments: InquiryAttachment[]
+  addedAttachmentsCount: number
+  skippedDuplicatesCount: number
+  driveWarning?: string
+}> {
+  const existingHashes = new Set<string>()
+  const existingNamesLower = new Set<string>()
+  const normalizedExisting: InquiryAttachment[] = (params.existingAttachments || []).map((att) => {
+    const copy = { ...att }
+    if (copy.name) existingNamesLower.add(copy.name.trim().toLowerCase())
+    if (!copy.sha256 && copy.url && copy.url.startsWith('/api/uploads/')) {
+      copy.sha256 = computeFileSha256FromUrl(copy.url)
+    }
+    if (copy.sha256) existingHashes.add(copy.sha256)
+    return copy
+  })
+
+  const addedAttachments: InquiryAttachment[] = []
+  let skippedDuplicatesCount = 0
+  let driveWarning: string | undefined
+  const useDrive = isGoogleDriveConfigured()
+  let uploadDir: string | null = null
+
+  for (const rawInc of params.extractedList || []) {
+    if (rawInc.sha256 && existingHashes.has(rawInc.sha256)) {
+      skippedDuplicatesCount++
+      continue
+    }
+
+    const safeDisplayName = buildUniqueAttachmentName(
+      rawInc.name || 'privitak',
+      existingNamesLower,
+      params.supplementIndex
+    )
+    existingNamesLower.add(safeDisplayName.toLowerCase())
+    existingHashes.add(rawInc.sha256)
+
+    if (useDrive) {
+      try {
+        const uploaded = await uploadBufferToInquiryDriveFolder({
+          inquiry: params.inquiry,
+          buffer: rawInc.buffer,
+          fileName: safeDisplayName,
+          mimeType: rawInc.mimeType,
+        })
+        addedAttachments.push({
+          id: rawInc.id,
+          name: safeDisplayName,
+          url: uploaded.url,
+          fileType: rawInc.fileType,
+          size: uploaded.size,
+          mimeType: rawInc.mimeType,
+          sha256: rawInc.sha256,
+          storage: 'google_drive',
+          driveFileId: uploaded.driveFileId,
+          driveWebViewLink: uploaded.driveWebViewLink,
+          driveFolderId: uploaded.folderId,
+          source_message_id: params.sourceMessageId,
+          source_gmail_message_id: rawInc.source_gmail_message_id,
+          source_date: rawInc.source_date,
+          source_subject: rawInc.source_subject,
+        })
+        continue
+      } catch (driveErr: any) {
+        console.warn('[Inquiries] Drive upload nije uspio za Gmail privitak, koristim lokalni fallback:', driveErr)
+        driveWarning = driveErr?.message || 'Privitak spremljen lokalno jer prijenos na Google Drive nije uspio.'
+      }
+    }
+
+    if (!uploadDir) uploadDir = getUploadDir()
+    const ext = path.extname(rawInc.name) || (rawInc.mimeType.startsWith('image/') ? '.png' : '.bin')
+    const baseName = path
+      .basename(rawInc.name, ext)
+      .replace(/[^a-zA-Z0-9čćžšđČĆŽŠĐ_-]/g, '_')
+      .slice(0, 60)
+    const uniqueName = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}_${baseName}${ext}`
+    fs.writeFileSync(path.join(uploadDir, uniqueName), rawInc.buffer)
+
+    addedAttachments.push({
+      id: rawInc.id,
+      name: safeDisplayName,
+      url: `/api/uploads/${uniqueName}`,
+      fileType: rawInc.fileType,
+      size: rawInc.size,
+      mimeType: rawInc.mimeType,
+      sha256: rawInc.sha256,
+      storage: 'local',
+      source_message_id: params.sourceMessageId,
+      source_gmail_message_id: rawInc.source_gmail_message_id,
+      source_date: rawInc.source_date,
+      source_subject: rawInc.source_subject,
+    })
+  }
+
+  return {
+    mergedAttachments: [...normalizedExisting, ...addedAttachments],
+    addedAttachments,
+    addedAttachmentsCount: addedAttachments.length,
+    skippedDuplicatesCount,
+    driveWarning,
   }
 }
 
@@ -503,96 +580,7 @@ async function fetchGmailSignatureAndAlias(gmail: any, targetEmail: string, sett
   return { signature, displayName }
 }
 
-async function resolveAuthorizedActor(
-  request: NextRequest,
-  body?: any
-): Promise<{ actor: TrashActor; dbUser: any | null }> {
-  const actor = extractActor(request, body)
-  const roleLower = (actor.role || '').trim().toLowerCase()
-  const hasId = Boolean(actor.id && actor.id !== 'unknown')
-  const emailLower = (actor.email || '').trim().toLowerCase()
-
-  if (roleLower === 'admin') {
-    return {
-      actor,
-      dbUser: {
-        id: Number.isFinite(Number(actor.id)) ? Number(actor.id) : 2579,
-        name: actor.name || 'Administrator',
-        email: actor.email || 'admin',
-        role: 'admin',
-        accessRights: null,
-      },
-    }
-  }
-
-  const db = getAppDb()
-  const numericId = Number(actor.id)
-  let member: any = null
-
-  if (roleLower !== 'external') {
-    if (hasId && Number.isFinite(numericId) && numericId > 0) {
-      member = db
-        .prepare('SELECT id, name, email, role, access_rights FROM members WHERE id = ? LIMIT 1')
-        .get(numericId)
-    }
-
-    if (!member && emailLower) {
-      member = db
-        .prepare('SELECT id, name, email, role, access_rights FROM members WHERE lower(trim(email)) = ? LIMIT 1')
-        .get(emailLower)
-    }
-  }
-
-  if (!member) {
-    const ext =
-      (hasId && Number.isFinite(numericId) && numericId > 0
-        ? ExternalUsersDB.getRawById(numericId)
-        : null) || (emailLower ? ExternalUsersDB.getRawByEmail(emailLower) : null)
-
-    if (!ext || ext.is_active === 0 || ext.is_active === false) {
-      return { actor, dbUser: null }
-    }
-
-    const parsedExtRights = parseAccessRights(ext.access_rights)
-    return {
-      actor: {
-        id: String(ext.id),
-        name: ext.name || actor.name,
-        role: 'external',
-        email: ext.email || actor.email || '',
-      },
-      dbUser: {
-        id: Number(ext.id),
-        name: ext.name,
-        email: ext.email,
-        role: 'external',
-        isExternal: true,
-        organization: ext.organization || '',
-        hasAssignedInquiries: true,
-        accessRights: parsedExtRights,
-        access_rights: parsedExtRights,
-      },
-    }
-  }
-
-  const parsedRights = parseAccessRights(member.access_rights)
-  return {
-    actor: {
-      id: String(member.id),
-      name: member.name || actor.name,
-      role: member.role || actor.role || 'member',
-      email: member.email || actor.email || '',
-    },
-    dbUser: {
-      id: member.id,
-      name: member.name,
-      email: member.email,
-      role: member.role || 'member',
-      accessRights: parsedRights,
-      access_rights: parsedRights,
-    },
-  }
-}
+// Shared resolveAuthorizedActor is imported from @/lib/inquiry-auth-server
 
 export async function GET(request: NextRequest) {
   try {
@@ -866,7 +854,7 @@ export async function POST(request: NextRequest) {
         requireTargetEmail: true,
       })
 
-      const extracted = await fetchAndStoreGmailMessage(gmail, gmailMessageId, targetEmail)
+      const extracted = await fetchGmailMessageData(gmail, gmailMessageId, targetEmail)
 
       if (targetInquiry) {
         const existingSources: InquirySourceMessage[] =
@@ -881,17 +869,13 @@ export async function POST(request: NextRequest) {
           addedAttachments,
           addedAttachmentsCount,
           skippedDuplicatesCount,
-        } = mergeAttachmentsWithDeduplication(
-          targetInquiry.attachments || [],
-          extracted.savedAttachments,
+        } = await storeExtractedAttachmentsForInquiry({
+          inquiry: targetInquiry,
+          extractedList: extracted.extractedAttachments,
+          existingAttachments: targetInquiry.attachments || [],
           supplementIndex,
-          true
-        )
-
-        const addedAttIdSet = new Set(addedAttachments.map((a) => a.id))
-        const taggedMergedAttachments = mergedAttachments.map((att) =>
-          addedAttIdSet.has(att.id) ? { ...att, source_message_id: newSourceMsgId } : att
-        )
+          sourceMessageId: newSourceMsgId,
+        })
 
         const newSourceMsg: InquirySourceMessage = {
           id: newSourceMsgId,
@@ -943,7 +927,7 @@ export async function POST(request: NextRequest) {
           inquiry_date: nextInquiryDate,
           inquiry_text: nextText,
           requester_contact: nextContact,
-          attachments: JSON.stringify(taggedMergedAttachments),
+          attachments: JSON.stringify(mergedAttachments),
           source_messages: JSON.stringify(nextSources),
           gmail_thread_id: targetInquiry.gmail_thread_id || extracted.gmailThreadId || null,
         })
@@ -976,10 +960,6 @@ export async function POST(request: NextRequest) {
 
       const contactCombined = [extracted.effectiveEmail, extracted.phoneFound].filter(Boolean).join(', ')
       const initialSourceId = generateId()
-      const taggedInitialAttachments = extracted.savedAttachments.map((att) => ({
-        ...att,
-        source_message_id: initialSourceId,
-      }))
       const initialSourceMsg: InquirySourceMessage = {
         id: initialSourceId,
         gmail_message_id: extracted.gmailMessageId,
@@ -990,8 +970,8 @@ export async function POST(request: NextRequest) {
         from_email: extracted.effectiveEmail,
         subject: extracted.subjectHeader,
         body_text: extracted.cleanBodyText,
-        attachments_names: taggedInitialAttachments.map((a) => a.name),
-        attachment_ids: taggedInitialAttachments.map((a) => a.id),
+        attachments_names: [],
+        attachment_ids: [],
         added_at: new Date().toISOString(),
         added_by: actor.name || created_by || 'Administrator',
         is_initial: true,
@@ -1012,7 +992,7 @@ export async function POST(request: NextRequest) {
         priority: 'normal',
         project_id: project_id || null,
         project_name: project_name || null,
-        attachments: JSON.stringify(taggedInitialAttachments),
+        attachments: JSON.stringify([]),
         email_logs: JSON.stringify([]),
         source_messages: JSON.stringify([initialSourceMsg]),
         gmail_message_id: extracted.gmailMessageId,
@@ -1021,7 +1001,41 @@ export async function POST(request: NextRequest) {
       }
 
       const newId = ResearchInquiriesDB.insert(newInquiryData)
-      const created = ResearchInquiriesDB.get(newId)
+      let createdRaw = ResearchInquiriesDB.get(newId)
+      let driveWarning: string | undefined
+
+      if (isGoogleDriveConfigured()) {
+        try {
+          await ensureInquiryDriveFolder(parseInquiry(createdRaw))
+          createdRaw = ResearchInquiriesDB.get(newId)
+        } catch (driveErr: any) {
+          console.warn('[Inquiries] Automatsko kreiranje Drive mape iz Gmaila nije uspjelo:', driveErr)
+          driveWarning = driveErr?.message || 'Google Drive mapa nije mogla biti automatski kreirana.'
+        }
+      }
+
+      if (extracted.extractedAttachments.length > 0) {
+        const stored = await storeExtractedAttachmentsForInquiry({
+          inquiry: parseInquiry(createdRaw),
+          extractedList: extracted.extractedAttachments,
+          existingAttachments: [],
+          supplementIndex: 1,
+          sourceMessageId: initialSourceId,
+        })
+        if (stored.driveWarning && !driveWarning) {
+          driveWarning = stored.driveWarning
+        }
+        const updatedInitialMsg: InquirySourceMessage = {
+          ...initialSourceMsg,
+          attachments_names: stored.addedAttachments.map((a) => a.name),
+          attachment_ids: stored.addedAttachments.map((a) => a.id),
+        }
+        ResearchInquiriesDB.update(newId, {
+          attachments: JSON.stringify(stored.mergedAttachments),
+          source_messages: JSON.stringify([updatedInitialMsg]),
+        })
+        createdRaw = ResearchInquiriesDB.get(newId)
+      }
 
       try {
         DatabaseService.insertLog({
@@ -1037,7 +1051,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         success: true,
         alreadyExisted: false,
-        inquiry: parseInquiry(created),
+        driveWarning,
+        inquiry: parseInquiry(createdRaw),
       })
     }
 
@@ -1151,7 +1166,7 @@ export async function POST(request: NextRequest) {
 </body>
 </html>`.trim()
 
-      // Load inquiry attachments from disk if requested (supports selective attachmentIds for supplements)
+      // Load inquiry attachments from Google Drive or local disk fallback (supports selective attachmentIds)
       const outgoingAttachments: OutgoingAttachment[] = []
       if (includeAttachments && Array.isArray(inquiry.attachments) && inquiry.attachments.length > 0) {
         const filterSet =
@@ -1166,13 +1181,23 @@ export async function POST(request: NextRequest) {
             continue
           }
           try {
-            const urlStr = String(att.url || '')
-            const filenameOnDisk = decodeURIComponent(urlStr.split('/').pop() || '')
-            if (!filenameOnDisk) continue
-            const filePath = path.join(uploadDir, path.basename(filenameOnDisk))
-            if (fs.existsSync(filePath)) {
-              const buf = fs.readFileSync(filePath)
-              const ext = path.extname(att.name || filenameOnDisk).toLowerCase()
+            let buf: Buffer | null = null
+            const driveFileId = String(att.driveFileId || '').trim()
+            if (driveFileId) {
+              buf = await downloadDriveFileBuffer(driveFileId)
+            } else {
+              const urlStr = String(att.url || '')
+              const filenameOnDisk = decodeURIComponent(urlStr.split('?')[0].split('/').pop() || '')
+              if (!filenameOnDisk) continue
+              const filePath = path.join(uploadDir, path.basename(filenameOnDisk))
+              if (fs.existsSync(filePath)) {
+                buf = fs.readFileSync(filePath)
+              }
+            }
+
+            if (buf && buf.length > 0) {
+              const fallbackName = att.name || driveFileId || 'privitak'
+              const ext = path.extname(fallbackName).toLowerCase()
               let mimeType = att.mimeType || 'application/octet-stream'
               if (ext === '.pdf') mimeType = 'application/pdf'
               else if (ext === '.jpg' || ext === '.jpeg') mimeType = 'image/jpeg'
@@ -1185,7 +1210,7 @@ export async function POST(request: NextRequest) {
               }
 
               outgoingAttachments.push({
-                filename: att.name || filenameOnDisk,
+                filename: fallbackName,
                 mimeType,
                 contentBase64: buf.toString('base64'),
                 size: buf.length,
@@ -1389,8 +1414,20 @@ export async function POST(request: NextRequest) {
         payload.assigned_date = new Date().toISOString().slice(0, 10)
       }
       const newId = ResearchInquiriesDB.insert(payload)
-      const created = ResearchInquiriesDB.get(newId)
-      return NextResponse.json({ success: true, inquiry: parseInquiry(created) })
+      let created = ResearchInquiriesDB.get(newId)
+      let driveWarning: string | undefined
+
+      if (isGoogleDriveConfigured()) {
+        try {
+          await ensureInquiryDriveFolder(parseInquiry(created))
+          created = ResearchInquiriesDB.get(newId)
+        } catch (driveErr: any) {
+          console.warn('[Inquiries] Automatsko kreiranje Google Drive mape pri dodavanju upita nije uspjelo:', driveErr)
+          driveWarning = driveErr?.message || 'Google Drive mapa nije mogla biti automatski kreirana.'
+        }
+      }
+
+      return NextResponse.json({ success: true, driveWarning, inquiry: parseInquiry(created) })
     }
 
     if (action === 'update') {
@@ -1448,6 +1485,19 @@ export async function POST(request: NextRequest) {
       ResearchInquiriesDB.update(Number(id), payload)
       const updated = ResearchInquiriesDB.get(Number(id))
       const updatedParsed = parseInquiry(updated)
+
+      // Move any removed Google Drive attachments to Drive Trash so Trash/Undelete stays in sync
+      if (nextData.attachments !== undefined) {
+        const remainingIds = new Set(
+          (updatedParsed?.attachments || []).map((a: any) => String(a?.driveFileId || '').trim()).filter(Boolean)
+        )
+        for (const oldAtt of oldParsed?.attachments || []) {
+          const oldDriveId = String(oldAtt?.driveFileId || '').trim()
+          if (oldDriveId && !remainingIds.has(oldDriveId)) {
+            await trashDriveItem(oldDriveId)
+          }
+        }
+      }
 
       try {
         if (Array.isArray(nextData.email_logs)) {
@@ -1677,6 +1727,7 @@ export async function POST(request: NextRequest) {
         collectedDocuments: mergedInquiry.collected_documents || null,
         researchResult: mergedInquiry.research_result || null,
         attachmentsCount: Array.isArray(mergedInquiry.attachments) ? mergedInquiry.attachments.length : 0,
+        driveFolderUrl: mergedInquiry.drive_folder_url || null,
       }
 
       const deliverCloseEmail = async (params: {
@@ -2341,6 +2392,34 @@ export async function POST(request: NextRequest) {
         ...sources.map((s) => s.inquiry_date)
       )
 
+      // Move any Drive attachments from merged source inquiries into target's Drive subfolder
+      let nextTargetDriveFolderId = target.drive_folder_id || null
+      let nextTargetDriveFolderUrl = target.drive_folder_url || null
+      if (isGoogleDriveConfigured()) {
+        const hasAnyDriveFiles = mergedAttachments.some((a) => Boolean(a.driveFileId))
+        if (hasAnyDriveFiles || nextTargetDriveFolderId) {
+          try {
+            const targetFolder = await ensureInquiryDriveFolder(target)
+            nextTargetDriveFolderId = targetFolder.folderId
+            nextTargetDriveFolderUrl = targetFolder.folderUrl
+            if (!mergedExternalLink) {
+              mergedExternalLink = targetFolder.folderUrl
+            }
+            for (const att of mergedAttachments) {
+              if (att.driveFileId) {
+                if (att.driveFolderId !== targetFolder.folderId) {
+                  await moveDriveFileToFolder(att.driveFileId, targetFolder.folderId)
+                  att.driveFolderId = targetFolder.folderId
+                }
+                att.url = buildInquiryDriveFileProxyUrl(targetId, att.driveFileId)
+              }
+            }
+          } catch (moveErr) {
+            console.warn('[Inquiries Merge] Nije moguće premjestiti Drive datoteke u glavni predmet:', moveErr)
+          }
+        }
+      }
+
       ResearchInquiriesDB.update(targetId, {
         inquiry_date: earliestDate,
         inquiry_text: mergedText,
@@ -2355,6 +2434,8 @@ export async function POST(request: NextRequest) {
         research_result: mergedResearchResult || null,
         notes: mergedNotes || null,
         external_link: mergedExternalLink || null,
+        drive_folder_id: nextTargetDriveFolderId,
+        drive_folder_url: nextTargetDriveFolderUrl,
         attachments: JSON.stringify(mergedAttachments),
         email_logs: JSON.stringify(mergedEmailLogs),
         source_messages: JSON.stringify(mergedSources),
@@ -2363,6 +2444,9 @@ export async function POST(request: NextRequest) {
 
       for (const src of sources) {
         TrashService.trashResearchInquiry(Number(src.id), actor)
+        if (src.drive_folder_id) {
+          await trashDriveItem(String(src.drive_folder_id))
+        }
       }
 
       const updatedTarget = parseInquiry(ResearchInquiriesDB.get(targetId))
@@ -2409,6 +2493,9 @@ export async function POST(request: NextRequest) {
         )
       }
       TrashService.trashResearchInquiry(Number(id), actor)
+      if (oldInquiry.drive_folder_id) {
+        await trashDriveItem(String(oldInquiry.drive_folder_id))
+      }
       return NextResponse.json({ success: true })
     }
 

@@ -45,7 +45,10 @@ import {
   Award,
   UserPlus,
   GitMerge,
+  FolderOpen,
+  CloudUpload,
 } from "lucide-react"
+import { InquiryDriveMigrationModal } from "@/components/inquiry-drive-migration-modal"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -144,6 +147,8 @@ export interface ResearchInquiry {
   project_id?: string | null
   project_name?: string | null
   external_link?: string | null
+  drive_folder_id?: string | null
+  drive_folder_url?: string | null
   attachments: InquiryAttachment[]
   source_messages?: InquirySourceMessage[]
   email_logs?: InquiryEmailLog[]
@@ -287,6 +292,7 @@ export function ResearchInquiriesTab({
     open: false,
     targetId: null,
   })
+  const [driveMigrationOpen, setDriveMigrationOpen] = useState(false)
   const [feedbackModalInquiry, setFeedbackModalInquiry] = useState<ResearchInquiry | null>(null)
   const [feedbackRefreshKey, setFeedbackRefreshKey] = useState(0)
   const [gmailTransferNotice, setGmailTransferNotice] = useState<{
@@ -757,7 +763,19 @@ export function ResearchInquiriesTab({
                   <Mail className="h-3 w-3" /> {emailLogs.length}
                 </span>
               )}
-              {inq.external_link && (
+              {inq.drive_folder_url && (
+                <a
+                  href={inq.drive_folder_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex items-center gap-1 text-emerald-800 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 hover:bg-emerald-100"
+                  title="Otvori Google Drive mapu predmeta"
+                >
+                  <FolderOpen className="h-3 w-3" /> Drive mapa
+                </a>
+              )}
+              {inq.external_link && inq.external_link !== inq.drive_folder_url && (
                 <span
                   className="flex items-center gap-1 text-blue-700 font-semibold bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200"
                   title="Vanjska dokumentacija"
@@ -853,6 +871,18 @@ export function ResearchInquiriesTab({
                 <UserPlus className="h-3.5 w-3.5" /> Vanjski suradnici
               </Button>
             </Link>
+          )}
+
+          {isAdminUser && activeViewTab === "inquiries" && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDriveMigrationOpen(true)}
+              className="rounded-full gap-1.5 border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 font-semibold text-xs"
+              title="Analiziraj i prebaci postojeće predmete i datoteke sa servera na Google Drive (samo Administrator)"
+            >
+              <CloudUpload className="h-3.5 w-3.5" /> Migracija na Drive
+            </Button>
           )}
 
           {isAdminUser && activeViewTab === "inquiries" && inquiries.filter((i) => i.status !== "completed" && i.status !== "rejected").length >= 2 && (
@@ -1323,6 +1353,19 @@ export function ResearchInquiriesTab({
           }}
         />
       )}
+
+      {isAdminUser && (
+        <InquiryDriveMigrationModal
+          open={driveMigrationOpen}
+          user={user}
+          getAuthHeaders={getInquiryAuthHeaders}
+          getActorPayload={getInquiryActorPayload}
+          onClose={() => setDriveMigrationOpen(false)}
+          onCompleted={() => {
+            fetchInquiries()
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -1569,38 +1612,15 @@ function InquiryAddModal({
     project_id: defaultProjectId || "",
     project_name: defaultProjectName || "",
   })
-  const [attachments, setAttachments] = useState<any[]>([])
+  const [pendingFiles, setPendingFiles] = useState<File[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [uploading, setUploading] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     if (!files || files.length === 0) return
-    setUploading(true)
-    try {
-      const uploaded = [...attachments]
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i]
-        const form = new FormData()
-        form.append("file", file)
-        const res = await fetch("/api/meetings/upload", { method: "POST", body: form })
-        if (res.ok) {
-          const data = await res.json()
-          uploaded.push({
-            id: generateId(),
-            name: data.name,
-            url: data.url,
-            fileType: data.fileType,
-            size: data.size,
-          })
-        }
-      }
-      setAttachments(uploaded)
-    } finally {
-      setUploading(false)
-      if (fileRef.current) fileRef.current.value = ""
-    }
+    setPendingFiles((prev) => [...prev, ...Array.from(files)])
+    if (fileRef.current) fileRef.current.value = ""
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1624,7 +1644,7 @@ function InquiryAddModal({
         assigned_to_name: assignedMember ? assignedMember.name : null,
         status:
           formData.status === "unassigned" && assignedMember ? "active" : formData.status,
-        attachments,
+        attachments: [],
         created_by: user?.name || "Administrator",
         actor: getInquiryActorPayload(user),
       }
@@ -1635,12 +1655,46 @@ function InquiryAddModal({
         body: JSON.stringify(payload),
       })
 
-      if (res.ok) {
-        onSuccess()
-      } else {
-        const err = await res.json()
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
         toast.error(err.error || "Greška pri spremanju.")
+        return
       }
+
+      const createdData = await res.json()
+      const createdId = createdData?.inquiry?.id
+
+      if (createdData?.driveWarning) {
+        toast.warning(createdData.driveWarning)
+      }
+
+      if (createdId && pendingFiles.length > 0) {
+        let uploadedCount = 0
+        const failedNames: string[] = []
+        for (const file of pendingFiles) {
+          const uploadForm = new FormData()
+          uploadForm.append("file", file)
+          uploadForm.append("inquiryId", String(createdId))
+          const upRes = await fetch("/api/projects/inquiries/upload", {
+            method: "POST",
+            headers: getInquiryAuthHeaders(user),
+            body: uploadForm,
+          })
+          const upData = await upRes.json().catch(() => ({}))
+          if (upRes.ok && upData.success) {
+            uploadedCount++
+          } else {
+            failedNames.push(`${file.name} (${upData.error || "greška"})`)
+          }
+        }
+        if (failedNames.length > 0) {
+          toast.warning(`Upit je spremljen, ali dio datoteka nije prenesen na Drive: ${failedNames.join("; ")}`)
+        } else if (uploadedCount > 0) {
+          toast.success(`Upit spremljen, a ${uploadedCount} datoteka preneseno u Google Drive mapu predmeta.`)
+        }
+      }
+
+      onSuccess()
     } catch (e) {
       console.error(e)
       toast.error("Greška pri spremanju.")
@@ -1806,10 +1860,13 @@ function InquiryAddModal({
                 Poveznica na vanjsku dokumentaciju (URL)
               </label>
               <Input
-                placeholder="https://drive.google.com/... ili arhivska baza"
+                placeholder="Automatski se popunjava linkom Google Drive mape predmeta (ili unesite vlastiti URL)"
                 value={formData.external_link}
                 onChange={(e) => setFormData({ ...formData, external_link: e.target.value })}
               />
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Ako ostane prazno, sustav će automatski izraditi podmapu u „Istraživanja društva” na Google Driveu i upisati njezinu poveznicu.
+              </p>
             </div>
           </div>
 
@@ -1817,12 +1874,13 @@ function InquiryAddModal({
           <div className="border-t border-border pt-4">
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                Priloženi dokumenti i fotografije ({attachments.length})
+                Priloženi dokumenti za prijenos na Google Drive ({pendingFiles.length})
               </label>
               <input
                 type="file"
                 ref={fileRef}
                 multiple
+                accept=".jpg,.jpeg,.png,.gif,.webp,.bmp,.tif,.tiff,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.ged,.zip"
                 className="hidden"
                 onChange={handleFileUpload}
               />
@@ -1831,30 +1889,26 @@ function InquiryAddModal({
                 variant="outline"
                 size="sm"
                 onClick={() => fileRef.current?.click()}
-                disabled={uploading}
+                disabled={isSubmitting}
                 className="h-8 rounded-full text-xs"
               >
-                {uploading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
-                ) : (
-                  <Upload className="h-3.5 w-3.5 mr-1" />
-                )}
-                Prenesi datoteke
+                <Upload className="h-3.5 w-3.5 mr-1" />
+                Odaberi datoteke
               </Button>
             </div>
 
-            {attachments.length > 0 && (
+            {pendingFiles.length > 0 && (
               <div className="flex flex-wrap gap-2">
-                {attachments.map((att, idx) => (
+                {pendingFiles.map((file, idx) => (
                   <div
                     key={idx}
                     className="flex items-center gap-1.5 bg-muted/50 border border-border px-2.5 py-1 rounded-lg text-xs"
                   >
                     <Paperclip className="h-3 w-3 text-muted-foreground" />
-                    <span className="max-w-[150px] truncate">{att.name}</span>
+                    <span className="max-w-[160px] truncate">{file.name}</span>
                     <button
                       type="button"
-                      onClick={() => setAttachments(attachments.filter((_, i) => i !== idx))}
+                      onClick={() => setPendingFiles(pendingFiles.filter((_, i) => i !== idx))}
                       className="text-muted-foreground hover:text-red-500"
                     >
                       <X className="h-3 w-3" />
@@ -2635,6 +2689,7 @@ export function InquiryDetailModal({
   }>({ open: false, initialTab: "confirm" })
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false)
   const [uploading, setUploading] = useState(false)
+  const [ensuringDriveFolder, setEnsuringDriveFolder] = useState(false)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
   const [uploadFeedback, setUploadFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null)
   const [saveFeedback, setSaveFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null)
@@ -2698,6 +2753,9 @@ export function InquiryDetailModal({
         assigned_to_name: inquiry.assigned_to_name,
         assigned_date: inquiry.assigned_date,
         gmail_thread_id: inquiry.gmail_thread_id,
+        drive_folder_id: inquiry.drive_folder_id,
+        drive_folder_url: inquiry.drive_folder_url,
+        external_link: inquiry.external_link || prev.external_link,
       }))
     }
   }, [inquiry])
@@ -2743,88 +2801,122 @@ export function InquiryDetailModal({
     onClose()
   }
 
+  const handleEnsureDriveFolder = async () => {
+    if (ensuringDriveFolder) return
+    setEnsuringDriveFolder(true)
+    setUploadFeedback(null)
+    try {
+      const res = await fetch("/api/projects/inquiries/drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getInquiryAuthHeaders(user) },
+        body: JSON.stringify({
+          action: "ensure-folder",
+          inquiryId: form.id,
+          actor: getInquiryActorPayload(user),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.error) {
+        throw new Error(data.error || "Nije moguće kreirati Google Drive mapu predmeta.")
+      }
+      if (data.inquiry) {
+        setForm((prev) => ({
+          ...prev,
+          drive_folder_id: data.inquiry.drive_folder_id,
+          drive_folder_url: data.inquiry.drive_folder_url,
+          external_link: data.inquiry.external_link || prev.external_link,
+        }))
+      }
+      onRefresh()
+      setUploadFeedback({
+        type: "success",
+        text: `✓ Google Drive mapa predmeta je spremna („${data.folderName || form.subject}”).`,
+      })
+    } catch (e: any) {
+      setUploadFeedback({
+        type: "error",
+        text: e?.message || "Greška pri povezivanju s Google Driveom.",
+      })
+    } finally {
+      setEnsuringDriveFolder(false)
+    }
+  }
+
   const uploadFilesToCase = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList || [])
     if (files.length === 0 || !effectiveCanEdit) return
     setUploading(true)
     setUploadFeedback(null)
     try {
-      const newlyUploaded: Array<{
-        id: string
-        name: string
-        url: string
-        fileType: string
-        size?: number
-        mimeType?: string
-      }> = []
+      let uploadedCount = 0
+      let duplicateCount = 0
+      let latestInquiry: any = null
       const failedNames: string[] = []
 
       for (const file of files) {
         const data = new FormData()
         data.append("file", file)
-        const res = await fetch("/api/meetings/upload", { method: "POST", body: data })
+        data.append("inquiryId", String(form.id))
+        const res = await fetch("/api/projects/inquiries/upload", {
+          method: "POST",
+          headers: getInquiryAuthHeaders(user),
+          body: data,
+        })
         const ret = await res.json().catch(() => ({}))
-        if (res.ok && ret.url) {
-          newlyUploaded.push({
-            id: generateId(),
-            name: ret.name || file.name,
-            url: ret.url,
-            fileType: ret.fileType || "document",
-            size: ret.size || file.size,
-            mimeType: ret.mimeType,
-          })
+        if (res.ok && ret.success) {
+          if (ret.duplicate) {
+            duplicateCount++
+          } else {
+            uploadedCount++
+          }
+          if (ret.inquiry) {
+            latestInquiry = ret.inquiry
+          }
         } else {
-          failedNames.push(`${file.name} (${ret.error || "greška pri prijenosu"})`)
+          failedNames.push(`${file.name} (${ret.error || "greška pri prijenosu na Drive"})`)
         }
       }
 
-      if (newlyUploaded.length > 0) {
-        const nextAttachments = [...(form.attachments || []), ...newlyUploaded]
-        setForm((prev) => ({ ...prev, attachments: nextAttachments }))
+      if (latestInquiry) {
+        setForm((prev) => ({
+          ...prev,
+          attachments: latestInquiry.attachments || prev.attachments,
+          drive_folder_id: latestInquiry.drive_folder_id || prev.drive_folder_id,
+          drive_folder_url: latestInquiry.drive_folder_url || prev.drive_folder_url,
+          external_link: latestInquiry.external_link || prev.external_link,
+        }))
+        onRefresh()
+      }
 
-        // Automatsko trajno spremanje dodanih datoteka u bazu kako se prilog nikad ne bi izgubio
-        const saveRes = await fetch("/api/projects/inquiries", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...getInquiryAuthHeaders(user) },
-          body: JSON.stringify({
-            action: "update",
-            id: form.id,
-            attachments: nextAttachments,
-            actor: getInquiryActorPayload(user),
-          }),
-        })
-        const saveData = await saveRes.json().catch(() => ({}))
-        if (!saveRes.ok || saveData.error) {
-          setUploadFeedback({
-            type: "error",
-            text: saveData.error || "Datoteka je prenesena, ali nije spremljena u predmet.",
-          })
-        } else {
-          if (saveData.inquiry?.attachments) {
-            setForm((prev) => ({ ...prev, attachments: saveData.inquiry.attachments }))
-          }
-          onRefresh()
-          const okMsg = `✓ Priloženo i spremljeno (${newlyUploaded.length} ${
-            newlyUploaded.length === 1 ? "datoteka" : "datoteke/a"
-          }).`
-          setUploadFeedback({
-            type: failedNames.length > 0 ? "error" : "success",
-            text:
-              failedNames.length > 0
-                ? `${okMsg} Nije preneseno: ${failedNames.join("; ")}`
-                : okMsg,
-          })
+      if (uploadedCount > 0 || duplicateCount > 0) {
+        const parts: string[] = []
+        if (uploadedCount > 0) {
+          parts.push(
+            `✓ Preneseno na Google Drive i spremljeno (${uploadedCount} ${
+              uploadedCount === 1 ? "datoteka" : "datoteke/a"
+            })`
+          )
         }
+        if (duplicateCount > 0) {
+          parts.push(`preskočeno duplikata: ${duplicateCount}`)
+        }
+        if (failedNames.length > 0) {
+          parts.push(`Nije preneseno: ${failedNames.join("; ")}`)
+        }
+        setUploadFeedback({
+          type: failedNames.length > 0 ? "error" : "success",
+          text: parts.join(". ") + ".",
+        })
       } else if (failedNames.length > 0) {
         setUploadFeedback({
           type: "error",
-          text: `Prijenos nije uspio: ${failedNames.join("; ")}`,
+          text: `Prijenos na Google Drive nije uspio: ${failedNames.join("; ")}`,
         })
       }
     } catch (e: any) {
       setUploadFeedback({
         type: "error",
-        text: e?.message || "Greška pri prijenosu datoteka.",
+        text: e?.message || "Greška pri prijenosu datoteka na Google Drive.",
       })
     } finally {
       setUploading(false)
@@ -3311,6 +3403,17 @@ export function InquiryDetailModal({
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
                   <Mail className="h-3 w-3" /> {(form.source_messages || []).length} povezana e-maila
                 </span>
+              )}
+              {form.drive_folder_url && (
+                <a
+                  href={form.drive_folder_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 transition-colors"
+                  title="Otvori podmapu predmeta na Google Driveu"
+                >
+                  <FolderOpen className="h-3 w-3" /> Google Drive mapa
+                </a>
               )}
               {canMergeCases && onOpenMerge && normStatus !== "completed" && normStatus !== "rejected" && (
                 <button
@@ -4714,7 +4817,7 @@ export function InquiryDetailModal({
                   2. Prilozi iz upita i dokumentacija ({(form.attachments || []).length})
                 </h4>
                 <p className="text-[11px] text-muted-foreground">
-                  Podržani formati: slike, PDF, Word, Excel, PowerPoint, ODT/ODS, TXT, CSV, GEDCOM (.ged), ZIP (maks. 20 MB)
+                  Datoteke se spremaju izravno u Google Drive mapu predmeta (maks. 50 MB po datoteci): slike, PDF, Word, Excel, PowerPoint, ODT/ODS, TXT, CSV, GEDCOM (.ged), ZIP
                 </p>
               </div>
               {effectiveCanEdit && (
@@ -4799,6 +4902,51 @@ export function InquiryDetailModal({
               </div>
             )}
 
+            {/* Google Drive mapa predmeta */}
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0">
+                <FolderOpen className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                <div className="text-xs min-w-0">
+                  <p className="font-bold text-emerald-950">Google Drive mapa predmeta („Istraživanja društva”)</p>
+                  {form.drive_folder_url ? (
+                    <p className="text-[11px] text-emerald-900/80 truncate">
+                      Svi novi prilozi spremaju se izravno u ovu privatnu mapu na Google Driveu.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-muted-foreground">
+                      Mapa na Google Driveu još nije povezana za ovaj predmet (kreira se automatski pri prijenosu datoteka).
+                    </p>
+                  )}
+                </div>
+              </div>
+              {form.drive_folder_url ? (
+                <a
+                  href={form.drive_folder_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 px-3 py-1.5 text-xs font-bold shadow-2xs shrink-0"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Otvori mapu na Driveu
+                </a>
+              ) : effectiveCanEdit ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={ensuringDriveFolder}
+                  onClick={handleEnsureDriveFolder}
+                  className="rounded-full h-8 text-xs border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100 font-bold"
+                >
+                  {ensuringDriveFolder ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                  ) : (
+                    <FolderOpen className="h-3.5 w-3.5 mr-1.5" />
+                  )}
+                  Kreiraj Google Drive mapu
+                </Button>
+              ) : null}
+            </div>
+
             <div>
               <label className="text-[11px] text-muted-foreground block mb-1">
                 Vanjski link na mapu / online arhivu:
@@ -4854,7 +5002,12 @@ export function InquiryDetailModal({
                     </div>
                   )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {form.attachments.map((att, idx) => (
+                    {form.attachments.map((att, idx) => {
+                      const isDriveAtt = Boolean(att.driveFileId)
+                      const downloadHref = isDriveAtt
+                        ? `${att.url}${String(att.url || "").includes("?") ? "&" : "?"}download=1`
+                        : att.url
+                      return (
                       <div
                         key={att.id || idx}
                         className="flex items-center justify-between p-2 rounded-xl border border-border bg-background text-xs gap-2"
@@ -4862,7 +5015,26 @@ export function InquiryDetailModal({
                         <div className="flex items-center gap-2 min-w-0">
                           <Paperclip className="h-3.5 w-3.5 text-primary shrink-0" />
                           <div className="min-w-0">
-                            <span className="truncate font-medium block">{att.name}</span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <a
+                                href={att.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="truncate font-medium hover:underline text-primary"
+                                title={att.name}
+                              >
+                                {att.name}
+                              </a>
+                              <span
+                                className={`shrink-0 text-[9px] font-bold px-1.5 py-0.2 rounded border ${
+                                  isDriveAtt
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                    : "bg-slate-100 text-slate-600 border-slate-200"
+                                }`}
+                              >
+                                {isDriveAtt ? "Drive" : "Server"}
+                              </span>
+                            </div>
                             {(att.source_date || att.size) && (
                               <span className="text-[10px] text-muted-foreground block truncate">
                                 {att.source_date ? `Zaprimljeno ${formatDateHr(att.source_date)}` : ""}
@@ -4873,8 +5045,19 @@ export function InquiryDetailModal({
                           </div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          {att.driveWebViewLink && (
+                            <a
+                              href={att.driveWebViewLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="p-1 text-emerald-700 hover:bg-emerald-50 rounded"
+                              title="Otvori izravno na Google Driveu"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
                           <a
-                            href={att.url}
+                            href={downloadHref}
                             target="_blank"
                             rel="noopener noreferrer"
                             download={att.name}
@@ -4895,7 +5078,8 @@ export function InquiryDetailModal({
                           )}
                         </div>
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
               )

@@ -8,6 +8,7 @@ import AdmZip from 'adm-zip';
 import { DatabaseService } from './database';
 import { getMailcrawlDbPath, getCompanyScraperDbPath } from './db-path';
 import { CHANGELOG_DATA } from './changelog-data';
+import { generateLibraryBackupExcel, generateMembersBackupExcel } from './backup-exports';
 
 // Safety check for ESM/Next.js environment
 const Database = (DatabaseConstructor as any).default || DatabaseConstructor;
@@ -55,12 +56,22 @@ export async function createBackupZip(): Promise<string> {
     }
   }
 
-  // 3. Create manifest.json
+  // 3. Generate full Members & Library Excel exports for embedding inside ZIP
+  let membersExport: { buffer: Buffer; memberCount: number; paymentsCount: number; functionsCount: number } | null = null;
+  let libraryExport: { buffer: Buffer; booksCount: number; journalsCount: number } | null = null;
+  try {
+    membersExport = generateMembersBackupExcel();
+    libraryExport = generateLibraryBackupExcel();
+  } catch (expErr) {
+    console.error('[Backup] Warning generating Excel exports for ZIP:', expErr);
+  }
+
+  // 4. Create manifest.json
   const hasMailcrawl = fs.existsSync(mailcrawlDbPath);
   const hasCompanyScraper = fs.existsSync(companyScraperDbPath);
   const manifest = {
-    version: "1.3",
-    appVersion: CHANGELOG_DATA[0]?.version || "v20.11.2026",
+    version: "1.4",
+    appVersion: CHANGELOG_DATA[0]?.version || "v01.12.2026",
     timestamp: new Date().toISOString(),
     database: "database/app.db",
     mailcrawlDatabase: hasMailcrawl ? "database/mailcrawl.db" : undefined,
@@ -70,9 +81,23 @@ export async function createBackupZip(): Promise<string> {
       mailcrawl: hasMailcrawl ? "database/mailcrawl.db" : null,
       companyScraper: hasCompanyScraper ? "database/company_scraper.db" : null,
     },
-    uploads: "uploads/"
+    uploads: "uploads/",
+    exports: {
+      members: membersExport ? "exports/clanovi_export.xlsx" : null,
+      library: libraryExport ? "exports/knjiznica_export.xlsx" : null,
+      membersCount: membersExport?.memberCount ?? 0,
+      booksCount: libraryExport?.booksCount ?? 0,
+      journalsCount: libraryExport?.journalsCount ?? 0,
+    }
   };
   zip.addFile("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf8"));
+
+  if (membersExport) {
+    zip.addFile("exports/clanovi_export.xlsx", membersExport.buffer);
+  }
+  if (libraryExport) {
+    zip.addFile("exports/knjiznica_export.xlsx", libraryExport.buffer);
+  }
 
   // 4. Add database file into 'database' directory
   if (fs.existsSync(dbPath)) {
@@ -167,17 +192,12 @@ export async function getDropboxAccessToken(appKey: string, appSecret: string, r
   return data.access_token;
 }
 
-export async function uploadToDropbox(
-  filePath: string,
+export async function uploadBufferToDropboxWithToken(
+  fileContent: Buffer,
   fileName: string,
-  appKey: string,
-  appSecret: string,
-  refreshToken: string,
+  accessToken: string,
   folderPath: string
 ): Promise<string> {
-  const accessToken = await getDropboxAccessToken(appKey, appSecret, refreshToken);
-  
-  const fileContent = fs.readFileSync(filePath);
   const cleanFolder = folderPath.startsWith('/') ? folderPath : `/${folderPath}`;
   const cleanFolderNoTrailing = cleanFolder.endsWith('/') && cleanFolder.length > 1 ? cleanFolder.slice(0, -1) : cleanFolder;
   const dropboxDestPath = cleanFolderNoTrailing === '/' ? `/${fileName}` : `${cleanFolderNoTrailing}/${fileName}`;
@@ -198,7 +218,7 @@ export async function uploadToDropbox(
       'Dropbox-API-Arg': JSON.stringify(apiArgs),
       'Content-Type': 'application/octet-stream',
     },
-    body: fileContent,
+    body: fileContent as any,
   });
 
   if (!response.ok) {
@@ -208,6 +228,19 @@ export async function uploadToDropbox(
 
   const resData = (await response.json()) as any;
   return resData.path_display || dropboxDestPath;
+}
+
+export async function uploadToDropbox(
+  filePath: string,
+  fileName: string,
+  appKey: string,
+  appSecret: string,
+  refreshToken: string,
+  folderPath: string
+): Promise<string> {
+  const accessToken = await getDropboxAccessToken(appKey, appSecret, refreshToken);
+  const fileContent = fs.readFileSync(filePath);
+  return uploadBufferToDropboxWithToken(fileContent, fileName, accessToken, folderPath);
 }
 
 export async function runBackup(): Promise<{ success: boolean; message: string }> {
@@ -229,28 +262,56 @@ export async function runBackup(): Promise<{ success: boolean; message: string }
     tempZipPath = await createBackupZip();
     console.log('[Backup] Temporary ZIP created at:', tempZipPath);
 
+    const membersExport = generateMembersBackupExcel();
+    const libraryExport = generateLibraryBackupExcel();
+
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const fileName = `backup_${timestamp}.zip`;
+    const membersFileName = `clanovi_export_${timestamp}.xlsx`;
+    const libraryFileName = `knjiznica_export_${timestamp}.xlsx`;
 
-    console.log('[Backup] Uploading to Dropbox...');
-    const destPath = await uploadToDropbox(
-      tempZipPath,
-      fileName,
-      dropboxAppKey,
-      dropboxAppSecret,
-      dropboxRefreshToken,
+    console.log('[Backup] Uploading ZIP + Members Excel + Library Excel to Dropbox...');
+    const accessToken = await getDropboxAccessToken(dropboxAppKey, dropboxAppSecret, dropboxRefreshToken);
+    const zipContent = fs.readFileSync(tempZipPath);
+
+    const destPath = await uploadBufferToDropboxWithToken(zipContent, fileName, accessToken, folder);
+    const membersDestPath = await uploadBufferToDropboxWithToken(
+      membersExport.buffer,
+      membersFileName,
+      accessToken,
       folder
     );
-    console.log('[Backup] Uploaded successfully to:', destPath);
+    const libraryDestPath = await uploadBufferToDropboxWithToken(
+      libraryExport.buffer,
+      libraryFileName,
+      accessToken,
+      folder
+    );
+    console.log('[Backup] Uploaded successfully:', destPath, membersDestPath, libraryDestPath);
 
     // Update status in DB
     const lastBackupTime = new Date().toISOString();
+    const summaryText = `Success: ${destPath} + ${membersDestPath} (${membersExport.memberCount} članova) + ${libraryDestPath} (${libraryExport.booksCount} knjiga, ${libraryExport.journalsCount} časopisa)`;
     DatabaseService.updateSettings({
       lastBackupTimestamp: lastBackupTime,
-      lastBackupStatus: `Success: Uspješno spremljeno na ${destPath}`
+      lastBackupStatus: summaryText
     });
 
-    return { success: true, message: `Backup uspješno spremljen na Dropbox: ${destPath}` };
+    try {
+      DatabaseService.insertLog({
+        userId: 'system',
+        userName: 'Sustav (Backup)',
+        userRole: 'admin',
+        action: 'Automatski/Dropbox backup završen',
+        details: `Spremljeni ZIP (${destPath}), izvoz članova (${membersDestPath}: ${membersExport.memberCount} članova) i izvoz knjižnice (${libraryDestPath}: ${libraryExport.booksCount} knjiga, ${libraryExport.journalsCount} časopisa).`,
+        timestamp: lastBackupTime,
+      });
+    } catch {}
+
+    return {
+      success: true,
+      message: `Backup uspješno spremljen na Dropbox: ${destPath}, ${membersDestPath}, ${libraryDestPath}`,
+    };
   } catch (error: any) {
     console.error('[Backup] Backup failed:', error);
     
@@ -333,6 +394,10 @@ export interface BackupSimulationReport {
     totalFiles: number
     totalSizeMB: number
     missingReferencedFiles: string[]
+  }
+  exports?: {
+    membersExcelPresent: boolean
+    libraryExcelPresent: boolean
   }
   warnings: string[]
   testedAt: string
@@ -554,6 +619,8 @@ export async function simulateBackupRestore(
         "gmail_message_id",
         "gmail_thread_id",
         "project_id",
+        "drive_folder_id",
+        "drive_folder_url",
       ],
       inquiry_feedback: [
         "inquiry_id",
@@ -571,6 +638,7 @@ export async function simulateBackupRestore(
         "boardNoticeDate",
         "missingDataEmailSubject",
         "birthdayEmailSubject",
+        "googleDriveResearchFolderId",
       ],
       trash_items: ["entity_type", "data_json", "deleted_by_name", "status"],
       board_announcements: ["subject", "message", "sender_name", "recipients_json", "attachments", "sent_at"],
@@ -769,8 +837,20 @@ export async function simulateBackupRestore(
       }
     }
 
-    // 5. Uploads audit
+    // 5. Uploads & Excel exports audit
     const uploadEntries = zipEntries.filter((e: any) => !e.isDirectory && e.entryName.startsWith("uploads/"))
+    const membersExportEntry = zipEntries.find((e: any) => !e.isDirectory && e.entryName === "exports/clanovi_export.xlsx")
+    const libraryExportEntry = zipEntries.find((e: any) => !e.isDirectory && e.entryName === "exports/knjiznica_export.xlsx")
+    const membersExcelPresent = Boolean(membersExportEntry && (membersExportEntry.header?.size || 0) > 0)
+    const libraryExcelPresent = Boolean(libraryExportEntry && (libraryExportEntry.header?.size || 0) > 0)
+    if (manifestData && Number(manifestData.version) >= 1.4) {
+      if (!membersExcelPresent) {
+        warnings.push("U backup ZIP-u nedostaje Excel izvoz članova (exports/clanovi_export.xlsx).")
+      }
+      if (!libraryExcelPresent) {
+        warnings.push("U backup ZIP-u nedostaje Excel izvoz knjižnice (exports/knjiznica_export.xlsx).")
+      }
+    }
     const totalFiles = uploadEntries.length
     const totalBytes = uploadEntries.reduce((acc: number, cur: any) => acc + (cur.header?.size || 0), 0)
     const totalSizeMB = Math.round((totalBytes / (1024 * 1024)) * 100) / 100
@@ -880,6 +960,10 @@ export async function simulateBackupRestore(
         totalFiles,
         totalSizeMB,
         missingReferencedFiles
+      },
+      exports: {
+        membersExcelPresent,
+        libraryExcelPresent,
       },
       warnings,
       testedAt: new Date().toISOString()

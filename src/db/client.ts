@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 31
+const DRIZZLE_SCHEMA_VERSION = 32
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -152,8 +152,11 @@ try {
   ensureColumn('research_inquiries', 'gmail_message_id', 'TEXT');
   ensureColumn('research_inquiries', 'gmail_thread_id', 'TEXT');
   ensureColumn('research_inquiries', 'source_messages', 'TEXT');
+  ensureColumn('research_inquiries', 'drive_folder_id', 'TEXT');
+  ensureColumn('research_inquiries', 'drive_folder_url', 'TEXT');
 
   // Settings
+  ensureColumn('settings', 'googleDriveResearchFolderId', 'TEXT');
   ensureColumn('settings', 'adminName', 'TEXT');
   ensureColumn('settings', 'adminPassword', 'TEXT');
   ensureColumn('settings', 'adminPersonalNotes', 'TEXT DEFAULT ""');

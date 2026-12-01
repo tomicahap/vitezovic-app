@@ -9,11 +9,12 @@ import {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const { googleServiceAccountJson, googleDriveFolderId, gmailMailbox, action } = body
+    const { googleServiceAccountJson, googleDriveFolderId, googleDriveResearchFolderId, gmailMailbox, action } = body
 
     const currentSettings = DatabaseService.getSettings()
     const jsonToUse = googleServiceAccountJson ?? currentSettings?.googleServiceAccountJson
     const folderIdToUse = (googleDriveFolderId ?? currentSettings?.googleDriveFolderId ?? '').trim()
+    const researchFolderIdToUse = (googleDriveResearchFolderId ?? currentSettings?.googleDriveResearchFolderId ?? '').trim()
     const targetEmailToUse = (gmailMailbox ?? currentSettings?.gmailMailbox ?? '').trim()
 
     const validation = validateServiceAccountJson(jsonToUse)
@@ -64,12 +65,27 @@ export async function POST(request: NextRequest) {
 
         if (listRes.status === 200) {
           const folderName = folderMeta?.data?.name ? `"${folderMeta.data.name}"` : folderIdToUse
+          let researchNote = ''
+          if (researchFolderIdToUse) {
+            try {
+              const resMeta = await drive.files.get({
+                fileId: researchFolderIdToUse,
+                fields: 'id, name, trashed',
+                supportsAllDrives: true,
+              })
+              if (resMeta?.data?.id && !resMeta.data.trashed) {
+                researchNote = ` Mapa istraživanja: "${resMeta.data.name}".`
+              }
+            } catch {
+              researchNote = ' Upozorenje: zadana mapa istraživanja nije pronađena (sustav će po potrebi stvoriti mapu "Istraživanja društva").'
+            }
+          }
           const identityInfo = targetEmail
             ? `impersonirani račun: ${targetEmail}`
             : `Service Account: ${validation.credentials?.client_email}`
           return NextResponse.json({
             success: true,
-            message: `✓ Veza s Google Driveom uspješna! Pristup mapi ${folderName} potvrđen (${identityInfo}).`,
+            message: `✓ Veza s Google Driveom uspješna! Pristup mapi ${folderName} potvrđen (${identityInfo}).${researchNote}`,
           })
         } else {
           return NextResponse.json(
@@ -96,6 +112,9 @@ export async function POST(request: NextRequest) {
     }
     if (googleDriveFolderId !== undefined) {
       updatePayload.googleDriveFolderId = googleDriveFolderId.trim()
+    }
+    if (googleDriveResearchFolderId !== undefined) {
+      updatePayload.googleDriveResearchFolderId = googleDriveResearchFolderId.trim() || null
     }
     if (gmailMailbox !== undefined && gmailMailbox.trim()) {
       updatePayload.gmailMailbox = gmailMailbox.trim()

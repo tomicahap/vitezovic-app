@@ -12,11 +12,39 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v01.12.2026",
+    dateLabel: "01/12/2026",
+    title: "Google Drive pohrana za Istraživanja („Istraživanja društva”) i automatski Excel backup članova i knjižnice",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Automatske mape predmeta u „Istraživanja društva” na Google Driveu (lib/inquiry-drive.ts, lib/database.ts, src/db/client.ts, src/db/schema/other.ts, app/api/projects/inquiries/route.ts): prilikom ručnog otvaranja predmeta ili prebacivanja upita iz Gmail Inboxa sustav automatski pronalazi ili stvara glavnu mapu „Istraživanja društva” unutar Google Drive mape Društva te za svaki predmet kreira privatnu podmapu formata „#<ID> - <Ime i prezime> - <Predmet>” (Opcija A — privatno s ovlaštenim pregledom i preuzimanjem kroz CMS) i automatski upisuje njezin link u polje vanjske poveznice predmeta (external_link)."
+      },
+      {
+        type: "novo",
+        text: "Izravan prijenos i streaming datoteka s Google Drivea bez opterećenja hosting diska (app/api/projects/inquiries/upload/route.ts, app/api/projects/inquiries/drive/route.ts, components/research-inquiries-tab.tsx): sve datoteke učitane u predmet (ručno do 50 MB ili kao privitci iz Gmaila) prenose se izravno u podmapu predmeta na Google Driveu bez pohrane na disk servera, a ovlašteni korisnici i dodijeljeni istraživači otvaraju ih i preuzimaju putem autoriziranog streaming proxyja. Brisanje, spajanje predmeta i povrat iz Smeća (lib/trash.ts) sinkronizirani su s Google Drive smećem i mapama."
+      },
+      {
+        type: "novo",
+        text: "Čarobnjak za migraciju postojećih istraživanja sa servera na Google Drive (app/api/projects/inquiries/drive/migrate/route.ts, components/inquiry-drive-migration-modal.tsx): administrator jednim klikom (gumb „Migracija na Drive” u Istraživanjima) može pokrenuti Dry-Run analizu postojećih predmeta i lokalnih datoteka u uploads/, zatim idempotentno stvoriti podmape na Driveu, prenijeti datoteke i nakon potvrđenog upisa u bazu sigurno osloboditi prostor na poslužitelju."
+      },
+      {
+        type: "novo",
+        text: "Automatski Excel izvoz članova i knjižnice uz svaki backup (lib/backup-exports.ts, lib/backup.ts): pri svakom automatskom i ručnom Dropbox backupu sustav osim arhive backup_<timestamp>.zip automatski generira i prenosi dvije zasebne Excel datoteke sa svim podacima — clanovi_export_<timestamp>.xlsx (listovi Članovi, Uplate članova, Funkcije u tijelima) i knjiznica_export_<timestamp>.xlsx (listovi Knjige, Časopisi), te ih ujedno ugrađuje i unutar samog ZIP-a (exports/) uz provjeru u Dry-Run simulaciji povrata."
+      },
+      {
+        type: "poboljsanje",
+        text: "Nadogradnja sheme baze na verziju 32 (DB_SCHEMA_VERSION = 32 / DRIZZLE_SCHEMA_VERSION = 32): dodani su stupci research_inquiries.drive_folder_id, research_inquiries.drive_folder_url i settings.googleDriveResearchFolderId (uključujući Postavke -> Google Drive, povrat starijih backupova u restoreDatabase() i Dry-Run provjeru u lib/backup.ts)."
+      }
+    ]
+  },
+  {
     version: "v30.11.2026",
     dateLabel: "30/11/2026",
     title: "Globalna ikona rođendanske torte (±2 dana) uz „Što je novo?” na svim modulima",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",

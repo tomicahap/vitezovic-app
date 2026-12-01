@@ -23,6 +23,7 @@ export interface InquiryCloseEmailInput {
   collectedDocuments?: string | null
   researchResult?: string | null
   attachmentsCount?: number
+  driveFolderUrl?: string | null
 }
 
 export type InquiryCloseRecipientRole = "requester" | "researcher" | "archive"
@@ -113,6 +114,11 @@ export function buildInquiryClosedEmail(params: {
       ${inquiry.closedByName ? `<div><strong>Predmet zatvorio/la:</strong> ${escapeHtml(inquiry.closedByName)}</div>` : ""}
       <div><strong>Broj priloženih datoteka u predmetu:</strong> ${Number(inquiry.attachmentsCount || 0)}</div>
       ${
+        inquiry.driveFolderUrl
+          ? `<div><strong>Google Drive mapa predmeta:</strong> <a href="${escapeHtml(inquiry.driveFolderUrl)}" target="_blank" style="color:#1F77C5;text-decoration:underline;">Otvori mapu na Google Driveu</a></div>`
+          : ""
+      }
+      ${
         resultTrimmed
           ? `<div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid #E2E8F0;"><strong>Zaključak / rezultat istraživanja:</strong><br/>${escapeHtml(
               resultTrimmed
@@ -166,6 +172,11 @@ export function buildInquiryClosedEmail(params: {
     <div><strong>Datum zaprimanja:</strong> ${escapeHtml(receivedDateLabel)}</div>
     <div><strong>Datum zatvaranja:</strong> ${escapeHtml(closedDateLabel)}</div>
     ${inquiry.closedByName ? `<div><strong>Predmet zatvorio/la:</strong> ${escapeHtml(inquiry.closedByName)}</div>` : ""}
+    ${
+      inquiry.driveFolderUrl
+        ? `<div><strong>Google Drive mapa predmeta:</strong> <a href="${escapeHtml(inquiry.driveFolderUrl)}" target="_blank" style="color:#1F77C5;text-decoration:underline;">Otvori mapu na Google Driveu</a></div>`
+        : ""
+    }
     <div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid #E2E8F0; color: #7C2D12;">
       <strong>Status zaključavanja:</strong> Trajno zatvoreno — nastavak rada nije moguć (za dorade se šalje novi upit).
     </div>

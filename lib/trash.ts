@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server'
 import { getAppDb, DatabaseService } from './database'
 import { db as mailcrawlDb } from './mailcrawl/db'
 import { getGoogleWorkspaceClients } from './google-auth'
+import { untrashDriveItem } from './inquiry-drive'
 import { computeMemberStates, type StatusSettings } from './member-status'
 import { getVerifiedSession } from './session-auth'
 
@@ -1258,6 +1259,9 @@ export class TrashService {
           const origId = Number(trashRow.original_id)
           const existing = db.prepare('SELECT id FROM research_inquiries WHERE id = ?').get(origId)
           insertRowByColumns(db, 'research_inquiries', existing ? { ...data, id: undefined } : data)
+          if (data.drive_folder_id) {
+            await untrashDriveItem(String(data.drive_folder_id))
+          }
           break
         }
 
@@ -1516,6 +1520,9 @@ export class TrashService {
               JSON.stringify(atts),
               parentId
             )
+            if (parentTable === 'research_inquiries' && att?.driveFileId) {
+              await untrashDriveItem(String(att.driveFileId))
+            }
           }
           break
         }

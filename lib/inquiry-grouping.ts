@@ -8,6 +8,11 @@ export interface InquiryAttachment {
   size?: number
   mimeType?: string
   sha256?: string | null
+  storage?: 'google_drive' | 'local'
+  driveFileId?: string | null
+  driveWebViewLink?: string | null
+  driveFolderId?: string | null
+  migratedFromLocal?: string | null
   source_message_id?: string | null
   source_gmail_message_id?: string | null
   source_date?: string | null

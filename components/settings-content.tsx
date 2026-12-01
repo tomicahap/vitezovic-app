@@ -2643,6 +2643,25 @@ export function SettingsContent() {
               </p>
             </div>
 
+            <div className="space-y-2">
+              <Label htmlFor="researchFolderId">Google Drive mapa za Istraživanja društva (Folder ID — opcijski)</Label>
+              <Input
+                id="researchFolderId"
+                placeholder="Automatski se stvara mapa „Istraživanja društva” unutar glavne mape"
+                value={settings.googleDriveResearchFolderId || ""}
+                onChange={(e) => {
+                  setGoogleDriveSettings(
+                    settings.googleServiceAccountJson || "",
+                    settings.googleDriveFolderId || "",
+                    e.target.value
+                  )
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Ako ostane prazno, sustav će pri prvom predmetu automatski pronaći ili stvoriti mapu <strong>Istraživanja društva</strong> unutar glavne Google Drive mape i spremiti njezin ID ovdje.
+              </p>
+            </div>
+
             <div className="flex items-center space-x-2 pt-2">
               <input
                 type="checkbox"
@@ -2671,6 +2690,7 @@ export function SettingsContent() {
                       body: JSON.stringify({
                         googleServiceAccountJson: gmailServiceAccountJson,
                         googleDriveFolderId: settings.googleDriveFolderId,
+                        googleDriveResearchFolderId: settings.googleDriveResearchFolderId,
                         gmailMailbox: gmailTargetEmail,
                         action: 'test'
                       })
@@ -2704,6 +2724,7 @@ export function SettingsContent() {
                       body: JSON.stringify({
                         googleServiceAccountJson: gmailServiceAccountJson,
                         googleDriveFolderId: settings.googleDriveFolderId,
+                        googleDriveResearchFolderId: settings.googleDriveResearchFolderId,
                         gmailMailbox: gmailTargetEmail
                       })
                     })

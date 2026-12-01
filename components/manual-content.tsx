@@ -119,7 +119,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Gornja navigacijska traka (na računalima): nalazi se na vrhu radnog prostora i nudi brze prečace na najčešće korištene module te trenutačni gumb za odjavu.",
           "Glavna radna površina (od izbornika do desnog ruba ekrana): središnji prostor u kojem se prikazuju tablice, kartice i obrasci. Kada otvorite detalje člana, sjednice, kontakta u adresaru ili predavanja, prikaz se širi preko cijele radne površine od lijevog izbornika do desnog ruba ekrana radi maksimalne preglednosti.",
           "Izbornik sekcija u detaljnim prikazima (Detalji, Prisutnost, Prilozi, Obavijesti, Obrada, Glasanja): odmah ispod zaglavlja predavanja, gostovanja, sjednice, istraživačkog predmeta, projekta ili knjižnične građe nalazi se stalno vidljiva traka kartica s ikonama i brojačima, automatski prilagođena ekranu računala, tableta i mobitela.",
-          "Podnožje (Footer): na dnu ekrana stalno su dostupni brzi linkovi na ovaj Korisnički priručnik, Popis promjena (Changelog) i oznaku trenutne verzije sustava (npr. v30.11.2026).",
+          "Podnožje (Footer): na dnu ekrana stalno su dostupni brzi linkovi na ovaj Korisnički priručnik, Popis promjena (Changelog) i oznaku trenutne verzije sustava (npr. v01.12.2026).",
           "Na pametnim telefonima (mobitelima): umjesto lijevog stupca, na dnu ekrana nalazi se traka s 4 glavna prečaca (Početna, Članovi, Sjednice, Moj kutak) i gumbom „Više” koji otvara sve ostale module."
         ]
       },
@@ -475,7 +475,8 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Ovlasti dodijeljenog istraživača: član kojem je predmet dodijeljen automatski dobiva pristup svojim predmetima u modulu Istraživanja (označeni značkom „Moj predmet” i filtrom „Moji predmeti”), može učitati datoteke i dokumente (PDF, Office, slike, GEDCOM, ZIP), dopisivati zabilješke, poduzete radnje i rezultate istraživanja te po završetku zatvoriti svoj predmet gumbom „Zatvori predmet”.",
           "Dvostruka potvrda, zaključavanje i automatski e-mailovi kod zatvaranja: klikom na „Zatvori predmet” otvara se prozor s obaveznom drugom potvrdom i jasnim upozorenjem da nastavak rada na tom predmetu više neće biti moguć (predmet ostaje trajno zaključan samo za uvid). Po zatvaranju sustav automatski šalje e-mail obavijest istraživaču, osobi na koju se istraživanje odnosilo (uz uputu da za eventualne izmjene ili dorade ponovno pošalje novi upit) te automatski arhivski sažetak na rodoslovlje@rodoslovlje.hr. Putem gumba „Testiraj zatvaranje” moguće je pregledati izgled svih triju poruka i poslati siguran [TEST] e-mail bez zatvaranja predmeta.",
           "Provjera zadovoljstva korisnika (Administrator): na svakom zatvorenom predmetu Administrator može naručitelju poslati zahvalni e-mail s jednokratnom poveznicom na obrazac ocjenjivanja (5 pitanja od 1 do 5 zvjezdica, opcijsko pitanje o financijskoj podršci radu Društva i dodatni komentar). Ako naručitelj odabere financijsku podršku, odmah mu se prikazuju podaci, 2D HUB-3A barkod i SEPA QR kod za uplatu te gumb za slanje kompletnih uputa na njegov e-mail (uz automatsku kratku obavijest Administratoru). Zaprimljena ocjena trajno se čuva u arhivi predmeta, a ukupni rezultati vidljivi su na kartici „Zadovoljstvo korisnika” u Istraživanjima i na Nadzornoj ploči.",
-          "Vanjski suradnici (nisu članovi Društva): Administrator u „Postavke -> Prava pristupa -> Vanjski suradnici” (ili klikom na „Vanjski suradnici” u Istraživanjima) može dodati vanjsku osobu koja nije na popisu članova, poslati joj pozivnicu za aktivaciju računa i dodijeliti joj rad na dodijeljenim predmetima ili odabranim fazama istraživanja. Takva osoba nakon prijave vidi isključivo modul Istraživanja i nema pristup popisu članova ni drugim dijelovima aplikacije."
+          "Vanjski suradnici (nisu članovi Društva): Administrator u „Postavke -> Prava pristupa -> Vanjski suradnici” (ili klikom na „Vanjski suradnici” u Istraživanjima) može dodati vanjsku osobu koja nije na popisu članova, poslati joj pozivnicu za aktivaciju računa i dodijeliti joj rad na dodijeljenim predmetima ili odabranim fazama istraživanja. Takva osoba nakon prijave vidi isključivo modul Istraživanja i nema pristup popisu članova ni drugim dijelovima aplikacije.",
+          "Google Drive mape predmeta i migracija sa servera: za svaki novi ili postojeći istraživački predmet sustav automatski stvara privatnu podmapu „#<ID> - <Ime i prezime> - <Predmet>” unutar mape „Istraživanja društva” na Google Driveu Društva i upisuje poveznicu u predmet. Svi novi prilozi (ručno učitani ili pristigli iz Gmaila) spremaju se izravno na Google Drive bez opterećenja hosting diska, a Administrator putem gumba „Migracija na Drive” može analizirati i sigurno prebaciti postojeće predmete i datoteke sa servera na Google Drive."
         ],
         tips: [
           "Pristup modulima dodjeljuje se neovisno: član može imati pristup samo modulu „PROJEKTI” (/projects), samo modulu „ISTRAŽIVANJA” (/research) na jednoj ili više razina (Zaprimljeno / U radu / Završeno), ili objema stavkama odvojeno. Dodijeljeni istraživači automatski vide svoje dodijeljene predmete i bez posebne dozvole razine."
@@ -716,9 +717,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
       "Sve tri SQLite baze podataka sustava (`app.db`, `mailcrawl.db`, `company_scraper.db`) pohranjene su na centraliziranoj lokaciji `/var/data/prv_data/db/`. Sustav omogućuje automatsku i ručnu izradu komprimiranih sigurnosnih kopija lokalno i u oblaku (Dropbox).",
     steps: [
       {
-        title: "1. Izrada cjelovite sigurnosne kopije (ZIP + Dropbox sinkronizacija)",
+        title: "1. Izrada cjelovite sigurnosne kopije (ZIP + Excel izvozi + Dropbox sinkronizacija)",
         description:
-          "U „Postavke -> Sigurnosne kopije” možete izraditi cjelovitu .zip sigurnosnu kopiju svih odvojenih SQLite baza (app.db, mailcrawl.db, company_scraper.db) i mape uploads/ uz manifest.json, automatski je poslati na Dropbox ili preuzeti JSON snimku cijelog sustava."
+          "U „Postavke -> Sigurnosne kopije” možete izraditi cjelovitu .zip sigurnosnu kopiju svih odvojenih SQLite baza (app.db, mailcrawl.db, company_scraper.db), mape uploads/ i Excel izvoza (exports/) uz manifest.json, automatski je poslati na Dropbox ili preuzeti JSON snimku cijelog sustava. Prilikom svakog automatskog i ručnog Dropbox backupa uz ZIP datoteku automatski se generiraju i spremaju i dvije zasebne Excel (.xlsx) datoteke sa svim podacima članova (clanovi_export_*.xlsx) i knjižnice (knjiznica_export_*.xlsx)."
       },
       {
         title: "2. Dry-Run simulacija povrata (Provjera integriteta i odvojenosti baza bez rizika)",
@@ -763,7 +764,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
       {
         title: "Praćenje verzije i Popis promjena (/changelog)",
         description:
-          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v30.11.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
+          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v01.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
       }
     ]
   }
@@ -873,7 +874,7 @@ export function ManualContent() {
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <Badge className="bg-blue-600 text-white hover:bg-blue-700 font-mono text-xs">
-                  Sustav „Rodoslovac” • v30.11.2026
+                  Sustav „Rodoslovac” • v01.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
                   Cjeloviti edukacijski priručnik (17 poglavlja + FAQ)
@@ -1270,14 +1271,14 @@ export function ManualContent() {
           </div>
           <Link href="/changelog" className="shrink-0 print:hidden">
             <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800 text-white">
-              Pregledaj Changelog (v30.11.2026)
+              Pregledaj Changelog (v01.12.2026)
             </Button>
           </Link>
         </CardContent>
       </Card>
 
       <footer className="pt-6 border-t border-border flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-muted-foreground">
-        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v30.11.2026</p>
+        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v01.12.2026</p>
         <div className="flex gap-5 font-medium text-blue-600">
           <span className="flex items-center gap-1">
             <Check className="h-3.5 w-3.5" /> Centralizirana baza /var/data/prv_data/db/
