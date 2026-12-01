@@ -24,15 +24,15 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       },
       {
         type: "novo",
-        text: "Google Drive pohrana slika i priloga za Sjednice, Skupštine, Sastanke, Predavanja i Gostovanja u mapi „SJEDNICE I PREDAVANJA” (lib/event-drive.ts, app/api/events/upload/route.ts, app/api/events/drive/route.ts, app/api/events/drive/migrate/route.ts, components/events-drive-migration-modal.tsx, components/meeting-detail-dialog.tsx, components/lecture-detail-dialog.tsx, components/meetings-content.tsx, components/lectures-content.tsx): svaka sjednica, skupština, sastanak, predavanje, rodoslovno druženje i gostovanje dobiva privatnu podmapu formata „YYYY-MM-DD - Vrsta - Naslov (#ID)” unutar mape „SJEDNICE I PREDAVANJA”. Sve slike, galerije i dokumenti (do 50 MB) spremaju se i prikazuju izravno s Google Drivea bez opterećenja hosting diska, sinkronizirani su s Trash/Undelete sustavom (lib/trash.ts), a Administrator putem gumba „Migracija na Drive” može analizirati i sigurno prebaciti postojeće slike i priloge sa servera na Drive."
+        text: "Google Drive pohrana slika i priloga za Sjednice, Skupštine, Sastanke, Predavanja i Gostovanja u mapi „SJEDNICE I PREDAVANJA” (lib/event-drive.ts, app/api/events/upload/route.ts, app/api/events/drive/route.ts, components/meeting-detail-dialog.tsx, components/lecture-detail-dialog.tsx, components/meetings-content.tsx, components/lectures-content.tsx): svaka sjednica, skupština, sastanak, predavanje, rodoslovno druženje i gostovanje dobiva privatnu podmapu formata „YYYY-MM-DD - Vrsta - Naslov (#ID)” unutar mape „SJEDNICE I PREDAVANJA”. Sve slike, galerije i dokumenti (do 50 MB) spremaju se i prikazuju izravno s Google Drivea bez opterećenja hosting diska i sinkronizirani su s Trash/Undelete sustavom (lib/trash.ts)."
       },
       {
         type: "novo",
         text: "Izravan prijenos i streaming datoteka s Google Drivea bez opterećenja hosting diska (app/api/projects/inquiries/upload/route.ts, app/api/projects/inquiries/drive/route.ts, components/research-inquiries-tab.tsx): sve datoteke učitane u predmet (ručno do 50 MB ili kao privitci iz Gmaila) prenose se izravno u podmapu predmeta na Google Driveu bez pohrane na disk servera, a ovlašteni korisnici i dodijeljeni istraživači otvaraju ih i preuzimaju putem autoriziranog streaming proxyja. Brisanje, spajanje predmeta i povrat iz Smeća (lib/trash.ts) sinkronizirani su s Google Drive smećem i mapama."
       },
       {
-        type: "novo",
-        text: "Čarobnjak za migraciju postojećih istraživanja sa servera na Google Drive (app/api/projects/inquiries/drive/migrate/route.ts, components/inquiry-drive-migration-modal.tsx): administrator jednim klikom (gumb „Migracija na Drive” u Istraživanjima) može pokrenuti Dry-Run analizu postojećih predmeta i lokalnih datoteka u uploads/, zatim idempotentno stvoriti podmape na Driveu, prenijeti datoteke i nakon potvrđenog upisa u bazu sigurno osloboditi prostor na poslužitelju."
+        type: "poboljsanje",
+        text: "Uklonjeni privremeni alati za migraciju na Google Drive nakon završene migracije (components/research-inquiries-tab.tsx, components/meetings-content.tsx, components/lectures-content.tsx): uklonjeni su gumbi „Migracija na Drive”, modalni čarobnjaci i migracijski API krajnje točke iz Istraživanja, Sjednica i Predavanja dok kompletna izravna Google Drive pohrana i pregled priloga ostaju u punoj funkciji."
       },
       {
         type: "novo",

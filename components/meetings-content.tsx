@@ -27,7 +27,6 @@ import {
   RefreshCw,
   History,
   FolderOpen,
-  CloudUpload,
 } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -62,7 +61,6 @@ import { AddMeetingDialog } from "./add-meeting-dialog"
 import { PollsList } from "./polls-list"
 import { AddPollDialog } from "./add-poll-dialog"
 import { EventPdfPreviewDialog } from "./event-pdf-preview-dialog"
-import { EventsDriveMigrationModal } from "./events-drive-migration-modal"
 import {
   BoardAnnouncementDialog,
   canUserSendBoardAnnouncement,
@@ -116,7 +114,7 @@ const PAGE_SIZE = 8
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function MeetingsContent() {
-  const { meetings, isLoading, updateMeeting, reload: reloadMeetings } = useMeetings()
+  const { meetings, isLoading, updateMeeting } = useMeetings()
   const { members } = useMembers()
   const { user } = useAuth()
   const { addLog } = useActivityLog()
@@ -151,7 +149,6 @@ export function MeetingsContent() {
   const [showAddDialog, setShowAddDialog] = useState(false)
   const [showAddPollDialog, setShowAddPollDialog] = useState(false)
   const [pdfPreviewMeeting, setPdfPreviewMeeting] = useState<Meeting | null>(null)
-  const [driveMigrationOpen, setDriveMigrationOpen] = useState(false)
   const [boardAnnouncementOpen, setBoardAnnouncementOpen] = useState(false)
   const [boardAnnouncementInitialTab, setBoardAnnouncementInitialTab] = useState<"edit" | "history">("edit")
   const canSendBoardAnnouncement = useMemo(
@@ -282,17 +279,6 @@ export function MeetingsContent() {
               </Button>
             )}
 
-            {isAdmin && activeTab === "meetings" && (
-              <Button
-                variant="outline"
-                className="gap-2 border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 font-semibold"
-                onClick={() => setDriveMigrationOpen(true)}
-                title="Analiziraj i prebaci postojeće slike i priloge sjednica i predavanja u mapu SJEDNICE I PREDAVANJA na Google Driveu"
-              >
-                <CloudUpload className="h-4 w-4" />
-                Migracija na Drive
-              </Button>
-            )}
             {canEdit && activeTab === "meetings" && (
               <Button
                 className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
@@ -821,17 +807,6 @@ export function MeetingsContent() {
           id={pdfPreviewMeeting.id}
           title={pdfPreviewMeeting.title}
           onClose={() => setPdfPreviewMeeting(null)}
-        />
-      )}
-      {isAdmin && (
-        <EventsDriveMigrationModal
-          open={driveMigrationOpen}
-          defaultScope="meeting"
-          user={user}
-          onClose={() => setDriveMigrationOpen(false)}
-          onCompleted={() => {
-            reloadMeetings()
-          }}
         />
       )}
 

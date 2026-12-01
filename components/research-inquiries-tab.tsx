@@ -46,9 +46,7 @@ import {
   UserPlus,
   GitMerge,
   FolderOpen,
-  CloudUpload,
 } from "lucide-react"
-import { InquiryDriveMigrationModal } from "@/components/inquiry-drive-migration-modal"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -292,7 +290,6 @@ export function ResearchInquiriesTab({
     open: false,
     targetId: null,
   })
-  const [driveMigrationOpen, setDriveMigrationOpen] = useState(false)
   const [feedbackModalInquiry, setFeedbackModalInquiry] = useState<ResearchInquiry | null>(null)
   const [feedbackRefreshKey, setFeedbackRefreshKey] = useState(0)
   const [gmailTransferNotice, setGmailTransferNotice] = useState<{
@@ -873,18 +870,6 @@ export function ResearchInquiriesTab({
             </Link>
           )}
 
-          {isAdminUser && activeViewTab === "inquiries" && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setDriveMigrationOpen(true)}
-              className="rounded-full gap-1.5 border-emerald-300 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 font-semibold text-xs"
-              title="Analiziraj i prebaci postojeće predmete i datoteke sa servera na Google Drive (samo Administrator)"
-            >
-              <CloudUpload className="h-3.5 w-3.5" /> Migracija na Drive
-            </Button>
-          )}
-
           {isAdminUser && activeViewTab === "inquiries" && inquiries.filter((i) => i.status !== "completed" && i.status !== "rejected").length >= 2 && (
             <Button
               type="button"
@@ -1350,19 +1335,6 @@ export function ResearchInquiriesTab({
           onSuccess={() => {
             fetchInquiries()
             setShowAddDialog(false)
-          }}
-        />
-      )}
-
-      {isAdminUser && (
-        <InquiryDriveMigrationModal
-          open={driveMigrationOpen}
-          user={user}
-          getAuthHeaders={getInquiryAuthHeaders}
-          getActorPayload={getInquiryActorPayload}
-          onClose={() => setDriveMigrationOpen(false)}
-          onCompleted={() => {
-            fetchInquiries()
           }}
         />
       )}
