@@ -238,6 +238,8 @@ export default function MemberDetailsPage() {
     [formState]
   )
 
+  const numberingAudit = React.useMemo(() => auditMemberNumbering(members), [members])
+
   if (!member || !formState) {
     return (
       <div className="flex flex-col md:flex-row min-h-screen bg-background">
@@ -352,8 +354,6 @@ export default function MemberDetailsPage() {
     setFormState((prev) => prev ? ({ ...prev, [field]: value }) : null)
     setShowSaveConfirmDialog(false)
   }
-
-  const numberingAudit = React.useMemo(() => auditMemberNumbering(members), [members])
 
   const handleUnifiedNumberChange = (value: string) => {
     setFormState((prev) =>

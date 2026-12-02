@@ -12,11 +12,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v02.12.2026",
+    dateLabel: "02/12/2026",
+    title: "Ispravak greške pri otvaranju kartona člana",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "ispravak",
+        text: "Ispravljena React greška #310 pri otvaranju kartona pojedinog člana (app/members/[id]/page.tsx): hook React.useMemo za kontrolu numeracije članova (numberingAudit) premješten je iznad ranog uvjetnog povratka komponente kako bi se svi React hookovi pozivali dosljedno pri svakom renderiranju, te je ispravljen prikaz hrvatskih dijakritičkih znakova u tekstu učitavanja na stranici članova (app/members/page.tsx)."
+      }
+    ]
+  },
+  {
     version: "v01.12.2026",
     dateLabel: "01/12/2026",
     title: "Google Drive pohrana za Istraživanja, Sjednice, Predavanja i Gostovanja te automatski Excel backup članova i knjižnice",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",
