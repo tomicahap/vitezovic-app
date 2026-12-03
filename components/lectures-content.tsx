@@ -5,9 +5,19 @@ import { DesktopHeaderNav } from "@/components/desktop-header-nav"
 import { useState, useMemo, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import {
-  Search, Plus, Calendar, Clock, MapPin, Users, Paperclip, Image as ImageIcon,
-  ChevronLeft, ChevronRight, Loader2, Mic, X, Youtube, Mail, FileText, Pencil, Save, RefreshCw, Landmark, FolderOpen
+  Search, Plus, Calendar, CalendarClock, Clock, MapPin, Users, Paperclip, Image as ImageIcon,
+  ChevronLeft, ChevronRight, Loader2, Mic, X, Youtube, Mail, FileText, Pencil, Landmark, FolderOpen, CheckCircle2
 } from "lucide-react"
+import { TimeInput24h } from "@/components/ui/time-input-24h"
+import {
+  formatLectureDateDisplay,
+  formatPlannedMonthLabel,
+  formatPlannedMonthShort,
+  getAnnouncementUrgency,
+  getDefaultExactDateForMonth,
+  getLecturePlannedMonth,
+  isLectureAnnouncement,
+} from "@/lib/lecture-schedule"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -53,6 +63,7 @@ const TYPE_META: Record<string, { label: string; color: string }> = {
 }
 
 const STATUS_META: Record<string, { label: string; dot: string }> = {
+  announced: { label: "U najavi",  dot: "bg-amber-500" },
   scheduled: { label: "Zakazano",  dot: "bg-blue-500" },
   completed: { label: "Završeno",  dot: "bg-green-500" },
   cancelled: { label: "Otkazano",  dot: "bg-red-500" },
@@ -104,6 +115,73 @@ export function LecturesContent() {
   const [newLectureTitleInput, setNewLectureTitleInput] = useState("")
   const [isSavingLectureRename, setIsSavingLectureRename] = useState(false)
 
+  // ── Quick Confirm Exact Date Modal State (za najavljena predavanja)
+  const [confirmDateLecture, setConfirmDateLecture] = useState<Lecture | null>(null)
+  const [confirmDateValue, setConfirmDateValue] = useState("")
+  const [confirmStartTime, setConfirmStartTime] = useState("")
+  const [confirmEndTime, setConfirmEndTime] = useState("")
+  const [confirmLocation, setConfirmLocation] = useState("")
+  const [isConfirmingDate, setIsConfirmingDate] = useState(false)
+
+  const handledLectureQueryRef = useRef(false)
+  useEffect(() => {
+    if (handledLectureQueryRef.current || lectures.length === 0) return
+    if (typeof window === "undefined") return
+    const params = new URLSearchParams(window.location.search)
+    const targetIdParam = params.get("lectureId")
+    if (!targetIdParam) return
+    const targetId = Number(targetIdParam)
+    if (!Number.isFinite(targetId)) return
+    const found = lectures.find(l => l.id === targetId)
+    if (found) {
+      handledLectureQueryRef.current = true
+      setSelected(found)
+      if (isLectureAnnouncement(found)) {
+        const pm = getLecturePlannedMonth(found)
+        if (pm) {
+          const [y, m] = pm.split("-").map(Number)
+          if (y && m) setCurDate(new Date(y, m - 1, 1))
+        }
+      }
+      params.delete("lectureId")
+      const nextSearch = params.toString()
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}`
+      window.history.replaceState({}, "", nextUrl)
+    }
+  }, [lectures])
+
+  const handleOpenConfirmDate = (l: Lecture) => {
+    const pm = getLecturePlannedMonth(l)
+    setConfirmDateLecture(l)
+    setConfirmDateValue(getDefaultExactDateForMonth(pm))
+    setConfirmStartTime(l.start_time || "")
+    setConfirmEndTime(l.end_time || "")
+    setConfirmLocation(l.location || "")
+  }
+
+  const handleSaveConfirmedDate = async () => {
+    if (!confirmDateLecture || !confirmDateValue) return
+    setIsConfirmingDate(true)
+    try {
+      await updateLecture(confirmDateLecture.id, {
+        ...confirmDateLecture,
+        date: confirmDateValue,
+        date_tbd: false,
+        planned_month: null,
+        status: "scheduled",
+        start_time: confirmStartTime || undefined,
+        end_time: confirmEndTime || undefined,
+        location: confirmLocation || undefined,
+      })
+      toast.success("Točan datum je postavljen! Predavanje je sada zakazano u redovnom rasporedu.")
+      setConfirmDateLecture(null)
+    } catch {
+      toast.error("Greška pri postavljanju točnog datuma predavanja.")
+    } finally {
+      setIsConfirmingDate(false)
+    }
+  }
+
   const handleOpenRenameLecture = (l: Lecture) => {
     setRenameLecture(l)
     setNewLectureTitleInput(l.title)
@@ -133,17 +211,27 @@ export function LecturesContent() {
     return Array.from(ys).sort((a, b) => b.localeCompare(a))
   }, [lectures])
 
+  const announcedLectures = useMemo(() => {
+    return lectures
+      .filter(l => isLectureAnnouncement(l))
+      .sort((a, b) => (getLecturePlannedMonth(a) || a.date || "").localeCompare(getLecturePlannedMonth(b) || b.date || ""))
+  }, [lectures])
+
   const filtered = useMemo(() => lectures.filter(l => {
     const q = search.toLowerCase()
+    const isAnn = isLectureAnnouncement(l)
     const s = !search || l.title.toLowerCase().includes(q) ||
       (l.host ?? "").toLowerCase().includes(q) ||
       (l.hosts || []).some(h => h.name.toLowerCase().includes(q)) ||
       (l.external_attendees || []).some(g => g.name.toLowerCase().includes(q)) ||
       (l.city ?? "").toLowerCase().includes(q) ||
-      (l.location ?? "").toLowerCase().includes(q)
+      (l.location ?? "").toLowerCase().includes(q) ||
+      formatLectureDateDisplay(l).toLowerCase().includes(q) ||
+      (isAnn && "najava".includes(q))
     const t = typeFilter === "all" || l.type === typeFilter
-    const st = statusFilter === "all" || l.status === statusFilter
-    const y = yearFilter === "all" || l.date?.startsWith(yearFilter)
+    const effectiveStatus = isAnn ? "announced" : l.status
+    const st = statusFilter === "all" || effectiveStatus === statusFilter
+    const y = yearFilter === "all" || (getLecturePlannedMonth(l) || l.date || "").startsWith(yearFilter)
     return s && t && st && y
   }), [lectures, search, typeFilter, statusFilter, yearFilter])
 
@@ -153,12 +241,14 @@ export function LecturesContent() {
 
   // Stats
   const thisYear = new Date().getFullYear().toString()
+  const confirmedLectures = lectures.filter(l => !isLectureAnnouncement(l))
   const stats = {
     total: lectures.length,
-    thisYear: lectures.filter(l => l.date?.startsWith(thisYear)).length,
-    upcoming: lectures.filter(l => l.status === "scheduled").length,
-    avgAttendance: lectures.length > 0
-      ? Math.round(lectures.reduce((s, l) => s + (l.attendee_ids?.length || 0) + (l.external_attendees?.length || 0), 0) / lectures.length)
+    thisYear: lectures.filter(l => (getLecturePlannedMonth(l) || l.date || "").startsWith(thisYear)).length,
+    announced: announcedLectures.length,
+    upcoming: confirmedLectures.filter(l => l.status === "scheduled").length,
+    avgAttendance: confirmedLectures.length > 0
+      ? Math.round(confirmedLectures.reduce((s, l) => s + (l.attendee_ids?.length || 0) + (l.external_attendees?.length || 0), 0) / confirmedLectures.length)
       : 0,
   }
 
@@ -214,7 +304,7 @@ export function LecturesContent() {
                 Evidencija predavanja, rodoslovnih druženja, gostujućih predavača i gostovanja društva.
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <div className={`grid grid-cols-2 gap-3 ${stats.announced > 0 ? "md:grid-cols-5" : "md:grid-cols-4"}`}>
               {[
                 { value: stats.total, label: "Ukupno" },
                 { value: stats.thisYear, label: "Ova godina" },
@@ -226,6 +316,24 @@ export function LecturesContent() {
                   <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{s.label}</p>
                 </div>
               ))}
+              {stats.announced > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(prev => prev === "announced" ? "all" : "announced")
+                    setPage(1)
+                  }}
+                  className={`rounded-lg border p-4 text-center transition-all ${
+                    statusFilter === "announced"
+                      ? "border-amber-500 bg-amber-100/90 ring-2 ring-amber-400/40"
+                      : "border-amber-300 bg-amber-50/80 hover:bg-amber-100/70"
+                  }`}
+                  title="Kliknite za filtriranje predavanja u najavi"
+                >
+                  <p className="text-2xl font-bold text-amber-800">{stats.announced}</p>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-900">U najavi</p>
+                </button>
+              )}
             </div>
           </div>
 
@@ -248,6 +356,7 @@ export function LecturesContent() {
                   <SelectTrigger className="w-36 border-border bg-background"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Svi</SelectItem>
+                    <SelectItem value="announced">U najavi (bez datuma)</SelectItem>
                     <SelectItem value="scheduled">Zakazano</SelectItem>
                     <SelectItem value="completed">Završeno</SelectItem>
                     <SelectItem value="cancelled">Otkazano</SelectItem>
@@ -294,6 +403,89 @@ export function LecturesContent() {
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
               {/* LEFT: List / Map */}
               <div className="lg:col-span-8 space-y-6">
+                {/* Podsjetnik: Predavanja u najavi (bez točnog datuma) */}
+                {viewMode === 'list' && announcedLectures.length > 0 && (
+                  <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-4 sm:p-5 shadow-xs space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 text-white shadow-xs shrink-0">
+                          <CalendarClock className="h-4 w-4" />
+                        </div>
+                        <div>
+                          <h3 className="font-serif text-base font-bold text-amber-950">
+                            Podsjetnik: Predavanja u najavi ({announcedLectures.length})
+                          </h3>
+                          <p className="text-xs text-amber-900/80">
+                            Dogovorena za određeni mjesec — čekaju potvrdu točnog datuma kako bi prešla u redovni raspored.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {announcedLectures.map(l => {
+                        const pm = getLecturePlannedMonth(l)
+                        const pmShort = formatPlannedMonthShort(pm)
+                        const urgency = getAnnouncementUrgency(pm)
+                        const typeMeta = TYPE_META[l.type] ?? { label: l.type, color: "border-border bg-card" }
+                        const hostLabel = l.hosts && l.hosts.length > 0
+                          ? l.hosts.map(h => h.name).join(", ")
+                          : l.host
+
+                        return (
+                          <div
+                            key={l.id}
+                            onClick={() => setSelected(l)}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200/90 bg-white/95 p-3.5 cursor-pointer hover:border-amber-400 hover:shadow-xs transition-all"
+                          >
+                            <div className="flex items-start gap-3 min-w-0 flex-1">
+                              <div className="flex flex-col items-center justify-center w-12 h-12 rounded-xl border border-dashed border-amber-400 bg-amber-50 text-amber-900 font-bold shrink-0">
+                                <span className="text-[10px] uppercase leading-none">{pmShort.shortMonth}</span>
+                                <span className="text-xs font-mono leading-tight mt-0.5">{pmShort.year}</span>
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-medium ${typeMeta.color}`}>
+                                    {typeMeta.label}
+                                  </span>
+                                  <span className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${urgency.cls}`}>
+                                    {urgency.label}
+                                  </span>
+                                </div>
+                                <p className="font-serif text-sm font-bold text-foreground truncate">{l.title}</p>
+                                <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+                                  <span className="font-medium text-amber-900">{formatPlannedMonthLabel(pm)}</span>
+                                  {hostLabel && l.type !== 'gathering' && <span>Predavač: {hostLabel}</span>}
+                                  {(l.city || l.location) && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <MapPin className="h-3 w-3 text-accent" />
+                                      {l.location || l.city}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                            {canEdit && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  handleOpenConfirmDate(l)
+                                }}
+                                className="rounded-full bg-[#1B2B36] hover:bg-[#1B2B36]/90 text-[#F2EFE9] border border-[#CEA369] text-xs font-semibold gap-1.5 shrink-0"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5 text-[#CEA369]" />
+                                Postavi točan datum
+                              </Button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {viewMode === 'map' ? (
                   <LecturesMap lectures={filtered} onSelectLecture={setSelected} />
                 ) : paged.length === 0 ? (
@@ -304,8 +496,10 @@ export function LecturesContent() {
                 ) : (
                   <div className="grid gap-5">
                     {paged.map(lecture => {
+                      const isAnnounced = isLectureAnnouncement(lecture)
+                      const plannedMonth = getLecturePlannedMonth(lecture)
                       const typeMeta = TYPE_META[lecture.type] ?? { label: lecture.type, color: "border-border bg-card" }
-                      const statusMeta = STATUS_META[lecture.status] ?? STATUS_META.scheduled
+                      const statusMeta = isAnnounced ? STATUS_META.announced : (STATUS_META[lecture.status] ?? STATUS_META.scheduled)
                       const memberAttendees = (lecture.attendee_ids || [])
                         .map(id => members.find(m => m.id === id))
                         .filter(Boolean) as any[]
@@ -330,13 +524,23 @@ export function LecturesContent() {
 
                       return (
                         <div key={lecture.id} onClick={() => setSelected(lecture)}
-                          className="group cursor-pointer rounded-xl border border-border bg-card p-5 transition-all hover:border-accent/40 hover:shadow-md">
+                          className={`group cursor-pointer rounded-xl border p-5 transition-all hover:shadow-md ${
+                            isAnnounced
+                              ? "border-amber-300/80 bg-amber-50/25 hover:border-amber-400"
+                              : "border-border bg-card hover:border-accent/40"
+                          }`}>
                           <div className="mb-3 flex items-start justify-between gap-3">
                             <div className="flex-1">
                               <div className="mb-2 flex flex-wrap items-center gap-1.5">
                                 <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-medium ${typeMeta.color}`}>
                                   {typeMeta.label}
                                 </span>
+                                {isAnnounced && (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                                    <CalendarClock className="h-2.5 w-2.5" />
+                                    U najavi • {formatPlannedMonthLabel(plannedMonth)}
+                                  </span>
+                                )}
                                 {lecture.notification_sent_at && (
                                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-medium text-emerald-700">
                                     <Mail className="h-2.5 w-2.5" /> Obavijest poslana
@@ -376,7 +580,10 @@ export function LecturesContent() {
                           </div>
 
                           <div className="mb-3 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                            <span className="flex items-center gap-1.5"><Calendar className="h-3.5 w-3.5" />{formatDate(lecture.date)}</span>
+                            <span className={`flex items-center gap-1.5 ${isAnnounced ? "font-medium text-amber-900" : ""}`}>
+                              {isAnnounced ? <CalendarClock className="h-3.5 w-3.5 text-amber-600" /> : <Calendar className="h-3.5 w-3.5" />}
+                              {formatLectureDateDisplay(lecture)}
+                            </span>
                             {lecture.start_time && <span className="flex items-center gap-1.5"><Clock className="h-3.5 w-3.5" />{lecture.start_time}{lecture.end_time && `–${lecture.end_time}`}</span>}
                             {(lecture.city || lecture.location) && (
                               <span className="flex items-center gap-1.5">
@@ -453,6 +660,19 @@ export function LecturesContent() {
                             </div>
 
                             <div className="flex items-center gap-2">
+                              {isAnnounced && canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    handleOpenConfirmDate(lecture)
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full border border-amber-400 bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-950 hover:bg-amber-200 transition-colors"
+                                  title="Postavi točan datum predavanja"
+                                >
+                                  <CheckCircle2 className="h-3 w-3 text-amber-800" /> Postavi datum
+                                </button>
+                              )}
                               {lecture.drive_folder_url && (
                                 <a
                                   href={lecture.drive_folder_url}
@@ -552,6 +772,36 @@ export function LecturesContent() {
                     }).filter(Boolean)}
                   </div>
 
+                  {/* Predavanja u najavi za trenutno prikazani mjesec u kalendaru */}
+                  {(() => {
+                    const monthKey = `${curYear}-${String(curMonth + 1).padStart(2, '0')}`
+                    const monthAnnouncements = lectures.filter(
+                      l => isLectureAnnouncement(l) && getLecturePlannedMonth(l) === monthKey
+                    )
+                    if (monthAnnouncements.length === 0) return null
+                    return (
+                      <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50/80 p-3 space-y-2">
+                        <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                          <CalendarClock className="h-3.5 w-3.5 text-amber-700" />
+                          U najavi za ovaj mjesec (bez točnog datuma):
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {monthAnnouncements.map(l => (
+                            <button
+                              key={l.id}
+                              type="button"
+                              onClick={() => setSelected(l)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-left text-xs font-medium text-amber-950 hover:bg-amber-100 transition-colors"
+                            >
+                              <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" />
+                              <span className="truncate max-w-[190px]">{l.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })()}
+
                   <div className="mt-4 space-y-2 border-t border-border pt-4">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground mb-3">Legenda</p>
                     <div className="grid grid-cols-2 gap-2 text-[10px]">
@@ -561,6 +811,7 @@ export function LecturesContent() {
                       <div className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-orange-500" /> Radionica</div>
                       <div className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" /> Gost predavač</div>
                       <div className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-sky-500" /> Izlet</div>
+                      <div className="col-span-2 flex items-center gap-1.5 text-amber-900 font-medium"><span className="h-2 w-2 rounded-full bg-amber-500" /> U najavi (okvirni mjesec)</div>
                     </div>
                   </div>
                 </div>
@@ -591,6 +842,74 @@ export function LecturesContent() {
       {showAdd && <AddLectureDialog onClose={() => setShowAdd(false)} />}
       {selectedLibrary && <LibraryContactLogsDialog library={selectedLibrary} onClose={() => setSelectedLibrary(null)} />}
       {showAddLibrary && <AddLibraryDialog onClose={() => setShowAddLibrary(false)} />}
+
+      {/* Dijalog za brzu potvrdu točnog datuma najavljenog predavanja */}
+      {confirmDateLecture && (
+        <Dialog open={!!confirmDateLecture} onOpenChange={(open) => !open && setConfirmDateLecture(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-foreground font-serif text-lg">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                Postavljanje točnog datuma predavanja
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Predavanje „{confirmDateLecture.title}” trenutno je u najavi za{" "}
+                <strong>{formatPlannedMonthLabel(getLecturePlannedMonth(confirmDateLecture))}</strong>. Postavite točan datum kako bi ušlo u redovni raspored i kalendar.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <div>
+                <Label htmlFor="confirm-exact-date" className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 block">
+                  Točan datum održavanja *
+                </Label>
+                <Input
+                  id="confirm-exact-date"
+                  type="date"
+                  value={confirmDateValue}
+                  onChange={(e) => setConfirmDateValue(e.target.value)}
+                  className="font-medium text-sm"
+                  autoFocus
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 block">
+                    Početak
+                  </Label>
+                  <TimeInput24h value={confirmStartTime} onChange={setConfirmStartTime} />
+                </div>
+                <div>
+                  <Label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 block">
+                    Završetak
+                  </Label>
+                  <TimeInput24h value={confirmEndTime} onChange={setConfirmEndTime} />
+                </div>
+              </div>
+              <div>
+                <Label htmlFor="confirm-location" className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5 block">
+                  Lokacija / dvorana
+                </Label>
+                <Input
+                  id="confirm-location"
+                  value={confirmLocation}
+                  onChange={(e) => setConfirmLocation(e.target.value)}
+                  placeholder="Dvorana, ustanova ili adresa..."
+                  className="text-sm"
+                />
+              </div>
+            </div>
+            <DialogFooter className="gap-2">
+              <CloseActionButton label="Odustani" onClick={() => setConfirmDateLecture(null)} />
+              <SaveActionButton
+                label="Potvrdi datum i zakaži"
+                loading={isConfirmingDate}
+                disabled={isConfirmingDate || !confirmDateValue}
+                onClick={handleSaveConfirmedDate}
+              />
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Dijalog za brzu izmjenu naslova predavanja / druženja */}
       {renameLecture && (

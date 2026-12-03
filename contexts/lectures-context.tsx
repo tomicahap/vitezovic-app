@@ -5,6 +5,8 @@ import { usePathname } from 'next/navigation'
 import { useAuth } from './auth-context'
 import { useActivityLog } from './activity-log-context'
 import type { ExternalAttendee } from '@/lib/attendance'
+import { formatPlannedMonthLabel, isLectureAnnouncement } from '@/lib/lecture-schedule'
+import { formatDateDMY } from '@/lib/utils'
 
 export type { ExternalAttendee }
 
@@ -37,7 +39,9 @@ export interface Lecture {
   attendee_ids: number[]
   external_attendees?: ExternalAttendee[]
   attachments: LectureAttachment[]
-  status: 'scheduled' | 'completed' | 'cancelled'
+  status: 'announced' | 'scheduled' | 'completed' | 'cancelled'
+  date_tbd?: boolean
+  planned_month?: string | null
   youtube_url?: string
   drive_folder_id?: string | null
   drive_folder_url?: string | null
@@ -121,7 +125,18 @@ export function LecturesProvider({ children }: { children: ReactNode }) {
       if (res.ok) {
         const { lecture } = await res.json()
         setLectures(prev => [lecture, ...prev])
-        if (user) addLog({ userId: user.id.toString(), userName: user.name, userRole: user.role, action: 'Novo predavanje', details: `Dodano predavanje: ${data.title}` })
+        if (user) {
+          const isAnn = isLectureAnnouncement(data)
+          addLog({
+            userId: user.id.toString(),
+            userName: user.name,
+            userRole: user.role,
+            action: isAnn ? 'Najava predavanja' : 'Novo predavanje',
+            details: isAnn
+              ? `Dodana najava predavanja za ${formatPlannedMonthLabel(data.planned_month || data.date)}: ${data.title}`
+              : `Dodano predavanje: ${data.title}`,
+          })
+        }
         return lecture.id
       }
     } catch (e) { console.error(e) }
@@ -129,6 +144,8 @@ export function LecturesProvider({ children }: { children: ReactNode }) {
   }
 
   const updateLecture = async (id: number, data: Partial<Lecture>) => {
+    const prevLecture = lectures.find(l => l.id === id)
+    const wasAnnouncement = isLectureAnnouncement(prevLecture)
     setLectures(prev => prev.map(l => l.id === id ? { ...l, ...data } : l))
     try {
       const res = await fetch('/api/lectures', {
@@ -136,9 +153,25 @@ export function LecturesProvider({ children }: { children: ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'update', id, ...data }),
       })
-      if (res.ok && user) {
-        const lecture = lectures.find(l => l.id === id)
-        addLog({ userId: user.id.toString(), userName: user.name, userRole: user.role, action: 'Ažuriranje predavanja', details: `Ažurirano predavanje: ${lecture?.title || id}` })
+      if (res.ok) {
+        const json = await res.json().catch(() => null)
+        if (json?.lecture) {
+          setLectures(prev => prev.map(l => l.id === id ? json.lecture : l))
+        }
+        if (user) {
+          const merged = json?.lecture || { ...prevLecture, ...data }
+          const isNowAnnouncement = isLectureAnnouncement(merged)
+          const confirmedDate = wasAnnouncement && !isNowAnnouncement
+          addLog({
+            userId: user.id.toString(),
+            userName: user.name,
+            userRole: user.role,
+            action: confirmedDate ? 'Potvrđen datum predavanja' : 'Ažuriranje predavanja',
+            details: confirmedDate
+              ? `Potvrđen točan datum (${formatDateDMY(merged.date)}) za predavanje: ${merged.title || id}`
+              : `Ažurirano predavanje: ${prevLecture?.title || id}`,
+          })
+        }
       }
     } catch (e) { console.error(e); await fetchLectures() }
   }

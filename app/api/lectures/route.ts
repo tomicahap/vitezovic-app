@@ -25,9 +25,27 @@ function parseLecture(row: any) {
     ? row.city.trim()
     : (inferCityFromLocationOrTitle(row.location, row.title) || null)
 
+  const dateStr = String(row.date || '').trim()
+  const date_tbd = Boolean(
+    Number(row.date_tbd) === 1 ||
+    row.status === 'announced' ||
+    /^\d{4}-\d{2}$/.test(dateStr)
+  )
+  const planned_month = date_tbd
+    ? (row.planned_month && /^\d{4}-\d{2}$/.test(String(row.planned_month).trim())
+        ? String(row.planned_month).trim()
+        : (/^\d{4}-\d{2}/.test(dateStr) ? dateStr.slice(0, 7) : null))
+    : null
+  const normalizedStatus = date_tbd && (!row.status || row.status === 'scheduled')
+    ? 'announced'
+    : (row.status || 'scheduled')
+
   return {
     ...row,
     city: resolvedCity,
+    date_tbd,
+    planned_month,
+    status: normalizedStatus,
     attendee_ids,
     external_attendees,
     attachments,
@@ -64,10 +82,46 @@ export async function POST(request: NextRequest) {
         ? data.city.trim()
         : (inferCityFromLocationOrTitle(data.location, data.title) || null)
 
+      const rawDate = String(data.date || '').trim()
+      const isAnnouncement = Boolean(
+        data.date_tbd === true ||
+        Number(data.date_tbd) === 1 ||
+        data.status === 'announced' ||
+        /^\d{4}-\d{2}$/.test(rawDate)
+      )
+
+      let resolvedDate = rawDate
+      let resolvedPlannedMonth: string | null = null
+      let resolvedStatus = data.status ?? 'scheduled'
+
+      if (isAnnouncement) {
+        const rawPm = String(data.planned_month || '').trim()
+        if (/^\d{4}-\d{2}$/.test(rawPm)) {
+          resolvedPlannedMonth = rawPm
+        } else if (/^\d{4}-\d{2}/.test(rawDate)) {
+          resolvedPlannedMonth = rawDate.slice(0, 7)
+        }
+        if (!resolvedPlannedMonth) {
+          return NextResponse.json(
+            { error: 'Za predavanje u najavi potrebno je odabrati mjesec i godinu (YYYY-MM).' },
+            { status: 400 }
+          )
+        }
+        resolvedDate = resolvedPlannedMonth
+        resolvedStatus = 'announced'
+      } else {
+        if (!resolvedDate) {
+          return NextResponse.json({ error: 'Datum je obavezan.' }, { status: 400 })
+        }
+        if (resolvedStatus === 'announced') resolvedStatus = 'scheduled'
+      }
+
       const lectureId = db.insertLecture({
         title: data.title,
         type: data.type ?? 'lecture',
-        date: data.date,
+        date: resolvedDate,
+        date_tbd: isAnnouncement ? 1 : 0,
+        planned_month: resolvedPlannedMonth,
         start_time: data.start_time ?? null,
         end_time: data.end_time ?? null,
         city: resolvedCity,
@@ -78,12 +132,12 @@ export async function POST(request: NextRequest) {
         attendee_ids: JSON.stringify(data.attendee_ids ?? []),
         external_attendees: JSON.stringify(parseExternalAttendees(data.external_attendees)),
         attachments: JSON.stringify(data.attachments ?? []),
-        status: data.status ?? 'scheduled',
+        status: resolvedStatus,
         youtube_url: data.youtube_url ?? null,
         created_by: data.created_by ?? null,
       })
       let lecture = db.getLecture(lectureId)
-      if (lecture && isGoogleDriveConfigured()) {
+      if (!isAnnouncement && lecture && isGoogleDriveConfigured()) {
         try {
           await ensureEventDriveFolder('lecture', lecture)
           lecture = db.getLecture(lectureId)
@@ -103,10 +157,56 @@ export async function POST(request: NextRequest) {
         ? String(data.city).trim()
         : (inferCityFromLocationOrTitle(data.location, data.title) || null)
 
+      const wasAnnouncement = Boolean(
+        oldLecture &&
+        (Number(oldLecture.date_tbd) === 1 ||
+          oldLecture.status === 'announced' ||
+          /^\d{4}-\d{2}$/.test(String(oldLecture.date || '').trim()))
+      )
+
+      const incomingDate = String(data.date ?? oldLecture?.date ?? '').trim()
+      const hasExactDateInput = /^\d{4}-\d{2}-\d{2}/.test(incomingDate)
+      const isNowAnnouncement =
+        data.date_tbd === false && hasExactDateInput
+          ? false
+          : Boolean(
+              data.date_tbd === true ||
+              Number(data.date_tbd) === 1 ||
+              data.status === 'announced' ||
+              /^\d{4}-\d{2}$/.test(incomingDate)
+            )
+
+      let finalDate = incomingDate
+      let finalPlannedMonth: string | null = null
+      let finalStatus = data.status ?? oldLecture?.status ?? 'scheduled'
+
+      if (isNowAnnouncement) {
+        const rawPm = String(data.planned_month || oldLecture?.planned_month || '').trim()
+        if (/^\d{4}-\d{2}$/.test(rawPm)) {
+          finalPlannedMonth = rawPm
+        } else if (/^\d{4}-\d{2}/.test(incomingDate)) {
+          finalPlannedMonth = incomingDate.slice(0, 7)
+        }
+        if (!finalPlannedMonth) {
+          return NextResponse.json(
+            { error: 'Za predavanje u najavi potrebno je odabrati mjesec i godinu (YYYY-MM).' },
+            { status: 400 }
+          )
+        }
+        finalDate = finalPlannedMonth
+        finalStatus = 'announced'
+      } else {
+        if (finalStatus === 'announced') {
+          finalStatus = 'scheduled'
+        }
+      }
+
       const updatePayload: any = {
         title: data.title,
         type: data.type,
-        date: data.date,
+        date: finalDate,
+        date_tbd: isNowAnnouncement ? 1 : 0,
+        planned_month: finalPlannedMonth,
         start_time: data.start_time ?? null,
         end_time: data.end_time ?? null,
         city: resolvedCity,
@@ -116,7 +216,7 @@ export async function POST(request: NextRequest) {
         hosts: data.hosts ?? [],
         attendee_ids: JSON.stringify(data.attendee_ids ?? []),
         attachments: JSON.stringify(data.attachments ?? []),
-        status: data.status,
+        status: finalStatus,
         youtube_url: data.youtube_url ?? null,
       }
       if (data.external_attendees !== undefined) {
@@ -131,6 +231,17 @@ export async function POST(request: NextRequest) {
           : JSON.stringify(data.notification_recipients || [])
       }
       db.updateLecture(id, updatePayload)
+
+      let updatedLecture = db.getLecture(id)
+      if (wasAnnouncement && !isNowAnnouncement && updatedLecture && !updatedLecture.drive_folder_id && isGoogleDriveConfigured()) {
+        try {
+          await ensureEventDriveFolder('lecture', updatedLecture)
+          updatedLecture = db.getLecture(id)
+        } catch (driveErr) {
+          console.warn('[Lectures] Automatsko kreiranje Drive mape nakon potvrde datuma nije uspjelo:', driveErr)
+        }
+      }
+
       if (oldLecture && data.attachments !== undefined) {
         try {
           const oldAtts = typeof oldLecture.attachments === 'string'
@@ -148,7 +259,7 @@ export async function POST(request: NextRequest) {
           }
         } catch {}
       }
-      return NextResponse.json({ success: true })
+      return NextResponse.json({ success: true, lecture: parseLecture(updatedLecture) })
     }
 
     if (action === 'delete' && id) {

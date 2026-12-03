@@ -1,7 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { X, Calendar, Clock, MapPin, Plus, ChevronDown, User, Youtube } from "lucide-react"
+import { toast } from "sonner"
+import { X, Calendar, CalendarClock, Clock, MapPin, ChevronDown, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useLectures } from "@/contexts/lectures-context"
@@ -13,6 +14,11 @@ import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Search } from "lucide-react"
 import { CROATIA_CITY_NAMES, inferCityFromLocationOrTitle } from "@/lib/croatia-cities"
+import {
+  CROATIAN_MONTHS,
+  formatPlannedMonthLabel,
+  getDefaultAnnouncementMonth,
+} from "@/lib/lecture-schedule"
 import { CloseActionButton, ModalActionFooter, SaveActionButton } from "@/components/ui/action-bar"
 
 const LECTURE_TYPES = [
@@ -30,9 +36,29 @@ export function AddLectureDialog({ onClose }: { onClose: () => void }) {
   const { settings } = useSettings()
   const { members } = useMembers()
 
-  const [form, setForm] = useState({
+  const defaultAnnouncement = getDefaultAnnouncementMonth()
+  const currentYear = new Date().getFullYear()
+  const yearOptions = Array.from({ length: 6 }, (_, i) => String(currentYear - 1 + i))
+
+  const [scheduleMode, setScheduleMode] = useState<"exact" | "month_only">("exact")
+  const [plannedMonth, setPlannedMonth] = useState(defaultAnnouncement.month)
+  const [plannedYear, setPlannedYear] = useState(defaultAnnouncement.year)
+
+  const [form, setForm] = useState<{
+    title: string
+    type: string
+    date: string
+    start_time: string
+    end_time: string
+    city: string
+    location: string
+    host: string
+    hosts: { name: string; memberId?: number }[]
+    status: "announced" | "scheduled" | "completed" | "cancelled"
+    youtube_url: string
+  }>({
     title: "", type: "lecture", date: new Date().toISOString().split("T")[0],
-    start_time: "", end_time: "", city: "", location: "", host: "", hosts: [] as { name: string; memberId?: number }[], status: "scheduled" as const,
+    start_time: "", end_time: "", city: "", location: "", host: "", hosts: [], status: "scheduled",
     youtube_url: "",
   })
   const [submitting, setSubmitting] = useState(false)
@@ -54,40 +80,82 @@ export function AddLectureDialog({ onClose }: { onClose: () => void }) {
     })
   }
 
+  function handleScheduleModeChange(mode: "exact" | "month_only") {
+    setScheduleMode(mode)
+    if (mode === "month_only") {
+      patch({ status: "announced" })
+    } else if (form.status === "announced") {
+      patch({ status: "scheduled" })
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!form.title.trim()) { setError("Naslov je obavezan."); return }
-    if (!form.date) { setError("Datum je obavezan."); return }
+
+    const isMonthOnly = scheduleMode === "month_only"
+    const plannedYm = `${plannedYear}-${plannedMonth}`
+
+    if (isMonthOnly) {
+      if (!/^\d{4}-\d{2}$/.test(plannedYm)) {
+        setError("Odaberite mjesec i godinu za najavu.")
+        return
+      }
+    } else if (!form.date) {
+      setError("Datum je obavezan.")
+      return
+    }
+
     setError("")
     setSubmitting(true)
     const finalCity = form.city.trim() || inferCityFromLocationOrTitle(form.location, form.title) || undefined
-    await addLecture({
-      title: form.title.trim(), type: form.type, date: form.date,
-      start_time: form.start_time || undefined, end_time: form.end_time || undefined,
+    const createdId = await addLecture({
+      title: form.title.trim(),
+      type: form.type,
+      date: isMonthOnly ? plannedYm : form.date,
+      date_tbd: isMonthOnly,
+      planned_month: isMonthOnly ? plannedYm : null,
+      start_time: form.start_time || undefined,
+      end_time: form.end_time || undefined,
       city: finalCity,
-      location: form.location || undefined, 
+      location: form.location || undefined,
       host: form.type === 'gathering' ? undefined : (form.host || undefined),
       hosts: form.type === 'gathering' ? [] : form.hosts,
-      status: form.status, youtube_url: form.youtube_url || undefined, description: "", attendee_ids: [], external_attendees: [], attachments: [],
+      status: isMonthOnly ? "announced" : form.status,
+      youtube_url: form.youtube_url || undefined,
+      description: "",
+      attendee_ids: [],
+      external_attendees: [],
+      attachments: [],
       created_by: user?.name ?? "Nepoznat",
     })
     setSubmitting(false)
-    onClose()
+    if (createdId) {
+      toast.success(
+        isMonthOnly
+          ? `Najava predavanja spremljena kao podsjetnik za ${formatPlannedMonthLabel(plannedYm)}.`
+          : "Predavanje / događaj je uspješno spremljen."
+      )
+      onClose()
+    } else {
+      setError("Spremanje predavanja nije uspjelo. Pokušajte ponovo.")
+    }
   }
 
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-background shadow-2xl">
-        <div className="flex items-center justify-between border-b border-border px-6 py-5">
+      <div className="fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-6 py-4">
           <div>
             <h2 className="font-serif text-xl font-bold">Novo predavanje / druženje</h2>
-            <p className="mt-0.5 text-sm text-muted-foreground">Dodaj novi događaj u evidenciju</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">Dodaj događaj s točnim datumom ili kao mjesečnu najavu</p>
           </div>
-          <button onClick={onClose} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary"><X className="h-4 w-4" /></button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5 p-6">
+        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
+          <div className="flex-1 space-y-5 overflow-y-auto p-6">
           {error && <div className="rounded-lg bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</div>}
 
           <div>
@@ -116,8 +184,21 @@ export function AddLectureDialog({ onClose }: { onClose: () => void }) {
             </div>
             <div>
               <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Status</label>
-              <select value={form.status} onChange={e => patch({ status: e.target.value as typeof form.status })}
-                className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent">
+              <select
+                value={scheduleMode === "month_only" ? "announced" : form.status}
+                onChange={e => {
+                  const val = e.target.value as typeof form.status
+                  if (val === "announced") {
+                    setScheduleMode("month_only")
+                    patch({ status: "announced" })
+                  } else {
+                    if (scheduleMode === "month_only") setScheduleMode("exact")
+                    patch({ status: val })
+                  }
+                }}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                <option value="announced">U najavi (čeka se datum)</option>
                 <option value="scheduled">Zakazano</option>
                 <option value="completed">Završeno</option>
                 <option value="cancelled">Otkazano</option>
@@ -208,31 +289,100 @@ export function AddLectureDialog({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-4">
-            <div>
-              <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                <Calendar className="h-3 w-3" /> Datum *
-              </label>
-              <Input type="date" value={form.date} onChange={e => patch({ date: e.target.value })}
-                className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent" />
+          {/* Odabir termina: točan datum ili u najavi za mjesec */}
+          <div className="space-y-3 rounded-xl border border-border bg-card/70 p-3.5">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleScheduleModeChange("exact")}
+                className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-all ${
+                  scheduleMode === "exact"
+                    ? "border-[#1B2B36] bg-[#1B2B36] text-[#F2EFE9] shadow-xs"
+                    : "border-border bg-background text-muted-foreground hover:bg-secondary/60"
+                }`}
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                Točan datum
+              </button>
+              <button
+                type="button"
+                onClick={() => handleScheduleModeChange("month_only")}
+                className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-all ${
+                  scheduleMode === "month_only"
+                    ? "border-amber-500 bg-amber-100 text-amber-950 shadow-xs ring-1 ring-amber-400/50"
+                    : "border-border bg-background text-muted-foreground hover:bg-amber-50/70"
+                }`}
+              >
+                <CalendarClock className="h-3.5 w-3.5" />
+                U najavi (samo mjesec)
+              </button>
             </div>
-            <div>
-              <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                <Clock className="h-3 w-3" /> Početak
-              </label>
-              <TimeInput24h 
-                value={form.start_time} 
-                onChange={v => patch({ start_time: v })} 
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                <Clock className="h-3 w-3" /> Završetak
-              </label>
-              <TimeInput24h 
-                value={form.end_time} 
-                onChange={v => patch({ end_time: v })} 
-              />
+
+            {scheduleMode === "month_only" ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                      <CalendarClock className="h-3 w-3 text-amber-600" /> Planirani mjesec *
+                    </label>
+                    <select
+                      value={plannedMonth}
+                      onChange={e => setPlannedMonth(e.target.value)}
+                      className="w-full rounded-lg border border-amber-300 bg-background px-3 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    >
+                      {CROATIAN_MONTHS.map(m => (
+                        <option key={m.value} value={m.value}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                      Godina *
+                    </label>
+                    <select
+                      value={plannedYear}
+                      onChange={e => setPlannedYear(e.target.value)}
+                      className="w-full rounded-lg border border-amber-300 bg-background px-3 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    >
+                      {yearOptions.map(y => (
+                        <option key={y} value={y}>{y}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs text-amber-900">
+                  Predavanje će stajati kao podsjetnik za <strong>{formatPlannedMonthLabel(`${plannedYear}-${plannedMonth}`)}</strong> sve dok ne postavite točan datum. Nakon potvrde datuma podliježe svim redovnim pravilima.
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <Calendar className="h-3 w-3" /> Datum *
+                </label>
+                <Input type="date" value={form.date} onChange={e => patch({ date: e.target.value })}
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-accent" />
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <Clock className="h-3 w-3" /> Početak (neobavezno)
+                </label>
+                <TimeInput24h
+                  value={form.start_time}
+                  onChange={v => patch({ start_time: v })}
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  <Clock className="h-3 w-3" /> Završetak (neobavezno)
+                </label>
+                <TimeInput24h
+                  value={form.end_time}
+                  onChange={v => patch({ end_time: v })}
+                />
+              </div>
             </div>
           </div>
 
@@ -306,14 +456,16 @@ export function AddLectureDialog({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
+          </div>
+
           <ModalActionFooter
-            className="-mx-6 -mb-5 mt-5 rounded-b-2xl"
+            className="shrink-0 rounded-b-2xl"
             right={
               <>
                 <CloseActionButton label="Odustani" onClick={onClose} />
                 <SaveActionButton
                   type="submit"
-                  label="Spremi događaj"
+                  label={scheduleMode === "month_only" ? "Spremi najavu" : "Spremi događaj"}
                   loading={submitting}
                 />
               </>

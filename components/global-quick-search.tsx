@@ -42,6 +42,7 @@ import { useLibrary } from "@/contexts/library-context"
 import { useProjects } from "@/contexts/projects-context"
 import { getInquiryPermissions, getFunctionsPermissions, getUserAccessRights } from "@/lib/inquiry-permissions"
 import { formatDateDMY, cn } from "@/lib/utils"
+import { formatLectureDateDisplay, formatLectureDateShort, isLectureAnnouncement } from "@/lib/lecture-schedule"
 
 interface SearchEntry {
   id: string
@@ -352,14 +353,16 @@ function GlobalQuickSearchDialog({
     if (permissions.canViewLectures) {
       let lectureCount = 0
       for (const lec of lectures) {
-        const hay = `${lec.title || ""} ${lec.host || ""} ${lec.city || ""} ${formatDateDMY(lec.date, "")}`.toLowerCase()
+        const isAnn = isLectureAnnouncement(lec)
+        const hay = `${lec.title || ""} ${lec.host || ""} ${lec.city || ""} ${formatLectureDateDisplay(lec)} ${isAnn ? "najava" : ""}`.toLowerCase()
         if (hay.includes(q)) {
           list.push({
             id: `lecture-${lec.id}`,
             category: "Predavanja",
             title: lec.title,
-            subtitle: [formatDateDMY(lec.date, ""), lec.host, lec.city].filter(Boolean).join(" · "),
-            href: "/lectures",
+            subtitle: [formatLectureDateShort(lec), lec.host, lec.city].filter(Boolean).join(" · "),
+            badge: isAnn ? "U najavi" : undefined,
+            href: `/lectures?lectureId=${lec.id}`,
             icon: Mic,
           })
           lectureCount++

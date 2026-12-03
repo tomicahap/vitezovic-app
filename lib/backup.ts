@@ -647,7 +647,7 @@ export async function simulateBackupRestore(
       external_users: ["name", "email", "is_active", "access_rights", "invitation_token"],
       projects: ["contributors", "contributor_template_id"],
       meetings: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url"],
-      lectures: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url"],
+      lectures: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url", "date_tbd", "planned_month"],
     }
     const missingColumns: string[] = []
     for (const [tbl, cols] of Object.entries(criticalColumnsSpec)) {

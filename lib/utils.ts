@@ -58,7 +58,15 @@ export function formatDateDMY(input: any, fallback = "—"): string {
     return `${d}/${m}/${y}`;
   }
 
-  // 4. Samo 4-znamenkasta godina (npr. "2024")
+  // 4. Samo godina i mjesec (YYYY-MM) — sprječava tiho pretvaranje u 01/MM/YYYY
+  const ymMatch = raw.match(/^(\d{4})-(\d{1,2})$/);
+  if (ymMatch) {
+    const y = ymMatch[1];
+    const m = ymMatch[2].padStart(2, "0");
+    return `${m}/${y}`;
+  }
+
+  // 5. Samo 4-znamenkasta godina (npr. "2024")
   if (/^\d{4}$/.test(raw)) {
     return raw;
   }

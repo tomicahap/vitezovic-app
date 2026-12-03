@@ -12,11 +12,35 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v03.12.2026",
+    dateLabel: "03/12/2026",
+    title: "Najava predavanja za određeni mjesec bez točnog datuma (podsjetnik do potvrde termina)",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Unos predavanja u najavu za određeni mjesec bez točnog datuma (lib/lecture-schedule.ts, components/add-lecture-dialog.tsx, components/lectures-content.tsx, components/lecture-detail-dialog.tsx): prilikom dodavanja ili uređivanja predavanja sada je moguće odabrati način „U najavi (samo mjesec)” i odabrati okvirni mjesec i godinu (status „U najavi”) dok točan dan održavanja još nije dogovoren."
+      },
+      {
+        type: "novo",
+        text: "Podsjetnici za najavljena predavanja na Nadzornoj ploči, u popisu i kalendaru predavanja (components/dashboard-content.tsx, components/lectures-content.tsx, components/global-quick-search.tsx): najavljena predavanja stalno se ističu u bloku podsjetnika s oznakom hitnosti („U najavi — čeka se datum”, „Tekući mjesec — dogovori datum”, „Prošao planirani mjesec — postavi datum!”) i unutar odgovarajućeg mjeseca na kalendaru."
+      },
+      {
+        type: "poboljsanje",
+        text: "Brza potvrda točnog datuma i automatski prijelaz u redovna pravila (app/api/lectures/route.ts, contexts/lectures-context.tsx, lib/event-pdf.ts, app/api/reports/period-summary/route.ts, lib/chronicle-server.ts): gumbom „Postavi točan datum” u podsjetniku ili detaljima predavanje odmah prelazi u status „Zakazano”, upisuje se u kalendar na odabrani dan, automatski kreira Google Drive mapu događaja, omogućuje slanje službenih poziva članovima te ulazi u periodička izvješća i Ljetopis (dok je u najavi, izuzeto je iz službenih izvješća i slanja poziva)."
+      },
+      {
+        type: "poboljsanje",
+        text: "Nadogradnja sheme baze na verziju 34 (DB_SCHEMA_VERSION = 34 / DRIZZLE_SCHEMA_VERSION = 34): dodani su stupci date_tbd i planned_month u tablicu lectures (lib/database.ts, src/db/client.ts, src/db/schema/other.ts, lib/backup.ts uključujući restoreDatabase() i Dry-Run provjeru) te podrška za YYYY-MM format u formatDateDMY (lib/utils.ts)."
+      }
+    ]
+  },
+  {
     version: "v02.12.2026",
     dateLabel: "02/12/2026",
     title: "Ispravak greške pri otvaranju kartona člana",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "ispravak",

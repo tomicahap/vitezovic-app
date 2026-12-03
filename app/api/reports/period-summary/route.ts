@@ -664,7 +664,9 @@ export async function GET(request: NextRequest) {
       .prepare(
         `SELECT id, title, type, date, start_time, location, host, attendee_ids, external_attendees, status
          FROM lectures
-         WHERE date IS NOT NULL`
+         WHERE date IS NOT NULL
+           AND COALESCE(date_tbd, 0) = 0
+           AND COALESCE(status, '') != 'announced'`
       )
       .all() as any[]
     const lectures = rawLectures

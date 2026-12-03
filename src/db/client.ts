@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 33
+const DRIZZLE_SCHEMA_VERSION = 34
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -126,6 +126,8 @@ try {
   ensureColumn('lectures', 'status', 'TEXT DEFAULT "scheduled"');
   ensureColumn('lectures', 'drive_folder_id', 'TEXT');
   ensureColumn('lectures', 'drive_folder_url', 'TEXT');
+  ensureColumn('lectures', 'date_tbd', 'INTEGER DEFAULT 0');
+  ensureColumn('lectures', 'planned_month', 'TEXT');
   ensureColumn('lectures', 'created_by', 'TEXT');
 
   // Votes

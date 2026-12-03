@@ -1,5 +1,6 @@
 import { formatDateDMY, formatDateTimeDMY, getMemberDisplayRole } from "./utils"
 import { parseExternalAttendees } from "./attendance"
+import { formatLectureDateDisplay, isLectureAnnouncement } from "./lecture-schedule"
 import {
   assemblePdfDocument,
   encodeCroatianPdfString,
@@ -72,6 +73,7 @@ const LECTURE_TYPE_LABELS: Record<string, string> = {
 }
 
 const STATUS_LABELS: Record<string, string> = {
+  announced: "U najavi (čeka se točan datum)",
   scheduled: "Zakazano",
   completed: "Završeno / Održano",
   cancelled: "Otkazano",
@@ -146,7 +148,7 @@ export function generateEventPdfBuffer(ctx: EventPdfContext): Buffer {
         COLORS.navy
       )
       drawText(
-        `${formatDateDMY(item.date)}`,
+        `${!isMeeting && isLectureAnnouncement(item) ? formatLectureDateDisplay(item) : formatDateDMY(item.date)}`,
         PAGE_W - MARGIN_R - 6,
         cursorY + 12,
         7.5,
@@ -682,7 +684,7 @@ export function generateEventPdfBuffer(ctx: EventPdfContext): Buffer {
     const pairs: { label: string; value: string }[] = [
       { label: "Naslov predavanja / druženja", value: item.title || "—" },
       { label: "Vrsta događanja i status", value: `${lectureTypeLabel} • ${statusLabel}` },
-      { label: "Datum održavanja", value: formatDateDMY(item.date) },
+      { label: "Datum održavanja", value: isLectureAnnouncement(item) ? formatLectureDateDisplay(item) : formatDateDMY(item.date) },
       { label: "Vrijeme održavanja i trajanje", value: timeStr },
       { label: "Grad i lokacija (dvorana / ustanova)", value: placeAndLoc },
       { label: "Predavači / voditelji / gosti", value: hostsList },

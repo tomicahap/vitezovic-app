@@ -4,6 +4,7 @@ import {
   formatHrdEmailTime,
   type HrdEmailTemplateTypeId,
 } from "./hrd-email-system"
+import { formatPlannedMonthLabel } from "./lecture-schedule"
 
 export interface EventNotificationItem {
   id?: number | string
@@ -339,7 +340,12 @@ export function buildEventInfoBoxHtml(params: {
 }): string {
   const { type, item, pdfFilename, forBrowserPreview } = params
   const kind = resolveEventKind(type, item)
-  const formattedDate = item.date ? formatHrdEmailDate(item.date) : "—"
+  const rawDate = String(item.date || "").trim()
+  const formattedDate = /^\d{4}-\d{2}$/.test(rawDate)
+    ? `${formatPlannedMonthLabel(rawDate)} (točan datum naknadno)`
+    : item.date
+    ? formatHrdEmailDate(item.date)
+    : "—"
   const formattedTime = formatHrdEmailTime(item.time || item.start_time)
   const dateAndTimeLabel = formattedTime ? `${formattedDate} u ${formattedTime}` : formattedDate
 

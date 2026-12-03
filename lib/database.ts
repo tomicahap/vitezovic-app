@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 33
+const DB_SCHEMA_VERSION = 34
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -79,6 +79,7 @@ function ensurePerformanceIndexes(conn: Database.Database) {
     'CREATE INDEX IF NOT EXISTS idx_poll_votes_poll_member ON poll_votes(poll_id, member_id)',
     'CREATE INDEX IF NOT EXISTS idx_meetings_created_at ON meetings(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_lectures_created_at ON lectures(created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_lectures_status_date_tbd ON lectures(status, date_tbd)',
     'CREATE INDEX IF NOT EXISTS idx_library_books_created_at ON library_books(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_projects_created_at ON projects(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_board_announcements_sent_at ON board_announcements(sent_at DESC)',
@@ -1224,6 +1225,8 @@ try {
       external_attendees TEXT,
       attachments TEXT,
       status TEXT DEFAULT 'scheduled',
+      date_tbd INTEGER DEFAULT 0,
+      planned_month TEXT,
       youtube_url TEXT,
       drive_folder_id TEXT,
       drive_folder_url TEXT,
@@ -1362,6 +1365,8 @@ try { db.exec('ALTER TABLE meetings ADD COLUMN drive_folder_id TEXT') } catch (e
 try { db.exec('ALTER TABLE meetings ADD COLUMN drive_folder_url TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE lectures ADD COLUMN drive_folder_id TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE lectures ADD COLUMN drive_folder_url TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE lectures ADD COLUMN date_tbd INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec('ALTER TABLE lectures ADD COLUMN planned_month TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN googleDriveOnlyDownload INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN dropboxAppKey TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN dropboxAppSecret TEXT') } catch (e) {}
@@ -1447,6 +1452,8 @@ try {
       external_attendees TEXT, -- JSON
       attachments TEXT,  -- JSON
       status TEXT DEFAULT 'scheduled',
+      date_tbd INTEGER DEFAULT 0,
+      planned_month TEXT,
       youtube_url TEXT,
       drive_folder_id TEXT,
       drive_folder_url TEXT,
@@ -2398,6 +2405,8 @@ export class DatabaseService {
         'ALTER TABLE meetings ADD COLUMN drive_folder_url TEXT',
         'ALTER TABLE lectures ADD COLUMN drive_folder_id TEXT',
         'ALTER TABLE lectures ADD COLUMN drive_folder_url TEXT',
+        'ALTER TABLE lectures ADD COLUMN date_tbd INTEGER DEFAULT 0',
+        'ALTER TABLE lectures ADD COLUMN planned_month TEXT',
         'ALTER TABLE settings ADD COLUMN adminName TEXT',
         'ALTER TABLE settings ADD COLUMN adminPassword TEXT',
         'ALTER TABLE settings ADD COLUMN adminPersonalNotes TEXT DEFAULT ""',

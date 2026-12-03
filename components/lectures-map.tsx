@@ -7,7 +7,7 @@ import "leaflet/dist/leaflet.css"
 import "leaflet-defaulticon-compatibility"
 import "leaflet-defaulticon-compatibility/dist/leaflet-defaulticon-compatibility.css"
 import { Lecture } from "@/contexts/lectures-context"
-import { formatDateShort } from "@/lib/utils"
+import { formatLectureDateShort } from "@/lib/lecture-schedule"
 import { resolveLectureCityAndCoords } from "@/lib/croatia-cities"
 import { MapPin, CheckCircle2, AlertCircle, Globe } from "lucide-react"
 
@@ -389,7 +389,7 @@ export default function LecturesMap({ lectures, onSelectLecture }: LecturesMapPr
                               {tMeta.label}
                             </span>
                             <span className="text-[11px] font-mono text-slate-500">
-                              {formatDateShort(l.date)}
+                              {formatLectureDateShort(l)}
                             </span>
                           </div>
                           <div className="font-semibold text-slate-900 leading-snug">
@@ -433,7 +433,7 @@ export default function LecturesMap({ lectures, onSelectLecture }: LecturesMapPr
                   >
                     <span className={`h-2 w-2 rounded-full ${getTypeStyle(l.type).dotCls}`} />
                     <span className="font-semibold">{l.title}</span>
-                    <span className="text-muted-foreground">({formatDateShort(l.date)})</span>
+                    <span className="text-muted-foreground">({formatLectureDateShort(l)})</span>
                     <span className="text-blue-600 font-bold">+ Odaberi grad</span>
                   </button>
                 ))}
@@ -457,7 +457,7 @@ export default function LecturesMap({ lectures, onSelectLecture }: LecturesMapPr
                   >
                     <span className={`h-2 w-2 rounded-full ${getTypeStyle(l.type).dotCls}`} />
                     <span className="font-medium">{l.title}</span>
-                    <span className="text-muted-foreground">({formatDateShort(l.date)})</span>
+                    <span className="text-muted-foreground">({formatLectureDateShort(l)})</span>
                   </button>
                 ))}
               </div>

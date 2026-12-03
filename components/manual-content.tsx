@@ -119,7 +119,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Gornja navigacijska traka (na računalima): nalazi se na vrhu radnog prostora i nudi brze prečace na najčešće korištene module te trenutačni gumb za odjavu.",
           "Glavna radna površina (od izbornika do desnog ruba ekrana): središnji prostor u kojem se prikazuju tablice, kartice i obrasci. Kada otvorite detalje člana, sjednice, kontakta u adresaru ili predavanja, prikaz se širi preko cijele radne površine od lijevog izbornika do desnog ruba ekrana radi maksimalne preglednosti.",
           "Izbornik sekcija u detaljnim prikazima (Detalji, Prisutnost, Prilozi, Obavijesti, Obrada, Glasanja): odmah ispod zaglavlja predavanja, gostovanja, sjednice, istraživačkog predmeta, projekta ili knjižnične građe nalazi se stalno vidljiva traka kartica s ikonama i brojačima, automatski prilagođena ekranu računala, tableta i mobitela.",
-          "Podnožje (Footer): na dnu ekrana stalno su dostupni brzi linkovi na ovaj Korisnički priručnik, Popis promjena (Changelog) i oznaku trenutne verzije sustava (npr. v02.12.2026).",
+          "Podnožje (Footer): na dnu ekrana stalno su dostupni brzi linkovi na ovaj Korisnički priručnik, Popis promjena (Changelog) i oznaku trenutne verzije sustava (npr. v03.12.2026).",
           "Na pametnim telefonima (mobitelima): umjesto lijevog stupca, na dnu ekrana nalazi se traka s 4 glavna prečaca (Početna, Članovi, Sjednice, Moj kutak) i gumbom „Više” koji otvara sve ostale module."
         ]
       },
@@ -396,6 +396,11 @@ const MANUAL_SECTIONS: ManualSection[] = [
         title: "Unos novog predavanja ili druženja i široki prikaz detalja",
         description:
           "Klikom na „+ Novo predavanje” unesite naslov teme, ime i prezime predavača, datum i vrijeme održavanja, lokaciju, kratki sažetak izlaganja i bilješke. Klikom na postojuću stavku otvara se široki prikaz detalja preko cijele radne površine (od lijevog izbornika do desnog ruba ekrana)."
+      },
+      {
+        title: "Predavanja u najavi za određeni mjesec (bez točnog datuma)",
+        description:
+          "Ako je predavanje dogovoreno za određeni mjesec, ali još nije utvrđen točan dan, u prozoru „Novo predavanje / druženje” odaberite opciju „U najavi (samo mjesec)” te izaberite mjesec i godinu. Takvo predavanje stoji kao vidljiv podsjetnik na Nadzornoj ploči, u vrhu popisa predavanja i ispod kalendara za taj mjesec (bez slanja poziva i bez uvrštavanja u izvješća). Čim dogovorite termin, kliknite „Postavi točan datum” i predavanje automatski podliježe svim redovnim pravilima."
       },
       {
         title: "Slanje e-mail najave članovima, sažetak i Google Drive pohrana fotografija i materijala",
@@ -764,7 +769,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
       {
         title: "Praćenje verzije i Popis promjena (/changelog)",
         description:
-          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v02.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
+          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v03.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
       }
     ]
   }
@@ -874,7 +879,7 @@ export function ManualContent() {
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <Badge className="bg-blue-600 text-white hover:bg-blue-700 font-mono text-xs">
-                  Sustav „Rodoslovac” • v02.12.2026
+                  Sustav „Rodoslovac” • v03.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
                   Cjeloviti edukacijski priručnik (17 poglavlja + FAQ)
@@ -1271,14 +1276,14 @@ export function ManualContent() {
           </div>
           <Link href="/changelog" className="shrink-0 print:hidden">
             <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800 text-white">
-              Pregledaj Changelog (v02.12.2026)
+              Pregledaj Changelog (v03.12.2026)
             </Button>
           </Link>
         </CardContent>
       </Card>
 
       <footer className="pt-6 border-t border-border flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-muted-foreground">
-        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v02.12.2026</p>
+        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v03.12.2026</p>
         <div className="flex gap-5 font-medium text-blue-600">
           <span className="flex items-center gap-1">
             <Check className="h-3.5 w-3.5" /> Centralizirana baza /var/data/prv_data/db/

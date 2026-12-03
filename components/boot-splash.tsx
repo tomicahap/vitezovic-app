@@ -106,7 +106,7 @@ export function BootSplash({ message, logoUrl }: BootSplashProps) {
           <span>•</span>
           <span>HRD-CMS</span>
           <span>•</span>
-          <span className="text-amber-400/80 font-semibold text-xs">v02.12.2026</span>
+          <span className="text-amber-400/80 font-semibold text-xs">v03.12.2026</span>
           <span>•</span>
           <span>Sigurna sesija</span>
         </div>

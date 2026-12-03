@@ -9,7 +9,7 @@ import {
   UserX, CheckCircle, Calendar, Clock, MapPin, Video, BookOpen, 
   Link as LinkIcon, Sparkles, X, ShieldAlert, Award, Euro, MessageSquare, 
   Activity, Check, Edit2, AlertTriangle, CheckSquare, FileSearch,
-  HeartHandshake, Heart, Mic, Mail, Send, Cake, History, UserCheck
+  HeartHandshake, Heart, Mic, Mail, Send, Cake, History, UserCheck, CalendarClock
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
@@ -17,6 +17,13 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { formatDateShort, formatDateDMY, formatDateTimeDMY, getMemberActiveFunctions } from "@/lib/utils"
+import {
+  formatPlannedMonthLabel,
+  formatPlannedMonthShort,
+  getAnnouncementUrgency,
+  getLecturePlannedMonth,
+  isLectureAnnouncement,
+} from "@/lib/lecture-schedule"
 import { inspectMemberDate } from "@/lib/date-validation"
 import { AddMemberDialog } from "@/components/add-member-dialog"
 import { BirthdayEmailDialog } from "@/components/birthday-email-dialog"
@@ -463,8 +470,15 @@ export function DashboardContent() {
     if (!Array.isArray(lectures)) return []
     const today = new Date().toISOString().slice(0, 10)
     return lectures
-      .filter(l => l && l.status === 'scheduled' && l.date && l.date >= today)
+      .filter(l => l && !isLectureAnnouncement(l) && l.status === 'scheduled' && l.date && l.date >= today)
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+  }, [lectures])
+
+  const announcedLectures = useMemo(() => {
+    if (!Array.isArray(lectures)) return []
+    return lectures
+      .filter(l => l && isLectureAnnouncement(l))
+      .sort((a, b) => (getLecturePlannedMonth(a) || a.date || '').localeCompare(getLecturePlannedMonth(b) || b.date || ''))
   }, [lectures])
 
   const recentLogs = useMemo(() => {
@@ -869,8 +883,7 @@ export function DashboardContent() {
                 </div>
 
                 <div className="space-y-2.5">
-                  {upcomingLectures.length > 0 ? (
-                    upcomingLectures.slice(0, 3).map((l) => {
+                  {upcomingLectures.length > 0 && upcomingLectures.slice(0, 3).map((l) => {
                       let month = "—"
                       let d: number | string = "—"
                       try {
@@ -893,7 +906,11 @@ export function DashboardContent() {
                       } catch (e) {}
                       
                       return (
-                        <div key={l.id} className="flex items-center gap-3.5 p-2 rounded-2xl hover:bg-muted/30 transition-colors">
+                        <Link
+                          key={l.id}
+                          href={`/lectures?lectureId=${l.id}`}
+                          className="flex items-center gap-3.5 p-2 rounded-2xl hover:bg-muted/30 transition-colors"
+                        >
                           <div className="flex flex-col items-center justify-center w-11 h-12 rounded-xl bg-accent/10 border border-accent/20 text-accent font-bold shrink-0">
                             <span className="text-[10px] uppercase leading-none">{month}</span>
                             <span className="text-lg leading-tight mt-0.5">{d}</span>
@@ -905,10 +922,52 @@ export function DashboardContent() {
                               {l.location && <span className="truncate max-w-[200px]"><MapPin className="h-3.5 w-3.5 inline mr-1" />{l.location}</span>}
                             </div>
                           </div>
-                        </div>
+                        </Link>
                       )
-                    })
-                  ) : (
+                    })}
+
+                  {announcedLectures.length > 0 && (
+                    <div className={`${upcomingLectures.length > 0 ? "mt-3 pt-3 border-t border-border/70" : ""} space-y-2`}>
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-800 px-1">
+                        <CalendarClock className="h-3.5 w-3.5 text-amber-600" />
+                        <span>U najavi — čeka se točan datum ({announcedLectures.length})</span>
+                      </div>
+                      <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                        {announcedLectures.map((l) => {
+                          const pm = getLecturePlannedMonth(l)
+                          const pmShort = formatPlannedMonthShort(pm)
+                          const urgency = getAnnouncementUrgency(pm)
+                          return (
+                            <Link
+                              key={l.id}
+                              href={`/lectures?lectureId=${l.id}`}
+                              className="flex items-center gap-3 p-2.5 rounded-2xl border border-amber-200/90 bg-amber-50/60 hover:bg-amber-100/60 transition-colors"
+                            >
+                              <div className="flex flex-col items-center justify-center w-11 h-12 rounded-xl border border-dashed border-amber-400 bg-white text-amber-900 font-bold shrink-0">
+                                <span className="text-[10px] uppercase leading-none">{pmShort.shortMonth}</span>
+                                <span className="text-xs font-mono leading-tight mt-0.5">{pmShort.year}</span>
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <h5 className="text-xs md:text-sm font-bold text-primary truncate">{l.title}</h5>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-amber-900/80 mt-0.5">
+                                  <span className="font-medium">{formatPlannedMonthLabel(pm)}</span>
+                                  <span className={`inline-block rounded-full border px-2 py-0.5 text-[9px] font-semibold ${urgency.cls}`}>
+                                    {urgency.level === "overdue" ? "Prošao mjesec" : urgency.level === "current" ? "Tekući mjesec" : "U najavi"}
+                                  </span>
+                                  {l.location && <span className="truncate max-w-[160px] text-muted-foreground"><MapPin className="h-3 w-3 inline mr-0.5" />{l.location}</span>}
+                                </div>
+                              </div>
+                              <ChevronRight className="h-4 w-4 text-amber-700 shrink-0" />
+                            </Link>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {upcomingLectures.length === 0 && announcedLectures.length === 0 && (
                     <div className="py-8 text-center text-xs text-muted-foreground">
                       Trenutno nema zakazanih predavanja ili druženja.
                     </div>

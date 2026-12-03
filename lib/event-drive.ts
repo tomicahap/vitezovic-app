@@ -50,6 +50,10 @@ function normalizeDatePrefix(rawDate?: string | null): string {
   if (iso) {
     return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`
   }
+  const ym = s.match(/^(\d{4})-(\d{1,2})$/)
+  if (ym) {
+    return `${ym[1]}-${ym[2].padStart(2, '0')}`
+  }
   const dmy = s.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})/)
   if (dmy) {
     return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`

@@ -168,7 +168,11 @@ export const lectures = sqliteTable('lectures', {
   externalAttendees: text('external_attendees'), // JSON: Array<{ id, name, note? }>
   attachments: text('attachments'),   // JSON
   status: text('status').default('scheduled'),
+  dateTbd: integer('date_tbd').default(0),
+  plannedMonth: text('planned_month'),
   youtubeUrl: text('youtube_url'),
+  driveFolderId: text('drive_folder_id'),
+  driveFolderUrl: text('drive_folder_url'),
   createdBy: text('created_by'),
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),

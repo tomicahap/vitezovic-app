@@ -384,6 +384,8 @@ export function generateVerifiedChronicleReport(
     .prepare(
       `SELECT id, title, type, date, start_time, city, location, description, host, hosts, attendee_ids, external_attendees, status, youtube_url
        FROM lectures
+       WHERE COALESCE(date_tbd, 0) = 0
+         AND COALESCE(status, '') != 'announced'
        ORDER BY date ASC, id ASC`
     )
     .all() as any[]
