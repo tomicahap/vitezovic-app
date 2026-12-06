@@ -12,11 +12,39 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v06.12.2026",
+    dateLabel: "06/12/2026",
+    title: "Sveobuhvatna nadogradnja sustava donacija, AI batchinga, isporučivosti i novog vizualnog upravljanja",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Novi vizualni centar za upravljanje donacijama i kampanjama (components/donations/donations-overview-panel.tsx, components/donations/donations-sent-panel.tsx, components/donations/donations-ledger-panel.tsx, components/donations-content.tsx): uveden je standardizirani SectionTabsBar izbornik sa 6 modula — Pregled i analitika (cilj kampanje, interaktivni lijevak, mjesečni grafikon donacija i akcije koje čekaju pažnju), Prikupljanje, Za slanje (ocjena kvalitete A/B/C i Review & Next tok „Pošalji i sljedeći”), Poslani mailovi (statusni filtri, proširivi pregled teksta, vremenska crta i praćenje odgovora), Knjiga donacija (potvrde za knjigovodstvo, suglasnost za javnu zahvalu, zahvalnice i izvoz u Excel) te Postavke kampanje."
+      },
+      {
+        type: "novo",
+        text: "Batch Gemini AI generiranje nacrta (6× brže) i automatska ocjena kvalitete kontakata (lib/mailcrawl/scoring.ts, lib/mailcrawl/ai.ts, app/api/admin/mailcrawl/leads/bulk-generate/route.ts): kandidati se automatski boduju u razrede A, B i C prema vlastitoj domeni, kontakt osobi, opisu i OIB-u; skupna AI priprema obrađuje po 6 kontakata u jednom Gemini pozivu uz poštivanje RPM ograničenja iz postavki."
+      },
+      {
+        type: "novo",
+        text: "Automatsko skeniranje Gmail sandučića za neisporučene mailove (bounce) i 1-klik odjava (lib/mailcrawl/bounce-scanner.ts, app/api/admin/mailcrawl/sent-registry/scan-bounces/route.ts, lib/mailcrawl/unsubscribe.ts, app/api/public/mailcrawl/unsubscribe/route.ts): detekcija Mail Delivery Subsystem obavijesti jednim klikom te dodana List-Unsubscribe zaglavlja i potpisana 1-klik poveznica za odjavu."
+      },
+      {
+        type: "poboljsanje",
+        text: "Veća konverzija, isporučivost i ispravljeni automatski tekstovi (lib/mailcrawl/mailer.ts, lib/mailcrawl/hub3.ts, lib/mailcrawl/text-helpers.ts, lib/mailcrawl/ai.ts): aktivirano polje campaign_goal u svim AI/predložak tekstovima, dodan SEPA EPC QR kod uz otvoreni HUB-3A 2D barkod, argument porezne olakšice (do 2% prihoda) i potvrde za knjigovodstvo, kratki ljudski follow-up podsjetnici, ispravljen vokativ i detekcija spola u pozdravu, uklonjeni emojiji i birokratski izrazi te dodan skriveni preheader i čist tablični HTML."
+      },
+      {
+        type: "ispravak",
+        text: "Kontrola duplikata, validacija adresa i sigurnosni ispravci (lib/mailcrawl/db.ts, lib/mailcrawl/scraper.ts, lib/mailcrawl/mx-check.ts, lib/mailcrawl/bulk-send-state.ts, src/services/scrapers/croatiaBizScraper.ts): popravljen updateSentItemEmail (ažurira i email_norm), proširena provjera duplikata po domeni/nazivu u sent_registry i pri uređivanju leada, re-sortiranje e-mailova po vlastitoj domeni u scraperu, ispravak /i buga kod vađenja kontakt osobe, MX provjera pri Excel/ručnom uvozu, uklonjen globalni NODE_TLS_REJECT_UNAUTHORIZED='0', dodana [TEST] oznaka i tvrdi server-side dnevni limit + cooldown za podsjetnike."
+      }
+    ]
+  },
+  {
     version: "v03.12.2026",
     dateLabel: "03/12/2026",
     title: "Najava predavanja za određeni mjesec bez točnog datuma (podsjetnik do potvrde termina)",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",

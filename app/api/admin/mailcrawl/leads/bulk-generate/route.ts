@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db, getCampaignSettings, updateLead } from '@/lib/mailcrawl/db'
-import { buildSmartFallbackEmail, generatePersonalizedEmail } from '@/lib/mailcrawl/ai'
+import { buildSmartFallbackEmail, generatePersonalizedEmailsBatch } from '@/lib/mailcrawl/ai'
 import { GEMINI_MIN_INTERVAL_MS } from '@/lib/mailcrawl/gemini-rate-limiter'
 import { createNdjsonStreamResponse } from '@/lib/ndjson-stream'
 import { requireMailcrawlAdmin } from '@/lib/mailcrawl/auth'
@@ -73,14 +73,17 @@ export async function POST(req: NextRequest) {
           })
         }
       } else {
-        // Strogo sekvencijalno slanje prema Gemini API-ju (concurrency = 1 preko centralnog limitera)
-        for (const lead of leadsToProcess) {
+        // Batch generiranje (6 kontakata po Gemini pozivu, 5-6x brže uz poštivanje RPM limitera)
+        const BATCH_SIZE = 6
+        for (let i = 0; i < leadsToProcess.length; i += BATCH_SIZE) {
           if (req.signal.aborted) {
             cancelled = true
             break
           }
+          const chunk = leadsToProcess.slice(i, i + BATCH_SIZE)
+          const firstLead = chunk[0]
           try {
-            const aiRes = await generatePersonalizedEmail(lead, settings, '', {
+            const batchResults = await generatePersonalizedEmailsBatch(chunk, settings, {
               signal: req.signal,
               onRateLimitStatus: (evt) => {
                 if (
@@ -97,8 +100,8 @@ export async function POST(req: NextRequest) {
                     sent: generated,
                     failed,
                     skipped: 0,
-                    currentName: lead.name,
-                    currentEmail: lead.email || '',
+                    currentName: `${firstLead.name} (+${Math.max(0, chunk.length - 1)})`,
+                    currentEmail: firstLead.email || '',
                     pausedReason: evt.message,
                   })
                 } else if (evt.phase === 'running') {
@@ -110,54 +113,64 @@ export async function POST(req: NextRequest) {
                     sent: generated,
                     failed,
                     skipped: 0,
-                    currentName: lead.name,
-                    currentEmail: lead.email || '',
+                    currentName: `${firstLead.name} (+${Math.max(0, chunk.length - 1)})`,
+                    currentEmail: firstLead.email || '',
                     pausedReason: null,
                   })
                 }
               },
             })
-            updateLead(lead.id!, {
-              email_subject: aiRes.subject,
-              email_body: aiRes.body,
-              ai_personalization_note: aiRes.personalization_note,
-              activity_summary: aiRes.concise_activity || lead.activity_summary,
-              status: 'draft_ready',
-            })
-            generated++
-            processed++
-            emit?.({
-              type: 'progress',
-              total,
-              processed,
-              prepared: generated,
-              sent: generated,
-              failed,
-              skipped: 0,
-              currentName: lead.name,
-              currentEmail: lead.email || '',
-              pausedReason: null,
-            })
+
+            const resultMap = new Map(batchResults.map((r) => [r.leadId, r]))
+            for (const lead of chunk) {
+              const resItem = resultMap.get(Number(lead.id))
+              if (resItem) {
+                updateLead(lead.id!, {
+                  email_subject: resItem.subject,
+                  email_body: resItem.body,
+                  ai_personalization_note: resItem.personalization_note,
+                  status: 'draft_ready',
+                })
+                generated++
+              } else {
+                failed++
+              }
+              processed++
+              emit?.({
+                type: 'progress',
+                total,
+                processed,
+                prepared: generated,
+                sent: generated,
+                failed,
+                skipped: 0,
+                currentName: lead.name,
+                currentEmail: lead.email || '',
+                pausedReason: null,
+              })
+            }
           } catch (err: any) {
             if (err?.name === 'AbortError' || req.signal.aborted) {
               cancelled = true
               break
             }
-            failed++
-            processed++
-            emit?.({
-              type: 'progress',
-              total,
-              processed,
-              prepared: generated,
-              sent: generated,
-              failed,
-              skipped: 0,
-              currentName: lead.name,
-              currentEmail: lead.email || '',
-              pausedReason: null,
-              lastError: `${lead.name}: ${err?.message || 'Greška'}`,
-            })
+            for (const lead of chunk) {
+              failed++
+              processed++
+              emit?.({
+                type: 'progress',
+                total,
+                processed,
+                prepared: generated,
+                sent: generated,
+                failed,
+                skipped: 0,
+                currentName: lead.name,
+                currentEmail: lead.email || '',
+                pausedReason: null,
+                lastError: `${lead.name}: ${err?.message || 'Greška'}`,
+              })
+            }
           }
         }
       }

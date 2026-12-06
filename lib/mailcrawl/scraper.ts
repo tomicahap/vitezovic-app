@@ -4,7 +4,8 @@ import type { Lead } from './types'
 import { serperSearchOrganic, serperSearchPlaces, type SerperSearchResult } from './serper'
 import { tavilySearch } from './tavily'
 import { firecrawlScrapePage } from './firecrawl'
-import { hasValidMailDomain } from './mx-check'
+import { hasValidMailDomain, isValidEmailSyntax } from './mx-check'
+import { isFreemailDomain } from './scoring'
 import { cleanScrapedContextForAi } from './ai-guardrails'
 import { CompanyStorage } from '@/src/services/scrapers/companyStorage'
 
@@ -109,16 +110,54 @@ export function decodeCfEmail(encodedString: string): string {
 
 const IGNORED_EMAIL_DOMAINS = [
   'example.com', 'domain.com', 'yourdomain.com', 'email.com', 'sentry.io',
-  'wixpress.com', 'w3.org', 'schema.org', 'google.com', 'facebook.com',
+  'wixpress.com', 'wix.com', 'squarespace.com', 'shopify.com', 'webflow.io',
+  'cloudflare.com', 'cookiebot.com', 'brevo.com', 'mailchimp.com', 'hubspot.com',
+  'primjer.hr', 'domena.hr', 'test.hr', 'test.com', 'mysite.com',
+  'google-analytics.com', 'googletagmanager.com',
+  'w3.org', 'schema.org', 'google.com', 'facebook.com',
   'wordpress.org', 'gravatar.com', 'godaddy.com', 'fininfo.hr', 'el-koncept.hr',
   'companywall.hr', 'zutestranice.hr', 'mojkvart.hr', 'tvrtke.hr',
   'sudreg.pravosudje.hr', 'narodne-novine.nn.hr', 'hgk.hr', 'hok.hr', 'fina.hr',
   'poslovna.hr', 'boniteti.hr', 'bisnode.hr', 'mojadjelatnost.hr', 'croatia.biz',
 ]
 
+const IGNORED_EMAIL_PREFIXES = new Set([
+  'gdpr', 'dpo', 'privacy', 'abuse', 'postmaster', 'hostmaster', 'mailer-daemon',
+  'noreply', 'no-reply', 'donotreply', 'do-not-reply', 'webmaster',
+  'karijere', 'posao', 'zaposlenje', 'hr', 'rezervacije', 'booking',
+  'reklamacije', 'narudzbe', 'order', 'orders', 'support', 'helpdesk',
+  'billing', 'racunovodstvo', 'fakture', 'newsletter', 'unsubscribe',
+])
+
 const IGNORED_EMAIL_EXTENSIONS = [
   '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js', '.woff', '.woff2', '.ttf', '.pdf',
 ]
+
+export function rankEmailsForSite(candidates: string[], siteHostname?: string): string[] {
+  const cleanSiteHost = String(siteHostname || '').trim().toLowerCase().replace(/^www\./, '')
+  const unique = Array.from(new Set(candidates.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)))
+  return unique.sort((a, b) => {
+    const score = (e: string) => {
+      let s = 0
+      const [local, domain] = e.split('@')
+      if (!local || !domain) return -100
+      if (cleanSiteHost && !isFreemailDomain(domain)) {
+        if (domain === cleanSiteHost || domain.endsWith(`.${cleanSiteHost}`) || cleanSiteHost.endsWith(`.${domain}`)) {
+          s += 25
+        } else {
+          // Strana poslovna domena na tuđem webu (često web-agencija u footeru)
+          s -= 12
+        }
+      }
+      if (isFreemailDomain(domain)) s -= 5
+      if (domain.endsWith('.hr')) s += 4
+      if (/^(uprava|direktor|predsjednik|tajnik|ured|office|kontakt|info)$/i.test(local)) s += 8
+      if (/^(prodaja|sales|marketing|admin)$/i.test(local)) s -= 4
+      return s
+    }
+    return score(b) - score(a)
+  })
+}
 
 export function extractEmailsFromHtml(html: string, $?: cheerio.CheerioAPI | null): string[] {
   if (!html) return []
@@ -154,32 +193,25 @@ export function extractEmailsFromHtml(html: string, $?: cheerio.CheerioAPI | nul
 
   const validEmails: string[] = []
   for (const email of found) {
-    if (email.length > 75 || email.length < 6) continue
-    if (IGNORED_EMAIL_EXTENSIONS.some((ext) => email.endsWith(ext))) continue
-    const domain = email.split('@')[1] || ''
-    if (!domain || !domain.includes('.')) continue
+    const syntax = isValidEmailSyntax(email)
+    if (!syntax.valid) continue
+    const normalized = syntax.normalized
+    if (normalized.length > 75 || normalized.length < 6) continue
+    if (IGNORED_EMAIL_EXTENSIONS.some((ext) => normalized.endsWith(ext))) continue
+    const [local = '', domain = ''] = normalized.split('@')
+    if (!local || !domain || !domain.includes('.')) continue
+    if (IGNORED_EMAIL_PREFIXES.has(local)) continue
     if (
       IGNORED_EMAIL_DOMAINS.some((d) => domain === d || domain.endsWith('.' + d)) ||
       domain.includes('companywall.')
     ) {
       continue
     }
-    if (/^\d+@/.test(email)) continue
-    validEmails.push(email)
+    if (/^\d+$/.test(local)) continue
+    validEmails.push(normalized)
   }
 
-  validEmails.sort((a, b) => {
-    const score = (e: string) => {
-      let s = 0
-      if (e.endsWith('.hr')) s += 5
-      if (/^(uprava|direktor|ured|kontakt|info|office|tajnik|predsjednik)@/i.test(e)) s += 3
-      if (/^(gdpr|dpo|reklamacije|webmaster|admin|no-reply|noreply)@/i.test(e)) s -= 10
-      return s
-    }
-    return score(b) - score(a)
-  })
-
-  return validEmails
+  return rankEmailsForSite(validEmails)
 }
 
 export function extractOib(text: string): string {
@@ -206,13 +238,25 @@ function toTitleCaseCroatian(str: string): string {
 export function extractContactPerson(text: string): { person: string; role: string } {
   if (!text) return { person: '', role: '' }
 
+  const stopCities = ['Zagreb', 'Split', 'Rijeka', 'Osijek', 'Zadar', 'Pula', 'Varaždin', 'Hrvatska', 'Obrt']
+  const stopWords = [
+    'Opći', 'Uvjeti', 'Pravila', 'Privatnosti', 'Zaštita', 'Podataka', 'Radno', 'Vrijeme',
+    'Hrvatska', 'Zagreb', 'Split', 'Rijeka', 'Osijek', 'Društvo', 'Udruga', 'Obrt',
+    'Ime', 'Prezime', 'Vaše', 'Tvrtke', 'Je', 'Naziv', 'Adresa', 'Poruka', 'Kontakt',
+    'Osoba', 'Podaci', 'Uprava', 'Telefon', 'Mobitel', 'Pošalji', 'Upit', 'Korisnik',
+    'Odgovorna', 'Ovlaštena', 'Zastupanje', 'Direktor', 'Vlasnik', 'Predsjednik',
+    'Pravo', 'Obrta', 'Ima', 'Može', 'Sva', 'Naš', 'Tim', 'Osobni', 'Kolačići', 'Web', 'Mail',
+  ]
+
+  // Namjerno BEZ /i zastavice — hvata ISKLJUČIVO pisanje velikim slovima (npr. VL. IVAN HORVAT)
   const upperCraftMatch = text.match(
-    /\b(?:VL\.|VLASNIK(?:\s+OBRTA)?)[\s:,-]+([A-ZČĆŽŠĐ]{2,18}\s+[A-ZČĆŽŠĐ]{2,18})(?:\s+[A-ZČĆŽŠĐ]+|\b)/i
+    /\b(?:VL\.|VLASNIK(?:\s+OBRTA)?)[\s:,-]+([A-ZČĆŽŠĐ]{2,18}\s+[A-ZČĆŽŠĐ]{2,18})(?:\s+[A-ZČĆŽŠĐ]+|\b)/
   )
   if (upperCraftMatch && upperCraftMatch[1]) {
     const candidate = toTitleCaseCroatian(upperCraftMatch[1].trim())
-    const stopCities = ['Zagreb', 'Split', 'Rijeka', 'Osijek', 'Zadar', 'Pula', 'Varaždin', 'Hrvatska', 'Obrt']
-    const parts = candidate.split(/\s+/).filter((w) => !stopCities.includes(w))
+    const parts = candidate
+      .split(/\s+/)
+      .filter((w) => !stopCities.includes(w) && !stopWords.some((sw) => sw.toLowerCase() === w.toLowerCase()))
     if (parts.length >= 2) {
       return { person: parts.slice(0, 2).join(' '), role: 'Vlasnik obrta' }
     }
@@ -235,14 +279,6 @@ export function extractContactPerson(text: string): { person: string; role: stri
       role: 'Kontakt osoba',
       regex: /\b(?:kontakt\s+osoba|voditelj(?:ica)?)[\s:,-]+([A-ZČĆŽŠĐ][a-zčćžšđ]+\s+[A-ZČĆŽŠĐ][a-zčćžšđ]+(?:\s+[A-ZČĆŽŠĐ][a-zčćžšđ]+)?)/i,
     },
-  ]
-
-  const stopWords = [
-    'Opći', 'Uvjeti', 'Pravila', 'Privatnosti', 'Zaštita', 'Podataka', 'Radno', 'Vrijeme',
-    'Hrvatska', 'Zagreb', 'Split', 'Rijeka', 'Osijek', 'Društvo', 'Udruga', 'Obrt',
-    'Ime', 'Prezime', 'Vaše', 'Tvrtke', 'Je', 'Naziv', 'Adresa', 'Poruka', 'Kontakt',
-    'Osoba', 'Podaci', 'Uprava', 'Telefon', 'Mobitel', 'Pošalji', 'Upit', 'Korisnik',
-    'Odgovorna', 'Ovlaštena', 'Zastupanje', 'Direktor', 'Vlasnik', 'Predsjednik',
   ]
 
   for (const p of patterns) {
@@ -392,12 +428,18 @@ export function cleanCompanyName(rawTitle: string): string {
   return title
 }
 
-async function pickBestValidEmail(candidates: string[]): Promise<{ primary: string; validList: string[] }> {
-  const validList: string[] = []
-  for (const email of candidates) {
-    const ok = await hasValidMailDomain(email)
-    if (ok) validList.push(email)
-  }
+async function pickBestValidEmail(
+  candidates: string[],
+  siteHostname?: string
+): Promise<{ primary: string; validList: string[] }> {
+  const ranked = rankEmailsForSite(candidates, siteHostname)
+  const checks = await Promise.all(
+    ranked.map(async (email) => ({
+      email,
+      ok: (await hasValidMailDomain(email)) && isValidEmailSyntax(email).valid,
+    }))
+  )
+  const validList = checks.filter((c) => c.ok).map((c) => c.email)
   return {
     primary: validList[0] || '',
     validList,
@@ -500,15 +542,30 @@ export async function crawlCompanyWebsite(
   if (homeHtml) {
     homeText = collectFromHtml(homeHtml, true)
     const homeContact = extractContactPerson(`${rawTitle} ${homeText.slice(0, 5000)}`)
+    const siteHostNoWww = baseUrlObj.hostname.toLowerCase().replace(/^www\./, '')
+    const hasOnDomainEmail = Array.from(allEmails).some((em) => {
+      const dom = em.split('@')[1] || ''
+      return dom === siteHostNoWww || dom.endsWith(`.${siteHostNoWww}`)
+    })
 
-    // Rani izlaz ako naslovnica već ima e-mail + kontakt osobu (ili dovoljno konteksta)
+    // Uvijek posjeti prioritetne podstranice (/kontakt, /o-nama, /impressum) ako nedostaje on-domain e-mail, kontakt osoba ili opis djelatnosti
     const shouldFetchSubpages =
       !externalSignal?.aborted &&
       subUrlsToVisit.size > 0 &&
-      (allEmails.size === 0 || (!homeContact.person && paragraphs.length < 2))
+      (!hasOnDomainEmail || !homeContact.person || paragraphs.length < 2)
 
     if (shouldFetchSubpages) {
-      const subUrlArray = Array.from(subUrlsToVisit).slice(0, 3)
+      const priorityScore = (u: string) => {
+        const low = u.toLowerCase()
+        if (/\/kontakt|\/contact/.test(low)) return 10
+        if (/\/o-nama|\/onama|\/about/.test(low)) return 8
+        if (/\/impressum|\/impresum/.test(low)) return 7
+        if (/\/uprava|\/tim/.test(low)) return 6
+        return 1
+      }
+      const subUrlArray = Array.from(subUrlsToVisit)
+        .sort((a, b) => priorityScore(b) - priorityScore(a))
+        .slice(0, 3)
       const subResults = await Promise.allSettled(
         subUrlArray.map((subUrl) => fetchHtml(subUrl, 4500, externalSignal))
       )
@@ -574,7 +631,7 @@ export async function crawlCompanyWebsite(
     allEmails.add(hints.email.trim().toLowerCase())
   }
   const emailCandidates = Array.from(allEmails)
-  const { primary: primaryEmail, validList } = await pickBestValidEmail(emailCandidates)
+  const { primary: primaryEmail, validList } = await pickBestValidEmail(emailCandidates, baseUrlObj.hostname)
 
   const oib = hints.oib || extractOib(combinedText)
   const phone = hints.phone || extractPhone(combinedText)
@@ -847,11 +904,13 @@ async function processDirectoryEntry(
     if (!city) city = extractCity(bodyTxt, '')
 
     $d('a[href^="http"]').each((_, el) => {
-      const href = $d(el).attr('href') || ''
-      if (href && !isDirectoryOrNonCompanyUrl(href)) {
-        officialWebFromDir = href
-        return false
+      const href = ($d(el).attr('href') || '').trim()
+      if (!href || isDirectoryOrNonCompanyUrl(href)) return
+      if (/\b(?:maps\.|cookie|privacy|gdpr|twitter\.com|x\.com|tiktok\.com|gov\.hr|fina\.hr|w3\.org|wordpress\.org|apple\.com|play\.google\.com)/i.test(href)) {
+        return
       }
+      officialWebFromDir = href
+      return false
     })
   }
 

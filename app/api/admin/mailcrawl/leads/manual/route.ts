@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCampaignSettings, insertLead, updateLead, insertManualDonation } from '@/lib/mailcrawl/db'
 import { generatePersonalizedEmail } from '@/lib/mailcrawl/ai'
+import { hasValidMailDomain, isValidEmailSyntax } from '@/lib/mailcrawl/mx-check'
 import { requireMailcrawlAdmin } from '@/lib/mailcrawl/auth'
 import { DatabaseService } from '@/lib/database'
 
@@ -76,8 +77,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Naziv subjekta i e-mail adresa su obavezni.' }, { status: 400 })
     }
 
+    const syntaxCheck = isValidEmailSyntax(String(data.email))
+    if (!syntaxCheck.valid) {
+      return NextResponse.json(
+        { ok: false, error: syntaxCheck.reason || 'Unesena e-mail adresa nije ispravnog formata.' },
+        { status: 400 }
+      )
+    }
+    const mxOk = await hasValidMailDomain(syntaxCheck.normalized)
+    if (!mxOk) {
+      return NextResponse.json(
+        { ok: false, error: `Domena adrese ${syntaxCheck.normalized} nema valjani mail poslužitelj (MX/A zapis nije pronađen).` },
+        { status: 400 }
+      )
+    }
+
     const insertRes = insertLead({
       ...data,
+      email: syntaxCheck.normalized,
       source: 'Ručni unos'
     })
 

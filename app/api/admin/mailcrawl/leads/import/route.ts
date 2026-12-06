@@ -8,6 +8,7 @@ import {
 } from '@/lib/mailcrawl/db'
 import { crawlCompanyWebsite, runWithConcurrency } from '@/lib/mailcrawl/scraper'
 import { buildSmartFallbackEmail } from '@/lib/mailcrawl/ai'
+import { hasValidMailDomain, isValidEmailSyntax } from '@/lib/mailcrawl/mx-check'
 import { DatabaseService } from '@/lib/database'
 
 export const runtime = 'nodejs'
@@ -71,13 +72,40 @@ export async function POST(req: NextRequest) {
       }
 
       if (email && email.includes('@')) {
-        preparedRows.push(r)
+        const syntax = isValidEmailSyntax(email)
+        if (!syntax.valid) {
+          skippedNoEmail++
+          continue
+        }
+        tracker.markKnown({ name, email: syntax.normalized, domain: website, oib })
+        preparedRows.push({ ...r, email: syntax.normalized })
       } else if (crawlMissingEmails && website) {
+        tracker.markKnown({ name, domain: website, oib })
         rowsNeedingCrawl.push(r)
       } else {
         skippedNoEmail++
       }
     }
+
+    // Paralelna DNS MX/A provjera za uvezene adrese prije upisa u bazu
+    const mxCheckedRows: ImportLeadRow[] = []
+    if (preparedRows.length > 0) {
+      await runWithConcurrency(
+        preparedRows,
+        10,
+        async (row) => {
+          const ok = await hasValidMailDomain(String(row.email || ''))
+          if (ok) {
+            mxCheckedRows.push(row)
+          } else {
+            skippedNoEmail++
+          }
+        },
+        req.signal
+      )
+    }
+    preparedRows.length = 0
+    preparedRows.push(...mxCheckedRows)
 
     // 2. Paralelno izvlačenje e-mailova s web stranica za retke bez e-maila
     if (rowsNeedingCrawl.length > 0) {

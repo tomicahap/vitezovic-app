@@ -207,10 +207,13 @@ export async function generateUniqueSearchTerms(options: {
         .map((h) => `"${h.query}${h.city ? ` (${h.city})` : ''}"`)
         .join(', ')
 
-      const prompt = `Uloga: Stručnjak za istraživanje hrvatskog tržišta i fundraising za Hrvatsko rodoslovno društvo Pavao Ritter Vitezović.
-Društvo prikuplja donacije za specijalizirani knjižni skener za digitalizaciju povijesne arhivske građe i rodoslova.
+      const goalContext = (settings.campaign_goal || '').trim() ||
+        'Društvo prikuplja donacije za nabavu profesionalnih skenera i opreme za digitalizaciju starih matičnih knjiga i rodoslovlja.'
 
-Zadatak: Generiraj točno ${targetCount} SPECIFIČNIH I RAZNOLIKIH novih pojmova za pretraživanje hrvatskih tvrtki, obrta i udruga.
+      const prompt = `Uloga: Stručnjak za istraživanje hrvatskog tržišta i fundraising za Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”.
+Svrha aktivne kampanje: ${goalContext}
+
+Zadatak: Generiraj točno ${targetCount} SPECIFIČNIH I RAZNOLIKIH novih pojmova za pretraživanje hrvatskih profitabilnih tvrtki i obrta (izbjegavaj neprofitne udruge koje same traže donacije).
 
 STRIKTNO PRAVILO BEZ PREKLAPANJA:
 Sljedeći nedavni pojmovi su VEĆ ISKORIŠTENI i NIKAKO ih ne smiješ ponavljati:

@@ -37,6 +37,10 @@ export interface Lead {
   thank_you_body?: string
   is_invalid_email?: number
   invalid_reason?: string
+  quality_score?: number
+  quality_tier?: 'A' | 'B' | 'C' | string
+  is_hrd_member?: number
+  campaign_tag?: string
   error_message?: string
   created_at?: string
   updated_at?: string
@@ -57,12 +61,19 @@ export interface SentRegistryItem {
   body?: string
   sent_at?: string
   sent_at_iso?: string
+  last_sent_at_iso?: string
+  followup_stage?: number
+  delivery_status?: 'sent' | 'bounced' | 'opted_out' | 'replied' | 'donated' | string
   send_count?: number
   sent_history?: string // JSON array: [{ sent_at: string, sent_at_iso?: string, recipient?: string, subject?: string }] or string[]
   donated_at?: string
   donated_amount?: string
   donor_name?: string
   donation_note?: string
+  payment_method?: string
+  receipt_issued?: number
+  public_ack_consent?: number
+  campaign_tag?: string
   thank_you_sent_at?: string
   thank_you_sent_to?: string
   thank_you_count?: number
@@ -122,6 +133,19 @@ export interface CampaignSettings {
   quota_firecrawl_total_limit?: string
   quota_firecrawl_offset?: string
   quota_firecrawl_live_cache?: string
+  campaign_target_eur?: string
+  campaign_unit_impact?: string
+  campaign_url?: string
+  hub3_open_amount?: string
+  include_sepa_qr?: string
+  include_tax_deduction_note?: string
+  include_public_ack_offer?: string
+  sender_person_name?: string
+  sender_person_role?: string
+  resend_cooldown_days?: string
+  resend_max_count?: string
+  enforce_daily_limit?: string
+  public_base_url?: string
 }
 
 export type ApiQuotaProviderKey = 'gemini' | 'serper' | 'tavily' | 'firecrawl'
@@ -206,4 +230,8 @@ export interface PreflightSummary {
   skippedMissingEmail: number
   skippedMissingDraft: number
   skippedInvalidOrRejected: number
+  skippedCooldown?: number
+  skippedMaxResends?: number
+  skippedHrdMember?: number
+  dailyLimitRemaining?: number
 }

@@ -4,7 +4,8 @@ import path from 'path'
 import fs from 'fs'
 import type { Lead, SentRegistryItem, CampaignSettings, OptOutItem } from './types'
 import { getMailcrawlDbPath as resolveCentralMailcrawlDbPath } from '@/lib/db-path'
-import { getDoNotContactEmailSet } from '@/lib/do-not-contact'
+import { getDoNotContactEmailSet, getActiveMemberEmailSet } from '@/lib/do-not-contact'
+import { computeLeadQuality } from './scoring'
 
 export function getMailcrawlDbPath(): string {
   if (process.env.MAILCRAWL_DATABASE_PATH) {
@@ -218,9 +219,22 @@ try {
     if (!colNames.includes('member_id')) {
       db.prepare('ALTER TABLE leads ADD COLUMN member_id INTEGER DEFAULT NULL').run()
     }
+    if (!colNames.includes('quality_score')) {
+      db.prepare('ALTER TABLE leads ADD COLUMN quality_score INTEGER DEFAULT 0').run()
+    }
+    if (!colNames.includes('quality_tier')) {
+      db.prepare("ALTER TABLE leads ADD COLUMN quality_tier TEXT DEFAULT 'B'").run()
+    }
+    if (!colNames.includes('is_hrd_member')) {
+      db.prepare('ALTER TABLE leads ADD COLUMN is_hrd_member INTEGER DEFAULT 0').run()
+    }
+    if (!colNames.includes('campaign_tag')) {
+      db.prepare("ALTER TABLE leads ADD COLUMN campaign_tag TEXT DEFAULT ''").run()
+    }
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_leads_name_norm ON leads(name_norm)')
   db.exec('CREATE INDEX IF NOT EXISTS idx_leads_member_id ON leads(member_id)')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_leads_quality_tier ON leads(quality_tier)')
 
   const sentCols = db.pragma('table_info(sent_registry)') as any[]
   if (Array.isArray(sentCols)) {
@@ -282,13 +296,39 @@ try {
     if (!sentColNames.includes('member_id')) {
       db.prepare('ALTER TABLE sent_registry ADD COLUMN member_id INTEGER DEFAULT NULL').run()
     }
+    if (!sentColNames.includes('followup_stage')) {
+      db.prepare('ALTER TABLE sent_registry ADD COLUMN followup_stage INTEGER DEFAULT 0').run()
+    }
+    if (!sentColNames.includes('last_sent_at_iso')) {
+      db.prepare("ALTER TABLE sent_registry ADD COLUMN last_sent_at_iso TEXT DEFAULT ''").run()
+    }
+    if (!sentColNames.includes('delivery_status')) {
+      db.prepare("ALTER TABLE sent_registry ADD COLUMN delivery_status TEXT DEFAULT 'sent'").run()
+    }
+    if (!sentColNames.includes('payment_method')) {
+      db.prepare("ALTER TABLE sent_registry ADD COLUMN payment_method TEXT DEFAULT ''").run()
+    }
+    if (!sentColNames.includes('receipt_issued')) {
+      db.prepare('ALTER TABLE sent_registry ADD COLUMN receipt_issued INTEGER DEFAULT 0').run()
+    }
+    if (!sentColNames.includes('public_ack_consent')) {
+      db.prepare('ALTER TABLE sent_registry ADD COLUMN public_ack_consent INTEGER DEFAULT 0').run()
+    }
+    if (!sentColNames.includes('campaign_tag')) {
+      db.prepare("ALTER TABLE sent_registry ADD COLUMN campaign_tag TEXT DEFAULT ''").run()
+    }
   }
 
   // Populate recipient_email in sent_registry if empty
   db.prepare("UPDATE sent_registry SET recipient_email = email_norm WHERE recipient_email = '' OR recipient_email IS NULL").run()
   // Ensure send_count is at least 1
   db.prepare("UPDATE sent_registry SET send_count = 1 WHERE send_count = 0 OR send_count IS NULL").run()
+  // Backfill last_sent_at_iso & delivery_status
+  db.prepare("UPDATE sent_registry SET last_sent_at_iso = sent_at_iso WHERE (last_sent_at_iso = '' OR last_sent_at_iso IS NULL) AND sent_at_iso != ''").run()
+  db.prepare("UPDATE sent_registry SET delivery_status = 'donated' WHERE status = 'donor' AND (delivery_status = '' OR delivery_status = 'sent' OR delivery_status IS NULL)").run()
+  db.prepare("UPDATE sent_registry SET delivery_status = 'bounced' WHERE is_invalid_email = 1 AND (delivery_status = '' OR delivery_status = 'sent' OR delivery_status IS NULL)").run()
   db.exec('CREATE INDEX IF NOT EXISTS idx_sent_registry_sent_at_iso ON sent_registry(sent_at_iso)')
+  db.exec('CREATE INDEX IF NOT EXISTS idx_sent_registry_delivery_status ON sent_registry(delivery_status)')
 
   // Backfill name_norm for existing leads
   const missingNameNorm = db.prepare("SELECT id, name FROM leads WHERE name_norm = '' OR name_norm IS NULL").all() as Array<{ id: number; name: string }>
@@ -306,6 +346,24 @@ try {
     })
     tx(missingNameNorm)
   }
+
+  // Backfill quality_score, quality_tier and is_hrd_member for existing leads where quality_score is 0
+  try {
+    const unscored = db.prepare('SELECT * FROM leads WHERE quality_score = 0 OR quality_score IS NULL').all() as Lead[]
+    if (unscored.length > 0) {
+      const memberEmails = getActiveMemberEmailSet()
+      const updQuality = db.prepare('UPDATE leads SET quality_score = ?, quality_tier = ?, is_hrd_member = ? WHERE id = ?')
+      const txQ = db.transaction((rows: Lead[]) => {
+        for (const r of rows) {
+          const emailN = String(r.email_norm || r.email || '').trim().toLowerCase()
+          const isMember = emailN && memberEmails.has(emailN) ? 1 : 0
+          const q = computeLeadQuality({ ...r, is_hrd_member: isMember })
+          updQuality.run(q.score, q.tier, isMember, r.id)
+        }
+      })
+      txQ(unscored)
+    }
+  } catch {}
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS api_usage_logs (
@@ -327,7 +385,7 @@ try {
 } catch (e) {}
 
 export const defaultCampaignSettings: CampaignSettings = {
-  org_name: 'Hrvatsko rodoslovno društvo “Pavao Ritter Vitezović”',
+  org_name: 'Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”',
   org_street: 'Trg Marka Marulića 21',
   org_city: '10000 Zagreb',
   org_oib: '17328479414',
@@ -339,17 +397,17 @@ export const defaultCampaignSettings: CampaignSettings = {
   suggested_amount_eur: '50.00',
   include_hub3_barcode: 'true',
   campaign_goal: 'Prikupljamo sredstva za nabavu profesionalnih skenera i računala kako bismo digitalizirali istražena rodoslovlja, stare matične knjige i obiteljsku baštinu te ih trajno sačuvali od zaborava za buduće generacije.',
-  sender_name: 'Hrvatsko rodoslovno društvo “Pavao Ritter Vitezović”',
+  sender_name: 'Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”',
   sender_email: 'rodoslovlje@rodoslovlje.hr',
-  email_signature: `Hrvatsko rodoslovno društvo “Pavao Ritter Vitezović”
+  email_signature: `Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”
 (LOGO)
 OIB: 17328479414
 IBAN: HR6523600001102892498
 
-📍 Trg Marka Marulića 21, 10000 Zagreb
-📧 rodoslovlje@rodoslovlje.hr
-🌐 www.rodoslovlje.hr
-🔗 https://www.facebook.com/groups/rodoslovlje`,
+Trg Marka Marulića 21, 10000 Zagreb
+E-pošta: rodoslovlje@rodoslovlje.hr
+Web: www.rodoslovlje.hr
+https://www.facebook.com/groups/rodoslovlje`,
   gemini_api_key: '',
   gemini_model: 'gemini-flash-latest',
   serper_api_key: '',
@@ -373,6 +431,19 @@ IBAN: HR6523600001102892498
   quota_firecrawl_total_limit: '500',
   quota_firecrawl_offset: '0',
   quota_firecrawl_live_cache: '',
+  campaign_target_eur: '5000',
+  campaign_unit_impact: 'Već donacija od 50 EUR omogućuje trajnu digitalizaciju oko 200 stranica starih matičnih knjiga.',
+  campaign_url: 'https://www.rodoslovlje.hr',
+  hub3_open_amount: 'true',
+  include_sepa_qr: 'true',
+  include_tax_deduction_note: 'true',
+  include_public_ack_offer: 'true',
+  sender_person_name: '',
+  sender_person_role: '',
+  resend_cooldown_days: '10',
+  resend_max_count: '2',
+  enforce_daily_limit: 'true',
+  public_base_url: '',
 }
 
 const insertSettingStmt = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)')
@@ -464,8 +535,16 @@ export function normalizeName(name?: string): string {
 const SOCIAL_DIRECTORY_DOMAINS = [
   'facebook.com', 'instagram.com', 'linkedin.com', 'fininfo.hr', 'companywall.hr',
   'zutestranice.hr', 'mojkvart.hr', 'tvrtke.hr', 'emajstor.hr', 'croatia.biz',
-  'poslovna.hr', 'mojadjelatnost.hr', 'njuskalo.hr', 'poslovni.hr'
+  'poslovna.hr', 'mojadjelatnost.hr', 'njuskalo.hr', 'poslovni.hr',
+  'wixsite.com', 'wordpress.com', 'blogspot.com', 'webnode.hr', 'webnode.page',
+  'sites.google.com', 'linktr.ee', 'webflow.io', 'google.com',
+  'gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com',
+  't-com.hr', 'net.hr', 'iskon.hr', 'vip.hr', 'optinet.hr', 'a1.hr', 'ht.hr',
 ]
+
+export function getActiveHrdMemberEmailSet(): Set<string> {
+  return getActiveMemberEmailSet()
+}
 
 export function listOptOuts(): OptOutItem[] {
   try {
@@ -535,16 +614,52 @@ export function addOptOut({
     throw new Error('Unesite barem e-mail adresu, domenu ili OIB za dodavanje na listu odjava.')
   }
 
-  const existing = (emailNorm
-    ? db.prepare("SELECT * FROM opt_out_registry WHERE email_norm = ? AND email_norm != ''").get(emailNorm)
-    : null) as OptOutItem | null
+  let existing: OptOutItem | null = null
+  if (emailNorm) {
+    existing = db.prepare("SELECT * FROM opt_out_registry WHERE email_norm = ? AND email_norm != ''").get(emailNorm) as OptOutItem | null
+  }
+  if (!existing && domainNorm && !SOCIAL_DIRECTORY_DOMAINS.some((d) => domainNorm.includes(d))) {
+    existing = db.prepare("SELECT * FROM opt_out_registry WHERE domain_norm = ? AND domain_norm != ''").get(domainNorm) as OptOutItem | null
+  }
+  if (!existing && cleanOib && cleanOib.length === 11) {
+    existing = db.prepare("SELECT * FROM opt_out_registry WHERE oib = ? AND oib != ''").get(cleanOib) as OptOutItem | null
+  }
+
+  const markAffectedAsOptedOut = () => {
+    if (emailNorm) {
+      db.prepare("UPDATE leads SET status = 'rejected', error_message = ? WHERE email_norm = ? AND status NOT IN ('donor')").run(
+        `Ne kontaktirati: ${cleanReason}`,
+        emailNorm
+      )
+      db.prepare("UPDATE sent_registry SET delivery_status = 'opted_out' WHERE email_norm = ? AND status != 'donor'").run(emailNorm)
+    }
+    if (domainNorm && !SOCIAL_DIRECTORY_DOMAINS.some((d) => domainNorm.includes(d))) {
+      db.prepare("UPDATE leads SET status = 'rejected', error_message = ? WHERE domain_norm = ? AND status NOT IN ('donor')").run(
+        `Ne kontaktirati (domena): ${cleanReason}`,
+        domainNorm
+      )
+      db.prepare("UPDATE sent_registry SET delivery_status = 'opted_out' WHERE domain_norm = ? AND status != 'donor'").run(domainNorm)
+    }
+    if (cleanOib && cleanOib.length === 11) {
+      db.prepare("UPDATE leads SET status = 'rejected', error_message = ? WHERE oib = ? AND status NOT IN ('donor')").run(
+        `Ne kontaktirati: ${cleanReason}`,
+        cleanOib
+      )
+      db.prepare("UPDATE sent_registry SET delivery_status = 'opted_out' WHERE oib = ? AND status != 'donor'").run(cleanOib)
+    }
+  }
 
   if (existing) {
-    db.prepare('UPDATE opt_out_registry SET company_name = COALESCE(NULLIF(?, ""), company_name), reason = ? WHERE id = ?').run(
-      cleanName,
-      cleanReason,
-      existing.id
-    )
+    db.prepare(
+      `UPDATE opt_out_registry SET
+        email_norm = COALESCE(NULLIF(?, ''), email_norm),
+        domain_norm = COALESCE(NULLIF(?, ''), domain_norm),
+        oib = COALESCE(NULLIF(?, ''), oib),
+        company_name = COALESCE(NULLIF(?, ''), company_name),
+        reason = ?
+       WHERE id = ?`
+    ).run(emailNorm, domainNorm, cleanOib, cleanName, cleanReason, existing.id)
+    markAffectedAsOptedOut()
     return db.prepare('SELECT * FROM opt_out_registry WHERE id = ?').get(existing.id) as OptOutItem
   }
 
@@ -554,19 +669,7 @@ export function addOptOut({
     )
     .run(emailNorm, domainNorm, cleanOib, cleanName, cleanReason)
 
-  // Odmah označi eventualni podudarajući lead kao odbijen s napomenom
-  if (emailNorm) {
-    db.prepare("UPDATE leads SET status = 'rejected', error_message = ? WHERE email_norm = ? AND status NOT IN ('donor')").run(
-      `Ne kontaktirati: ${cleanReason}`,
-      emailNorm
-    )
-  }
-  if (cleanOib && cleanOib.length === 11) {
-    db.prepare("UPDATE leads SET status = 'rejected', error_message = ? WHERE oib = ? AND status NOT IN ('donor')").run(
-      `Ne kontaktirati: ${cleanReason}`,
-      cleanOib
-    )
-  }
+  markAffectedAsOptedOut()
 
   return db.prepare('SELECT * FROM opt_out_registry WHERE id = ?').get(info.lastInsertRowid) as OptOutItem
 }
@@ -576,7 +679,19 @@ export function removeOptOut(id: number | string): boolean {
   return res.changes > 0
 }
 
-export function checkDuplicate({ email, website, oib, name }: { email?: string; website?: string; oib?: string; name?: string }): {
+export function checkDuplicate({
+  email,
+  website,
+  oib,
+  name,
+  excludeLeadId,
+}: {
+  email?: string
+  website?: string
+  oib?: string
+  name?: string
+  excludeLeadId?: number | string
+}): {
   isDuplicate: boolean
   reason?: string
   existing?: any
@@ -591,8 +706,9 @@ export function checkDuplicate({ email, website, oib, name }: { email?: string; 
   const emailNorm = normalizeEmail(email)
   const domainNorm = normalizeDomain(website)
   const cleanOib = (oib || '').trim()
+  const excludeIdNum = excludeLeadId ? Number(excludeLeadId) : 0
 
-  // 1. Check permanent sent_registry first
+  // 1. Check permanent sent_registry first (by email, OIB, domain, and company name)
   if (emailNorm) {
     const sentByEmail = db.prepare('SELECT * FROM sent_registry WHERE email_norm = ?').get(emailNorm)
     if (sentByEmail) {
@@ -605,22 +721,60 @@ export function checkDuplicate({ email, website, oib, name }: { email?: string; 
       return { isDuplicate: true, reason: `Već poslan mail subjektu s OIB-om ${cleanOib}`, existing: sentByOib, alreadySent: true }
     }
   }
+  if (domainNorm && !SOCIAL_DIRECTORY_DOMAINS.some((d) => domainNorm.includes(d))) {
+    const sentByDomain = db.prepare("SELECT * FROM sent_registry WHERE domain_norm = ? AND domain_norm != ''").get(domainNorm)
+    if (sentByDomain) {
+      return {
+        isDuplicate: true,
+        reason: `Već poslan mail na domenu ${domainNorm} (${(sentByDomain as any).company_name || (sentByDomain as any).email_norm})`,
+        existing: sentByDomain,
+        alreadySent: true,
+      }
+    }
+  }
+  if (name) {
+    const normTarget = normalizeName(name)
+    if (normTarget.length >= 5) {
+      const sentAll = db.prepare("SELECT id, company_name, email_norm, sent_at FROM sent_registry WHERE company_name != ''").all() as any[]
+      const sentMatch = sentAll.find((row) => normalizeName(row.company_name) === normTarget)
+      if (sentMatch) {
+        return {
+          isDuplicate: true,
+          reason: `Već poslan mail subjektu "${sentMatch.company_name}" (${sentMatch.sent_at || ''})`,
+          existing: sentMatch,
+          alreadySent: true,
+        }
+      }
+    }
+  }
 
   // 2. Check leads table
   if (emailNorm) {
-    const leadByEmail = db.prepare("SELECT * FROM leads WHERE email_norm = ? AND email_norm != ''").get(emailNorm)
+    const leadByEmail = db
+      .prepare("SELECT * FROM leads WHERE email_norm = ? AND email_norm != '' AND id != ?")
+      .get(emailNorm, excludeIdNum)
     if (leadByEmail) {
       return { isDuplicate: true, reason: `E-mail ${emailNorm} već postoji u bazi (${(leadByEmail as any).name})`, existing: leadByEmail }
     }
+    const leadByAltEmail = db
+      .prepare("SELECT * FROM leads WHERE all_emails LIKE ? AND id != ? LIMIT 1")
+      .get(`%"${emailNorm}"%`, excludeIdNum)
+    if (leadByAltEmail) {
+      return { isDuplicate: true, reason: `E-mail ${emailNorm} već postoji među adresama subjekta (${(leadByAltEmail as any).name})`, existing: leadByAltEmail }
+    }
   }
   if (cleanOib && cleanOib.length === 11) {
-    const leadByOib = db.prepare("SELECT * FROM leads WHERE oib = ? AND oib != ''").get(cleanOib)
+    const leadByOib = db
+      .prepare("SELECT * FROM leads WHERE oib = ? AND oib != '' AND id != ?")
+      .get(cleanOib, excludeIdNum)
     if (leadByOib) {
       return { isDuplicate: true, reason: `Subjekt s OIB-om ${cleanOib} već postoji u bazi (${(leadByOib as any).name})`, existing: leadByOib }
     }
   }
   if (domainNorm && !SOCIAL_DIRECTORY_DOMAINS.some(d => domainNorm.includes(d))) {
-    const leadByDomain = db.prepare("SELECT * FROM leads WHERE domain_norm = ? AND domain_norm != ''").get(domainNorm)
+    const leadByDomain = db
+      .prepare("SELECT * FROM leads WHERE domain_norm = ? AND domain_norm != '' AND id != ?")
+      .get(domainNorm, excludeIdNum)
     if (leadByDomain) {
       return { isDuplicate: true, reason: `Domena ${domainNorm} već postoji u bazi (${(leadByDomain as any).name})`, existing: leadByDomain }
     }
@@ -629,7 +783,9 @@ export function checkDuplicate({ email, website, oib, name }: { email?: string; 
   if (name) {
     const normTarget = normalizeName(name)
     if (normTarget.length >= 4) {
-      const leadByName = db.prepare("SELECT id, name, city, status, email FROM leads WHERE name_norm = ? LIMIT 1").get(normTarget) as any
+      const leadByName = db
+        .prepare("SELECT id, name, city, status, email FROM leads WHERE name_norm = ? AND id != ? LIMIT 1")
+        .get(normTarget, excludeIdNum) as any
       if (leadByName) {
         return { isDuplicate: true, reason: `Subjekt sličnog naziva "${leadByName.name}" već postoji u bazi`, existing: leadByName }
       }
@@ -661,13 +817,24 @@ export function insertLead(data: Partial<Lead>): {
     return { inserted: false, duplicate: true, reason: dup.reason, existing: dup.existing }
   }
 
+  const memberEmails = getActiveMemberEmailSet()
+  const isHrdMember = emailNorm && memberEmails.has(emailNorm) ? 1 : 0
+  const quality = computeLeadQuality({
+    ...data,
+    name: nameClean,
+    domain_norm: domainNorm,
+    email: data.email,
+    is_hrd_member: isHrdMember,
+  })
+
   const stmt = db.prepare(`
     INSERT INTO leads (
       name, name_norm, entity_type, oib, city, address, website, domain_norm,
       email, email_norm, all_emails, phone, contact_person, contact_role,
       activity_category, activity_summary, raw_scraped_text, source, source_url,
-      email_subject, email_body, ai_personalization_note, status
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      email_subject, email_body, ai_personalization_note, status,
+      quality_score, quality_tier, is_hrd_member, campaign_tag
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `)
 
   const info = stmt.run(
@@ -693,7 +860,11 @@ export function insertLead(data: Partial<Lead>): {
     data.email_subject || '',
     data.email_body || '',
     data.ai_personalization_note || '',
-    data.status || 'new'
+    data.status || 'new',
+    quality.score,
+    quality.tier,
+    isHrdMember,
+    (data.campaign_tag || '').trim()
   )
 
   const created = db.prepare('SELECT * FROM leads WHERE id = ?').get(info.lastInsertRowid) as Lead
@@ -714,6 +885,13 @@ export function updateLead(id: number | string, fields: Partial<Lead>): Lead | n
   if (fields.website !== undefined) {
     updated.domain_norm = normalizeDomain(fields.website)
   }
+
+  const memberEmails = getActiveMemberEmailSet()
+  const emailN = String(updated.email_norm || '').trim().toLowerCase()
+  updated.is_hrd_member = emailN && memberEmails.has(emailN) ? 1 : 0
+  const quality = computeLeadQuality(updated)
+  updated.quality_score = quality.score
+  updated.quality_tier = quality.tier
 
   db.prepare(`
     UPDATE leads SET
@@ -750,6 +928,10 @@ export function updateLead(id: number | string, fields: Partial<Lead>): Lead | n
       thank_you_body = ?,
       send_count = ?,
       sent_history = ?,
+      quality_score = ?,
+      quality_tier = ?,
+      is_hrd_member = ?,
+      campaign_tag = ?,
       error_message = ?,
       updated_at = datetime('now', 'localtime')
     WHERE id = ?
@@ -787,6 +969,10 @@ export function updateLead(id: number | string, fields: Partial<Lead>): Lead | n
     updated.thank_you_body || '',
     Number(updated.send_count) || 0,
     typeof updated.sent_history === 'string' ? updated.sent_history : JSON.stringify(updated.sent_history || []),
+    Number(updated.quality_score) || 0,
+    updated.quality_tier || 'B',
+    Number(updated.is_hrd_member) || 0,
+    updated.campaign_tag || '',
     updated.error_message,
     id
   )
@@ -943,6 +1129,8 @@ export function recordSentMail({
   })
 
   const newCount = (existingSent ? (Number(existingSent.send_count) || 1) + 1 : 1)
+  const followupStage = existingSent ? Math.max(1, Number(existingSent.send_count) || 1) : 0
+  const deliveryStatus = existingSent?.status === 'donor' ? 'donated' : 'sent'
 
   if (existingSent) {
     db.prepare(`
@@ -957,6 +1145,9 @@ export function recordSentMail({
         body = ?,
         sent_at = ?,
         sent_at_iso = ?,
+        last_sent_at_iso = ?,
+        followup_stage = ?,
+        delivery_status = ?,
         send_count = ?,
         sent_history = ?
       WHERE id = ?
@@ -971,6 +1162,9 @@ export function recordSentMail({
       body,
       nowStr,
       nowIso,
+      nowIso,
+      followupStage,
+      deliveryStatus,
       newCount,
       JSON.stringify(history),
       existingSent.id
@@ -979,8 +1173,9 @@ export function recordSentMail({
     db.prepare(`
       INSERT INTO sent_registry (
         lead_id, email_norm, recipient_email, domain_norm, oib, company_name,
-        contact_person, subject, body, sent_at, sent_at_iso, send_count, sent_history, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent')
+        contact_person, subject, body, sent_at, sent_at_iso, last_sent_at_iso,
+        followup_stage, delivery_status, send_count, sent_history, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent')
     `).run(
       leadId || 0,
       emailNorm,
@@ -993,6 +1188,9 @@ export function recordSentMail({
       body,
       nowStr,
       nowIso,
+      nowIso,
+      0,
+      'sent',
       1,
       JSON.stringify(history)
     )
@@ -1032,7 +1230,10 @@ export function recordDonation({
   donorName,
   donatedAmount,
   donatedAt,
-  donationNote
+  donationNote,
+  paymentMethod,
+  receiptIssued,
+  publicAckConsent,
 }: {
   sentId?: number
   leadId?: number
@@ -1040,10 +1241,16 @@ export function recordDonation({
   donatedAmount: string
   donatedAt: string
   donationNote?: string
+  paymentMethod?: string
+  receiptIssued?: boolean | number
+  publicAckConsent?: boolean | number
 }) {
   const cleanAmount = String(donatedAmount || '0').replace(',', '.').trim()
   const cleanDate = donatedAt || new Date().toISOString().split('T')[0]
   const cleanNote = donationNote || 'Uplaćeno prema pozivu za donaciju'
+  const cleanMethod = String(paymentMethod || '').trim() || 'Transakcijski račun / Virman'
+  const receiptVal = receiptIssued ? 1 : 0
+  const ackVal = publicAckConsent ? 1 : 0
 
   let targetLeadId = leadId
   let targetSentId = sentId
@@ -1073,12 +1280,16 @@ export function recordDonation({
     db.prepare(`
       UPDATE sent_registry SET
         status = 'donor',
+        delivery_status = 'donated',
         donor_name = ?,
         donated_amount = ?,
         donated_at = ?,
-        donation_note = ?
+        donation_note = ?,
+        payment_method = COALESCE(NULLIF(?, ''), payment_method),
+        receipt_issued = CASE WHEN ? = 1 THEN 1 ELSE receipt_issued END,
+        public_ack_consent = CASE WHEN ? = 1 THEN 1 ELSE public_ack_consent END
       WHERE id = ?
-    `).run(donorName, cleanAmount, cleanDate, cleanNote, targetSentId)
+    `).run(donorName, cleanAmount, cleanDate, cleanNote, cleanMethod, receiptVal, ackVal, targetSentId)
   }
 
   if (targetLeadId) {
@@ -1091,6 +1302,58 @@ export function recordDonation({
   }
 
   return { ok: true, sentId: targetSentId, leadId: targetLeadId }
+}
+
+export function updateDonationLedgerFields(
+  sentId: number,
+  fields: {
+    donor_name?: string
+    donated_amount?: string
+    donated_at?: string
+    donation_note?: string
+    payment_method?: string
+    receipt_issued?: boolean | number
+    public_ack_consent?: boolean | number
+  }
+) {
+  const existing = db.prepare('SELECT * FROM sent_registry WHERE id = ?').get(sentId) as SentRegistryItem | undefined
+  if (!existing) return null
+
+  const donorName = fields.donor_name !== undefined ? String(fields.donor_name).trim() : (existing.donor_name || existing.company_name || '')
+  const donatedAmount =
+    fields.donated_amount !== undefined
+      ? String(fields.donated_amount).replace(',', '.').trim()
+      : (existing.donated_amount || '')
+  const donatedAt = fields.donated_at !== undefined ? String(fields.donated_at).trim() : (existing.donated_at || '')
+  const donationNote = fields.donation_note !== undefined ? String(fields.donation_note).trim() : (existing.donation_note || '')
+  const paymentMethod = fields.payment_method !== undefined ? String(fields.payment_method).trim() : (existing.payment_method || '')
+  const receiptIssued = fields.receipt_issued !== undefined ? (fields.receipt_issued ? 1 : 0) : Number(existing.receipt_issued || 0)
+  const publicAckConsent =
+    fields.public_ack_consent !== undefined ? (fields.public_ack_consent ? 1 : 0) : Number(existing.public_ack_consent || 0)
+
+  db.prepare(`
+    UPDATE sent_registry SET
+      donor_name = ?,
+      donated_amount = ?,
+      donated_at = ?,
+      donation_note = ?,
+      payment_method = ?,
+      receipt_issued = ?,
+      public_ack_consent = ?
+    WHERE id = ?
+  `).run(donorName, donatedAmount, donatedAt, donationNote, paymentMethod, receiptIssued, publicAckConsent, sentId)
+
+  if (existing.lead_id) {
+    try {
+      updateLead(existing.lead_id, {
+        donated_amount: donatedAmount,
+        donated_at: donatedAt,
+        donation_note: donationNote,
+      })
+    } catch {}
+  }
+
+  return db.prepare('SELECT * FROM sent_registry WHERE id = ?').get(sentId) as SentRegistryItem
 }
 
 /**
@@ -1269,7 +1532,7 @@ export function markSentItemInvalidEmail(id: number, reason?: string) {
 
   db.prepare(`
     UPDATE sent_registry 
-    SET is_invalid_email = 1, invalid_reason = ?, sent_history = ? 
+    SET is_invalid_email = 1, invalid_reason = ?, delivery_status = 'bounced', sent_history = ? 
     WHERE id = ?
   `).run(reason || 'Neispravna / nepostojeća adresa', JSON.stringify(history), id)
 
@@ -1300,6 +1563,17 @@ export function updateSentItemEmail(id: number, newEmail: string) {
     throw new Error('Unesena adresa nije valjana e-mail adresa.')
   }
 
+  const collision = db
+    .prepare('SELECT id, company_name FROM sent_registry WHERE email_norm = ? AND id != ?')
+    .get(clean, id) as { id: number; company_name?: string } | undefined
+  if (collision) {
+    throw new Error(
+      `E-mail adresa ${clean} već je evidentirana u registru poslanih (${collision.company_name || `#${collision.id}`}).`
+    )
+  }
+
+  const newDomain = clean.includes('@') ? clean.split('@')[1] : item.domain_norm
+  const nextDeliveryStatus = item.status === 'donor' ? 'donated' : 'sent'
   const now = new Date().toISOString().replace('T', ' ').substring(0, 19)
   let history: string[] = []
   try {
@@ -1308,10 +1582,16 @@ export function updateSentItemEmail(id: number, newEmail: string) {
   history.push(`${now} - Ažurirana ispravna e-mail adresa: ${clean}`)
 
   db.prepare(`
-    UPDATE sent_registry 
-    SET recipient_email = ?, is_invalid_email = 0, invalid_reason = '', sent_history = ? 
+    UPDATE sent_registry
+    SET email_norm = ?,
+        recipient_email = ?,
+        domain_norm = COALESCE(NULLIF(?, ''), domain_norm),
+        is_invalid_email = 0,
+        invalid_reason = '',
+        delivery_status = ?,
+        sent_history = ?
     WHERE id = ?
-  `).run(clean, JSON.stringify(history), id)
+  `).run(clean, clean, newDomain, nextDeliveryStatus, JSON.stringify(history), id)
 
   if (item.lead_id) {
     db.prepare('UPDATE leads SET email = ?, email_norm = ?, is_invalid_email = 0, invalid_reason = "" WHERE id = ?').run(
@@ -1331,7 +1611,11 @@ export function unmarkSentItemInvalidEmail(id: number) {
   const item = db.prepare('SELECT * FROM sent_registry WHERE id = ?').get(id) as any
   if (!item) return null
 
-  db.prepare('UPDATE sent_registry SET is_invalid_email = 0, invalid_reason = "" WHERE id = ?').run(id)
+  const nextDeliveryStatus = item.status === 'donor' ? 'donated' : 'sent'
+  db.prepare('UPDATE sent_registry SET is_invalid_email = 0, invalid_reason = "", delivery_status = ? WHERE id = ?').run(
+    nextDeliveryStatus,
+    id
+  )
   if (item.lead_id) {
     db.prepare('UPDATE leads SET is_invalid_email = 0, invalid_reason = "" WHERE id = ?').run(item.lead_id)
   }
@@ -1343,6 +1627,13 @@ export function unmarkSentItemInvalidEmail(id: number) {
  */
 export function getDonationPublicStats() {
   try {
+    const settings = getCampaignSettings()
+    const parsedTarget = parseFloat(String(settings.campaign_target_eur || '5000').replace(',', '.'))
+    const targetEur = Number.isFinite(parsedTarget) && parsedTarget > 0 ? parsedTarget : 5000
+    const targetPurpose =
+      (settings.campaign_goal || '').trim() ||
+      'Specijalizirani knjižni skener i oprema za digitalizaciju arhivske građe'
+
     const totalLeads = (db.prepare('SELECT COUNT(*) as c FROM leads').get() as any)?.c || 0
     const sentCount = (db.prepare("SELECT COUNT(*) as c FROM leads WHERE status = 'sent'").get() as any)?.c || 0
     const donorCount = (db.prepare("SELECT COUNT(*) as c FROM leads WHERE status = 'donor'").get() as any)?.c || 0
@@ -1361,8 +1652,8 @@ export function getDonationPublicStats() {
       donorCount,
       totalDonatedEur: Math.round(totalDonatedEur * 100) / 100,
       registrySentTotal,
-      targetEur: 5000,
-      targetPurpose: 'Specijalizirani knjižni skener i oprema za digitalizaciju arhivske građe'
+      targetEur,
+      targetPurpose,
     }
   } catch (e) {
     return {
@@ -1519,12 +1810,13 @@ export function insertManualDonation(data: {
   ].filter(Boolean).join(' | ')
   const entityType = memberId ? 'clan' : (data.entity_type || 'fizicka_osoba')
   const sourceLabel = memberId ? 'member_direct' : 'manual_direct'
+  const cleanMethod = String(data.payment_method || '').trim() || 'Žiro račun / Transakcijski račun'
 
   const stmtLead = db.prepare(`
     INSERT INTO leads (
       member_id, name, oib, entity_type, email, email_norm, phone, website, address, city,
-      source, status, donated_at, donated_amount, donation_note, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'donor', ?, ?, ?, datetime('now', 'localtime'), datetime('now', 'localtime'))
+      source, status, donated_at, donated_amount, donation_note, quality_score, quality_tier, is_hrd_member, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'donor', ?, ?, ?, 100, 'A', ?, datetime('now', 'localtime'), datetime('now', 'localtime'))
   `)
   const resLead = stmtLead.run(
     memberId,
@@ -1540,7 +1832,8 @@ export function insertManualDonation(data: {
     sourceLabel,
     cleanDate,
     cleanAmount,
-    fullNote
+    fullNote,
+    memberId ? 1 : 0
   )
   const leadId = Number(resLead.lastInsertRowid)
 
@@ -1558,8 +1851,8 @@ export function insertManualDonation(data: {
     db.prepare(`
       INSERT INTO sent_registry (
         lead_id, member_id, email_norm, recipient_email, oib, company_name, donor_name,
-        subject, body, sent_at, status, donated_at, donated_amount, donation_note, send_count, sent_history
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'donor', ?, ?, ?, 0, ?)
+        subject, body, sent_at, status, delivery_status, donated_at, donated_amount, donation_note, payment_method, send_count, sent_history
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'donor', 'donated', ?, ?, ?, ?, 0, ?)
     `).run(
       leadId,
       memberId,
@@ -1574,6 +1867,7 @@ export function insertManualDonation(data: {
       cleanDate,
       cleanAmount,
       fullNote,
+      cleanMethod,
       JSON.stringify([
         `${cleanDate} - ${memberId ? 'Donacija člana Društva' : 'Ručno evidentirana direktna donacija'} (${cleanAmount} EUR)`,
       ])

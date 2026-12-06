@@ -1,18 +1,19 @@
 import 'server-only'
-import type { CampaignSettings, Lead } from './types'
+import type { CampaignSettings, Lead, SentRegistryItem } from './types'
 import { recordApiUsage } from './usage'
 import {
   enqueueGeminiRequest,
+  getGeminiRateLimiter,
   type GeminiQueueStatusEvent,
 } from './gemini-rate-limiter'
 import {
   capitalizeRespectfulPronouns,
   normalizeOrganizationName,
   buildGreeting,
+  stripDuplicateGreetingAndSignoff,
 } from './text-helpers'
 import {
   buildGroundedLeadFacts,
-  sanitizeLeadNameForEmail,
   validateAiDraft,
 } from './ai-guardrails'
 
@@ -23,7 +24,79 @@ export interface GeminiCallOptions {
 
 export { capitalizeRespectfulPronouns, normalizeOrganizationName, buildGreeting } from './text-helpers'
 
-export function buildSmartFallbackEmail(lead: Partial<Lead>, _settings?: CampaignSettings): {
+function extractJsonObjectFromText(raw: string): any | null {
+  const cleaned = String(raw || '')
+    .replace(/```json|```/gi, '')
+    .trim()
+  if (!cleaned) return null
+  try {
+    return JSON.parse(cleaned)
+  } catch {
+    const firstBrace = cleaned.indexOf('{')
+    const lastBrace = cleaned.lastIndexOf('}')
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1))
+      } catch {
+        return null
+      }
+    }
+    return null
+  }
+}
+
+function resolveCampaignGoalParagraph(settings?: Partial<CampaignSettings>): string {
+  const goal = String(settings?.campaign_goal || '').trim()
+  const baseGoal =
+    goal ||
+    'Prikupljamo sredstva za nabavu profesionalnih skenera i računala kako bismo digitalizirali istražena rodoslovlja, stare matične knjige i obiteljsku baštinu te ih trajno sačuvali od zaborava za buduće generacije.'
+
+  const impact = String(settings?.campaign_unit_impact || '').trim()
+  const targetRaw = parseFloat(String(settings?.campaign_target_eur || '5000').replace(',', '.'))
+  const targetStr = Number.isFinite(targetRaw) && targetRaw > 0 ? `${Math.round(targetRaw).toLocaleString('hr-HR')} EUR` : ''
+
+  const parts = [`**Svrha donatorske akcije:**\n${baseGoal}`]
+  if (impact) {
+    parts.push(impact)
+  } else if (targetStr) {
+    parts.push(`Ukupni cilj ove akcije je prikupiti ${targetStr} za trajno očuvanje hrvatske pisane baštine.`)
+  }
+  return parts.join(' ')
+}
+
+export function buildClosingDonationSection(settings?: Partial<CampaignSettings>): string {
+  const paragraphs: string[] = []
+
+  paragraphs.push(resolveCampaignGoalParagraph(settings))
+
+  const includeTaxNote = String(settings?.include_tax_deduction_note ?? 'true') !== 'false'
+  const includeAckOffer = String(settings?.include_public_ack_offer ?? 'true') !== 'false'
+
+  const supportLines: string[] = [
+    'Svaka Vaša podrška, neovisno o iznosu, izravno pomaže spašavanju ove vrijedne građe.',
+  ]
+
+  if (includeTaxNote) {
+    supportLines.push(
+      'Napominjemo da su donacije neprofitnim udrugama u kulturne svrhe prema Zakonu o porezu na dobit porezno priznati rashod (do 2% godišnjeg prihoda), a za potrebe Vašeg knjigovodstva na zahtjev odmah izdajemo službenu potvrdu o donaciji.'
+    )
+  }
+
+  if (includeAckOffer) {
+    supportLines.push(
+      'Uz Vašu suglasnost, rado ćemo istaknuti naziv Vaše organizacije na popisu podupiratelja na stranicama Društva.'
+    )
+  }
+
+  supportLines.push(
+    'Ako prepoznajete važnost ovog cilja, srdačno Vas molimo da nas podržite uplatom prema podacima u nastavku ili skeniranjem 2D barkoda na dnu poruke.'
+  )
+
+  paragraphs.push(supportLines.join(' '))
+  return paragraphs.join('\n\n')
+}
+
+export function buildSmartFallbackEmail(lead: Partial<Lead>, settings?: CampaignSettings): {
   subject: string
   body: string
   personalization_note: string
@@ -32,53 +105,99 @@ export function buildSmartFallbackEmail(lead: Partial<Lead>, _settings?: Campaig
   const facts = buildGroundedLeadFacts(lead)
   const cleanName = facts.cleanName
   const activityText = facts.hasVerifiedActivity ? facts.verifiedActivity.toLowerCase() : ''
+  const hasRealName = cleanName && cleanName !== 'Vaša organizacija'
 
   let personalBridge = ''
   let note = ''
 
   if (facts.hasVerifiedActivity && /it|softver|programir|računal|web|digital|tehnolog|aplikacij/.test(activityText)) {
-    personalBridge = `U suvremenom poslovanju, osobito u području digitalnih rješenja i tehnologije kojom se bavi ${cleanName}, dobro je poznato koliko je važno sačuvati podatke od gubitka. Upravo je suvremena digitalizacija alat kojim danas možemo trajno zaštititi ono najvrjednije iz hrvatske pisane baštine od propadanja.`
-    note = 'Povezano s provjerenom IT/digitalnom djelatnošću subjekta — bez navođenja lokacije.'
+    personalBridge = `U području digitalnih rješenja i tehnologije kojom se bavi ${cleanName} dobro je poznato koliko je važno trajno zaštititi podatke od gubitka. Upravo je suvremena digitalizacija alat kojim danas možemo spasiti najvrjednije iz hrvatske pisane baštine od propadanja.`
+    note = 'Povezano s provjerenom IT/digitalnom djelatnošću — bez navođenja lokacije.'
   } else if (facts.hasVerifiedActivity && /stolar|drvo|namještaj|gradnj|građevin|arhitekt|projektir|instalacij|metal|proizvodnj|inženjer/.test(activityText)) {
-    personalBridge = `Svaki ozbiljan rad usmjeren na stvaranje trajnih i pouzdanih vrijednosti, kakav njeguje ${cleanName}, počiva na čvrstim temeljima i odgovornosti prema onome što ostaje iza nas. Na isti način u Hrvatskom rodoslovnom društvu „Pavao Ritter Vitezović” brinemo o temeljima našeg identiteta – starim matičnim knjigama i obiteljskim zapisima.`
+    personalBridge = `Svaki ozbiljan rad usmjeren na stvaranje trajnih vrijednosti, kakav njeguje ${cleanName}, počiva na čvrstim temeljima i odgovornosti prema onome što ostavljamo iza nas. Na isti način u Hrvatskom rodoslovnom društvu „Pavao Ritter Vitezović” brinemo o temeljima našeg identiteta — starim matičnim knjigama i obiteljskim zapisima.`
     note = 'Povezano s provjerenom proizvodnom/graditeljskom djelatnošću — bez navođenja lokacije.'
   } else if (facts.hasVerifiedActivity && /vino|vinarij|opg|poljoprivred|hrana|ugostitelj|restoran|hotel|turiz/.test(activityText)) {
-    personalBridge = `U djelatnostima poput Vaše u okviru subjekta ${cleanName} posebno se osjeća poštovanje prema domaćem radu, gostoljubivosti i vrijednostima koje se prenose kroz naraštaje. Upravo je očuvanje obiteljskih priča i zavičajne memorije središnja zadaća našeg društva.`
+    personalBridge = `U djelatnostima koje njeguju domaću kvalitetu i gostoljubivost, poput ${cleanName}, posebno se cijene obiteljske vrijednosti i zavičajna tradicija. Upravo je očuvanje obiteljskih priča i povijesnih korijena središnja zadaća našeg Društva.`
     note = 'Povezano s provjerenom djelatnošću u području hrane, ugostiteljstva ili turizma — bez navođenja lokacije.'
   } else if (facts.hasVerifiedActivity && /odvjetni|knjigovod|računovod|savjetovanj|financij|nekretnin|revizij/.test(activityText)) {
-    personalBridge = `Poslovanje subjekta ${cleanName} oslanja se na pouzdanost, urednost dokumentacije i povjerenje klijenata. S jednakom pažnjom i odgovornošću mi u Hrvatskom rodoslovnom društvu „Pavao Ritter Vitezović” čuvamo i obrađujemo dokumente koji svjedoče o stoljećima života hrvatskih obitelji.`
+    personalBridge = `Poslovanje ${hasRealName ? `društva ${cleanName}` : 'Vašeg ureda'} oslanja se na pouzdanost, urednost dokumentacije i povjerenje ljudi. S jednakom pažnjom i odgovornošću u Hrvatskom rodoslovnom društvu „Pavao Ritter Vitezović” čuvamo i obrađujemo dokumente koji svjedoče o stoljećima života hrvatskih obitelji.`
     note = 'Povezano s provjerenom savjetodavnom/financijskom djelatnošću — bez navođenja lokacije.'
   } else if (lead.entity_type === 'udruga' || (facts.hasVerifiedActivity && /udruga|kultur|umjetn|baštin|obrazov|sport|društvo/.test(activityText))) {
     personalBridge = `Kao organizacija koja kroz ${cleanName} doprinosi svojoj zajednici, zasigurno prepoznajete koliko je važno čuvati društvene i kulturne vrijednosti za buduće naraštaje. Dijelimo istu brigu za javno dobro — sačuvati pouzdan trag o tome tko smo i odakle dolazimo.`
     note = 'Povezano s društvenim i kulturnim djelovanjem — bez navođenja lokacije.'
   } else if (lead.entity_type === 'obrt') {
     personalBridge = `Svaki obrt poput Vašeg (${cleanName}) nosi osobni trud, odgovornost i posvećenost kvalitetnom radu. U Hrvatskom rodoslovnom društvu „Pavao Ritter Vitezović” vjerujemo da jednaku pažnju zaslužuje i očuvanje obiteljske povijesti te truda prošlih naraštaja.`
-    note = 'Prilagođeno za obrt na temelju naziva subjekta — bez navođenja lokacije.'
+    note = 'Prilagođeno za obrt na temelju naziva — bez navođenja lokacije.'
   } else {
-    personalBridge = `Obraćamo Vam se u ime Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović” s iskrenim poštovanjem prema radu i doprinosu subjekta ${cleanName}. Vjerujemo da odgovorni poslovni subjekti prepoznaju vrijednost očuvanja pisane baštine i obiteljske povijesti za buduće generacije.`
-    note = `Opći provjereni predložak za ${cleanName} — bez navođenja lokacije.`
+    personalBridge = hasRealName
+      ? `Obraćamo Vam se u ime Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović” s iskrenim poštovanjem prema radu ${cleanName}. Vjerujemo da odgovorni poduzetnici prepoznaju vrijednost očuvanja pisane baštine i obiteljske povijesti za buduće generacije.`
+      : `Obraćamo Vam se u ime Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović” s iskrenim poštovanjem prema Vašem radu i doprinosu zajednici. Vjerujemo da odgovorni poduzetnici prepoznaju vrijednost očuvanja pisane baštine i obiteljske povijesti za buduće generacije.`
+    note = `Opći provjereni predložak${hasRealName ? ` za ${cleanName}` : ''} — bez navođenja lokacije.`
   }
 
-  const subject =
-    cleanName && cleanName !== 'Vaša organizacija'
-      ? `${cleanName} — zamolba za podršku očuvanju hrvatske pisane baštine`
-      : 'Zamolba za podršku očuvanju hrvatskih rodoslovlja i pisane baštine'
+  const shortName = hasRealName && cleanName.length <= 36 ? cleanName : ''
+  const subject = shortName
+    ? `Podrška digitalizaciji rodoslovlja (${shortName})`
+    : 'Podrška očuvanju hrvatskih rodoslovlja i matičnih knjiga'
+
+  const closingSection = buildClosingDonationSection(settings)
 
   const body = `${greeting}
 
 ${personalBridge}
 
-Naše društvo sustavno istražuje i obrađuje hrvatska rodoslovlja, stare matične knjige i obiteljske arhive kako bi ostali sačuvani za buduće istraživače i građane. Zbog starosti i osjetljivosti izvornika, postojeća oprema više ne može pratiti opseg građe koju je potrebno digitalizirati.
+Naše društvo sustavno istražuje i obrađuje hrvatska rodoslovlja, stare matične knjige i obiteljske arhive kako bi ostali sačuvani za buduće istraživače i građane. Zbog starosti i osjetljivosti izvornika, postojeća oprema više ne može pratiti opseg građe koju je potrebno hitno digitalizirati.
 
-📌 **Svrha donatorske akcije:**
-Prikupljamo namjenska sredstva za **nabavu profesionalnih arhivskih skenera i računala za digitalizaciju** starih matičnih knjiga i rodoslovne građe, kako bismo ih trajno zaštitili od propadanja i učinili dostupnima budućim naraštajima.
-
-Svaka Vaša podrška, neovisno o iznosu, izravno pomaže spašavanju ove vrijedne građe. Ako prepoznajete važnost našeg rada, srdačno Vas molimo da nas podržite uplatom prema podacima u nastavku (ili skeniranjem 2D barkoda za mobilno bankarstvo na dnu poruke).`
+${closingSection}`
 
   return {
     subject: capitalizeRespectfulPronouns(normalizeOrganizationName(subject)),
     body: capitalizeRespectfulPronouns(normalizeOrganizationName(body)),
     personalization_note: `${note} (Predložak bez AI poziva)`
+  }
+}
+
+export function buildSmartFollowUpEmail(
+  item: Partial<SentRegistryItem>,
+  settings: CampaignSettings,
+  stats?: { totalDonatedEur?: number; targetEur?: number }
+): {
+  subject: string
+  body: string
+} {
+  const greeting = buildGreeting({ contact_person: item.contact_person })
+  const company = (item.company_name || '').trim()
+  const baseSubject = (item.subject || 'Podrška očuvanju hrvatskih matičnih knjiga').replace(/^\[Podsjetnik\]\s*/i, '').trim()
+  const subject = baseSubject.length <= 55 ? `Kratki podsjetnik: ${baseSubject}` : `Kratki podsjetnik — HRD „Pavao Ritter Vitezović”`
+
+  const goalText =
+    String(settings.campaign_goal || '').trim() ||
+    'nabavu profesionalnog knjižnog skenera i opreme za digitalizaciju starih matičnih knjiga i hrvatskih rodoslovlja'
+
+  let progressSentence = ''
+  const donated = Number(stats?.totalDonatedEur || 0)
+  const target = Number(stats?.targetEur || parseFloat(String(settings.campaign_target_eur || '5000').replace(',', '.')) || 5000)
+  if (donated > 0 && target > 0) {
+    const pct = Math.min(100, Math.round((donated / target) * 100))
+    progressSentence = ` U dosadašnjoj akciji prikupili smo ${donated.toFixed(0)} EUR od potrebnih ${target.toFixed(0)} EUR (${pct}% cilja).`
+  }
+
+  const includeTax = String(settings.include_tax_deduction_note ?? 'true') !== 'false'
+  const taxNote = includeTax
+    ? 'Podsjećamo da je donacija porezno priznati rashod (do 2% prihoda) te da na zahtjev izdajemo službenu potvrdu za Vaše knjigovodstvo. '
+    : ''
+
+  const body = `${greeting}
+
+ljubazno i kratko provjeravamo je li naša prethodna zamolba${company ? ` upućena za ${company}` : ''} stigla do Vas u moru svakodnevne pošte.
+
+Naša akcija za ${goalText.replace(/\.$/, '')} je u tijeku.${progressSentence} ${taxNote}Ako ste u mogućnosti podržati očuvanje ove građe bilo kojim iznosom, podaci za uplatu i 2D barkod nalaze se u nastavku.
+
+Unaprijed Vam zahvaljujemo na pažnji i vremenu.`
+
+  return {
+    subject: capitalizeRespectfulPronouns(normalizeOrganizationName(subject)),
+    body: capitalizeRespectfulPronouns(normalizeOrganizationName(body)),
   }
 }
 
@@ -140,7 +259,8 @@ async function callGeminiGenerate(
   modelId: string,
   prompt: string,
   options?: GeminiCallOptions,
-  temperature: number = 0.35
+  temperature: number = 0.35,
+  operation: string = 'generate_email'
 ): Promise<Response> {
   const cleanModel = modelId.replace(/^models\//, '').trim()
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`
@@ -156,7 +276,7 @@ async function callGeminiGenerate(
       () =>
         fetch(url, {
           method: 'POST',
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(35000),
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
@@ -164,7 +284,7 @@ async function callGeminiGenerate(
           }),
         }),
       {
-        label: `generate_email:${cleanModel}`,
+        label: `${operation}:${cleanModel}`,
         signal: options?.signal,
         onStatus: options?.onRateLimitStatus,
       }
@@ -179,7 +299,7 @@ async function callGeminiGenerate(
     const cloned = await res.clone().json().catch(() => null)
     recordApiUsage({
       provider: 'gemini',
-      operation: 'generate_email',
+      operation,
       model: cleanModel,
       credits: 1,
       inputTokens: Number(cloned?.usageMetadata?.promptTokenCount || 0),
@@ -191,7 +311,7 @@ async function callGeminiGenerate(
     const errTxt = await res.clone().text().catch(() => '')
     recordApiUsage({
       provider: 'gemini',
-      operation: 'generate_email',
+      operation,
       model: cleanModel,
       credits: 0,
       statusCode: res.status,
@@ -272,6 +392,25 @@ export async function testGeminiApiKey(
   throw new Error(`Gemini test nije uspio: ${lastError}`)
 }
 
+function assembleFinalEmailBody(lead: Partial<Lead>, introText: string, settings: CampaignSettings): string {
+  const greeting = buildGreeting(lead)
+  const cleanIntro = stripDuplicateGreetingAndSignoff(introText)
+  const introMentionsVitezovic = /Pavao\s+Ritter\s+Vitezovi[ćc]/i.test(cleanIntro)
+  const missionParagraph = introMentionsVitezovic
+    ? 'Sustavno istražujemo i obrađujemo hrvatska rodoslovlja, stare matične knjige i obiteljske arhive kako bi ostali sačuvani za buduće istraživače.'
+    : 'Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” sustavno istražuje i obrađuje hrvatska rodoslovlja, stare matične knjige i obiteljske arhive kako bi ostali sačuvani za buduće istraživače.'
+
+  const closingSection = buildClosingDonationSection(settings)
+
+  return `${greeting}
+
+${cleanIntro}
+
+${missionParagraph}
+
+${closingSection}`
+}
+
 export async function generatePersonalizedEmail(
   lead: Partial<Lead>,
   settings: CampaignSettings,
@@ -286,6 +425,7 @@ export async function generatePersonalizedEmail(
 }> {
   const apiKey = (settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()
   let model = (settings.gemini_model || 'gemini-flash-latest').trim()
+  getGeminiRateLimiter().configureFromRpm(Number(settings.quota_gemini_rpm_limit || 10))
 
   if (!apiKey) {
     return buildSmartFallbackEmail(lead, settings)
@@ -293,52 +433,51 @@ export async function generatePersonalizedEmail(
 
   const facts = buildGroundedLeadFacts(lead)
   const cleanCustom = String(customInstruction || '').trim()
+  const goalContext = String(settings.campaign_goal || '').trim()
 
   const buildPrompt = (correctionIssues?: string[]) => `Uloga: Predstavnik neprofitne kulturne udruge Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”.
-Zadatak: Napiši kratak, dostojanstven i činjenično utemeljen uvodni odlomak e-maila (točno 3 rečenice) kojim subjektu predstavljamo poveznicu između njihove djelatnosti i misije očuvanja hrvatske pisane baštine i rodoslovlja.
-
+Zadatak: Napiši kratak, ljudski, dostojanstven i činjenično utemeljen uvodni odlomak e-maila (točno 3 rečenice) kojim primatelju predstavljamo prirodnu poveznicu između njihovog rada i misije očuvanja hrvatske pisane baštine i obiteljske povijesti.
+${goalContext ? `\nKontekst trenutne akcije Društva: ${goalContext}\n` : ''}
 STROGA PRAVILA PROTIV HALUCINACIJA (OBAVEZNO POŠTOVATI):
-1. ZABRANA LOKACIJA: NIKADA ne spominji grad, mjesto, općinu, županiju, regiju niti adresu subjekta (npr. ne piši „u Zagrebu”, „iz Splita”, „vašeg grada”, „dalmatinskog kraja” i sl.), OSIM ako to izričito nije zatraženo u polju „Posebna uputa administratora” ili ako je ime mjesta dio samog službenog naziva subjekta.
-2. ZABRANA IZMIŠLJANJA ČINJENICA: Koristi ISKLJUČIVO podatke navedene ispod. Zabranjeno je izmišljati godine osnutka, broj godina poslovanja („već 20 godina”), „dugogodišnju/višedesetljetnu tradiciju”, nagrade, certifikate, projekte, klijente ili proizvode kojih nema u ulaznim podacima.
-3. BEZ LAŽNE FAMILIJARNOSTI: Zabranjene su fraze poput „Prateći Vaš rad...”, „Već dugo pratimo...”, „Dobro znamo koliko...”. Obraćaj se pristojno, s uvažavanjem i realno.
-4. AKO DJELATNOST NIJE NAVEDENA: Ako u polju „Provjereni podaci o djelatnosti” stoji da djelatnost nije detaljno potvrđena, NE nagađaj čime se subjekt bavi — osloni se isključivo na naziv i vrstu subjekta te zajedničku društvenu vrijednost očuvanja baštine.
+1. ZABRANA LOKACIJA: NIKADA ne spominji grad, mjesto, općinu, županiju, regiju niti adresu (npr. ne piši „u Zagrebu”, „iz Splita”, „vašeg grada”, „dalmatinskog kraja” i sl.), OSIM ako to izričito nije zatraženo u polju „Posebna uputa administratora” ili ako je ime mjesta dio službenog naziva tvrtke/obrta.
+2. ZABRANA IZMIŠLJANJA ČINJENICA: Koristi ISKLJUČIVO podatke navedene ispod. Zabranjeno je izmišljati godine osnutka, broj godina poslovanja („već 20 godina”), „dugogodišnju/višedesetljetnu tradiciju”, nagrade, certifikate, projekte ili proizvode kojih nema u ulaznim podacima.
+3. BEZ LAŽNE FAMILIJARNOSTI I BIROKRATSKOG JEZIKA: Zabranjene su fraze „Prateći Vaš rad…”, „Već dugo pratimo…”, kao i suhoparne riječi poput „subjekt”, „pravni subjekt” ili „poslovni subjekt”. Piši toplo, prirodno i s poštovanjem.
+4. AKO DJELATNOST NIJE NAVEDENA: Ako u polju „Provjereni podaci o djelatnosti” stoji da djelatnost nije detaljno potvrđena, NE nagađaj čime se bave — osloni se isključivo na naziv i vrstu organizacije (npr. ako obrt/tvrtka nosi obiteljsko prezime, istakni vrijednost obiteljskog naslijeđa i imena).
+5. BEZ POZDRAVA I POTPISA: Ne počinji s „Poštovani” i ne završavaj s „Srdačan pozdrav” — oni se dodaju automatski.
 
-Struktura odlomka (točno 3 rečenice, 45–75 riječi):
-1. Poštovanje prema radu/djelatnosti subjekta (isključivo na temelju potvrđenih podataka ispod).
-2. Prirodna poveznica između njihove odgovornosti/posvećenosti i misije digitalizacije starih matičnih knjiga i obiteljske povijesti.
+Struktura odlomka (točno 3 rečenice, 40–75 riječi):
+1. Iskreno poštovanje prema njihovom radu ili obiteljskom imenu (isključivo na temelju potvrđenih podataka ispod).
+2. Prirodna poveznica između njihove predanosti i misije digitalizacije starih matičnih knjiga i obiteljske povijesti.
 3. Kratka poanta o trajnoj vrijednosti koju ostavljamo budućim naraštajima.
 
 Obavezna stilska pravila:
-- Jezik: isključivo hrvatski jezik (č, ć, ž, š, đ).
-- Ton: kulturan, odmjeren, profesionalan, bez patetike i pretjerivanja.
+- Jezik: isključivo hrvatski jezik (č, ć, ž, š, đ), bez emojija.
+- Predmet e-maila (subject): kratak, ljudski i jasan (4–7 riječi, maksimalno 55 znakova), bez riječi „subjekt”, bez gradova i bez vikanja velikim slovima.
 - Puni naziv društva (kada se spominje): Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”.
 - Sve zamjenice iz poštovanja (Vi, Vas, Vam, Vama, Vaš, Vaša, Vaše, Vašeg, Vašem, Vašu, Vašim, Vaših) OBAVEZNO pisati velikim početnim slovom!
 
-Primjer dobrog tona (bez mjesta i bez izmišljenih tvrdnji):
-"U poslovnom svijetu koji se oslanja na pouzdanost, preciznost i odgovornost prema ljudima, rad subjekta poput Vašeg predstavlja važan doprinos zajednici. Dok Vi svakodnevno gradite povjerenje u svom području rada, Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” posvećeno je očuvanju starih matičnih knjiga i obiteljskih zapisa od propadanja. Zajedničkim djelovanjem osiguravamo da pisana baština i povijesni identitet ostanu dostupni budućim naraštajima."
-
 Provjereni ulazni podaci:
-- Naziv subjekta: ${facts.cleanName}
-- Vrsta subjekta: ${facts.entityLabel}
+- Naziv: ${facts.cleanName}
+- Vrsta: ${facts.entityLabel}
 ${lead.contact_person ? `- Odgovorna osoba: ${lead.contact_person}${lead.contact_role ? ` (${lead.contact_role})` : ''}` : '- Odgovorna osoba: nije navedena'}
-- Provjereni podaci o djelatnosti: ${facts.hasVerifiedActivity ? facts.verifiedActivity : 'Detaljan opis djelatnosti nije naveden — ne nagađaj čime se subjekt bavi.'}
+- Provjereni podaci o djelatnosti: ${facts.hasVerifiedActivity ? facts.verifiedActivity : 'Detaljan opis djelatnosti nije naveden — ne nagađaj čime se bave.'}
 ${cleanCustom ? `- Posebna uputa administratora: ${cleanCustom}` : ''}
 ${correctionIssues && correctionIssues.length > 0 ? `\nKRITIČNA ISPRAVKA PRETHODNOG NACRTA — ukloni sve sljedeće pogreške:\n- ${correctionIssues.join('\n- ')}\n` : ''}
 Vrati isključivo valjani JSON objekt:
 {
-  "subject": "Kratak, pristojan naslov maila s nazivom ${facts.cleanName} (bez navođenja mjesta/grada)",
-  "personalized_intro": "Točno 3 rečenice (45–75 riječi), bez navodnika i bez spominjanja mjesta/gradova",
+  "subject": "Kratak naslov do 55 znakova (bez mjesta/grada)",
+  "personalized_intro": "Točno 3 rečenice (40–75 riječi), bez pozdrava, bez potpisa i bez spominjanja mjesta",
   "personalization_note": "Kratka bilješka administratoru što je korišteno iz provjerenih podataka"
 }`
 
   const executePrompt = async (promptText: string, temp: number) => {
-    let response = await callGeminiGenerate(apiKey, model, promptText, options, temp)
+    let response = await callGeminiGenerate(apiKey, model, promptText, options, temp, 'generate_email')
     if ([503, 404].includes(response.status)) {
       const fallbackList = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-1.5-flash']
       for (const fbModel of fallbackList) {
         if (fbModel === model) continue
         try {
-          const fbRes = await callGeminiGenerate(apiKey, fbModel, promptText, options, temp)
+          const fbRes = await callGeminiGenerate(apiKey, fbModel, promptText, options, temp, 'generate_email')
           if (fbRes.ok) {
             model = fbModel
             response = fbRes
@@ -363,22 +502,30 @@ Vrati isključivo valjani JSON objekt:
       throw new Error('Gemini API nije vratio sadržaj.')
     }
 
-    let intro = ''
-    let subj = `${facts.cleanName} — zamolba za podršku očuvanju hrvatske pisane baštine`
-    let note = 'Generirano iz provjerenih podataka subjekta.'
-
-    try {
-      const parsed = JSON.parse(rawText)
-      intro = (parsed.personalized_intro || parsed.body || '').trim()
-      if (parsed.subject) subj = String(parsed.subject).trim()
-      if (parsed.personalization_note) note = String(parsed.personalization_note).trim()
-    } catch {
-      intro = rawText.replace(/```json|```/g, '').trim()
+    const parsed = extractJsonObjectFromText(rawText)
+    if (!parsed) {
+      throw new Error('Gemini API nije vratio valjani JSON odgovor.')
     }
+
+    const intro = stripDuplicateGreetingAndSignoff(String(parsed.personalized_intro || parsed.body || '').trim())
+    const subj = String(parsed.subject || '').trim() || `Podrška digitalizaciji rodoslovlja (${facts.cleanName.slice(0, 32)})`
+    const note = String(parsed.personalization_note || '').trim() || 'Generirano iz provjerenih podataka.'
     return { intro, subj, note }
   }
 
-  let draft = await executePrompt(buildPrompt(), 0.35)
+  let draft: { intro: string; subj: string; note: string }
+  try {
+    draft = await executePrompt(buildPrompt(), 0.35)
+  } catch (parseErr: any) {
+    if (parseErr?.name === 'AbortError' || options?.signal?.aborted) throw parseErr
+    const safeFallback = buildSmartFallbackEmail(lead, settings)
+    return {
+      ...safeFallback,
+      personalization_note: `${safeFallback.personalization_note} [Fallback zbog greške parsiranja: ${parseErr.message}]`,
+      used_model: model,
+    }
+  }
+
   let validation = validateAiDraft({
     subject: draft.subj,
     text: draft.intro,
@@ -402,13 +549,8 @@ Vrati isključivo valjani JSON objekt:
         minWords: 25,
         maxWords: 120,
       })
-      if (recheck.valid) {
-        draft = corrected
-        validation = recheck
-      } else {
-        draft = corrected
-        validation = recheck
-      }
+      draft = corrected
+      validation = recheck
     } catch (retryErr: any) {
       if (retryErr?.name === 'AbortError' || options?.signal?.aborted) throw retryErr
     }
@@ -424,31 +566,173 @@ Vrati isključivo valjani JSON objekt:
     }
   }
 
-  const introText = draft.intro
-  const subjectText = draft.subj
-  const noteText = draft.note
-
-  const greeting = buildGreeting(lead)
-  const introMentionsVitezovic = /Pavao\s+Ritter\s+Vitezovi[ćc]/i.test(introText)
-  const missionParagraph = introMentionsVitezovic
-    ? 'Sustavno istražujemo i obrađujemo hrvatska rodoslovlja, stare matične knjige i obiteljske arhive kako bi ostali sačuvani za buduće istraživače.'
-    : 'Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” sustavno istražuje i obrađuje hrvatska rodoslovlja, stare matične knjige i obiteljske arhive kako bi ostali sačuvani za buduće istraživače.'
-
-  const fullBody = `${greeting}
-
-${introText}
-
-${missionParagraph}
-
-📌 **Svrha donatorske akcije:**
-Prikupljamo namjenska sredstva za **nabavu profesionalnih arhivskih skenera i računala za digitalizaciju** starih matičnih knjiga i rodoslovne građe, kako bismo ih trajno zaštitili od propadanja i omogućili budućim naraštajima jednostavno pronalaženje svojih korijena.
-
-Svaka Vaša podrška, neovisno o iznosu, izravno pomaže spašavanju ove vrijedne građe. Ako prepoznajete vrijednost ovog cilja, od srca Vas molimo da nas podržite uplatom prema podacima u nastavku (ili jednostavnim skeniranjem 2D barkoda za mobilno bankarstvo).`
+  const fullBody = assembleFinalEmailBody(lead, draft.intro, settings)
 
   return {
-    subject: capitalizeRespectfulPronouns(normalizeOrganizationName(subjectText)),
+    subject: capitalizeRespectfulPronouns(normalizeOrganizationName(draft.subj)),
     body: capitalizeRespectfulPronouns(normalizeOrganizationName(fullBody)),
-    personalization_note: `${noteText} [Provjereno · Model: ${model}]`,
+    personalization_note: `${draft.note} [Provjereno · Model: ${model}]`,
     used_model: model
   }
+}
+
+/**
+ * Batch generiranje personaliziranih AI nacrta za više kandidata u jednom Gemini pozivu (5-6 odjednom)
+ * uz pojedinačnu validaciju i fallback za svaki zapis.
+ */
+export async function generatePersonalizedEmailsBatch(
+  leads: Lead[],
+  settings: CampaignSettings,
+  options?: GeminiCallOptions
+): Promise<
+  Array<{
+    leadId: number
+    subject: string
+    body: string
+    personalization_note: string
+    used_model?: string
+    fromFallback?: boolean
+  }>
+> {
+  if (!leads || leads.length === 0) return []
+  const apiKey = (settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()
+  let model = (settings.gemini_model || 'gemini-flash-latest').trim()
+  getGeminiRateLimiter().configureFromRpm(Number(settings.quota_gemini_rpm_limit || 10))
+
+  if (!apiKey) {
+    return leads.map((lead) => ({
+      leadId: Number(lead.id),
+      ...buildSmartFallbackEmail(lead, settings),
+      fromFallback: true,
+    }))
+  }
+
+  const goalContext = String(settings.campaign_goal || '').trim()
+  const itemsPayload = leads.map((lead) => {
+    const facts = buildGroundedLeadFacts(lead)
+    return {
+      id: Number(lead.id),
+      facts,
+      lead,
+      descriptor: {
+        id: Number(lead.id),
+        name: facts.cleanName,
+        entity_type: facts.entityLabel,
+        contact_person: lead.contact_person || '',
+        activity: facts.hasVerifiedActivity
+          ? facts.verifiedActivity
+          : 'Detaljan opis nije naveden — osloni se samo na naziv i vrstu.',
+      },
+    }
+  })
+
+  const prompt = `Uloga: Predstavnik neprofitne kulturne udruge Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”.
+Zadatak: Za SVAKI od sljedećih ${itemsPayload.length} kontakata napiši poseban, kratak i ljudski uvodni odlomak (točno 3 rečenice, 40–70 riječi) i kratak predmet (4–7 riječi, do 55 znakova).
+${goalContext ? `Kontekst aktivne kampanje: ${goalContext}\n` : ''}
+STROGA PRAVILA ZA SVAKI ZAPIS:
+1. ZABRANA LOKACIJA: Nikada ne spominji gradove, mjesta niti regije (osim ako je grad dio samog naziva tvrtke).
+2. ZABRANA IZMIŠLJANJA: Koristi isključivo navedene podatke (bez izmišljenih godina, jubileja, nagrada).
+3. BEZ RIJEČI „subjekt”, BEZ „Prateći Vaš rad…”, BEZ pozdrava („Poštovani”) i BEZ potpisa („Srdačan pozdrav”).
+4. Jezik: hrvatski (č, ć, ž, š, đ), zamjenice iz poštovanja (Vi, Vas, Vam, Vaš…) velikim slovom, bez emojija.
+
+Ulazni kontakti (JSON):
+${JSON.stringify(itemsPayload.map((x) => x.descriptor), null, 2)}
+
+Vrati ISKLJUČIVO valjani JSON objekt oblika:
+{
+  "items": [
+    {
+      "id": 123,
+      "subject": "Kratak naslov do 55 znakova",
+      "personalized_intro": "Točno 3 rečenice (40–70 riječi)",
+      "personalization_note": "Kratka bilješka što je korišteno"
+    }
+  ]
+}`
+
+  let parsedMap = new Map<number, any>()
+  try {
+    let response = await callGeminiGenerate(apiKey, model, prompt, options, 0.35, 'generate_email_batch')
+    if ([503, 404].includes(response.status)) {
+      const fallbackList = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-1.5-flash']
+      for (const fbModel of fallbackList) {
+        if (fbModel === model) continue
+        try {
+          const fbRes = await callGeminiGenerate(apiKey, fbModel, prompt, options, 0.35, 'generate_email_batch')
+          if (fbRes.ok) {
+            model = fbModel
+            response = fbRes
+            break
+          }
+          if (fbRes.status === 429) {
+            response = fbRes
+            break
+          }
+        } catch (err: any) {
+          if (err?.name === 'AbortError' || options?.signal?.aborted) throw err
+        }
+      }
+    }
+
+    if (response.ok) {
+      const data = await response.json()
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+      const parsed = extractJsonObjectFromText(rawText)
+      const list = Array.isArray(parsed?.items) ? parsed.items : Array.isArray(parsed) ? parsed : []
+      for (const item of list) {
+        if (item && item.id !== undefined) {
+          parsedMap.set(Number(item.id), item)
+        }
+      }
+    }
+  } catch (err: any) {
+    if (err?.name === 'AbortError' || options?.signal?.aborted) throw err
+  }
+
+  return itemsPayload.map(({ id, facts, lead }) => {
+    const rawItem = parsedMap.get(id)
+    if (!rawItem) {
+      const fb = buildSmartFallbackEmail(lead, settings)
+      return {
+        leadId: id,
+        ...fb,
+        used_model: model,
+        fromFallback: true,
+      }
+    }
+
+    const intro = stripDuplicateGreetingAndSignoff(String(rawItem.personalized_intro || rawItem.body || '').trim())
+    const subj = String(rawItem.subject || '').trim() || `Podrška digitalizaciji rodoslovlja (${facts.cleanName.slice(0, 32)})`
+    const note = String(rawItem.personalization_note || '').trim() || 'Batch AI personalizacija'
+
+    const validation = validateAiDraft({
+      subject: subj,
+      text: intro,
+      leadName: facts.cleanName,
+      groundingCorpus: facts.groundingCorpus,
+      minWords: 20,
+      maxWords: 120,
+    })
+
+    if (!validation.valid) {
+      const fb = buildSmartFallbackEmail(lead, settings)
+      return {
+        leadId: id,
+        ...fb,
+        personalization_note: `${fb.personalization_note} [Zaštita od halucinacija: ${validation.issues.join('; ')}]`,
+        used_model: model,
+        fromFallback: true,
+      }
+    }
+
+    const fullBody = assembleFinalEmailBody(lead, intro, settings)
+    return {
+      leadId: id,
+      subject: capitalizeRespectfulPronouns(normalizeOrganizationName(subj)),
+      body: capitalizeRespectfulPronouns(normalizeOrganizationName(fullBody)),
+      personalization_note: `${note} [Batch AI · Model: ${model}]`,
+      used_model: model,
+      fromFallback: false,
+    }
+  })
 }

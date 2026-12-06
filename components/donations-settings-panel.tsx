@@ -621,6 +621,173 @@ export function DonationsSettingsPanel({
                 <p className="text-[11px] text-muted-foreground">Upozorenje kad dnevni brojač prijeđe prag (npr. 150/dan).</p>
               </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Minimalni razmak za podsjetnik (dani):</label>
+                <Input
+                  type="number"
+                  min="1"
+                  max="90"
+                  value={settings.resend_cooldown_days || "10"}
+                  onChange={(e) => setSettings({ ...settings, resend_cooldown_days: e.target.value })}
+                  className="font-mono"
+                />
+                <p className="text-[11px] text-muted-foreground">Preporučeno 10–14 dana prije podsjetnika.</p>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Maks. broj podsjetnika po kontaktu:</label>
+                <Input
+                  type="number"
+                  min="1"
+                  max="5"
+                  value={settings.resend_max_count || "2"}
+                  onChange={(e) => setSettings({ ...settings, resend_max_count: e.target.value })}
+                  className="font-mono"
+                />
+                <p className="text-[11px] text-muted-foreground">Sprječava zatrpavanje istog primatelja.</p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between p-3 rounded-lg border bg-muted/30">
+              <div className="space-y-0.5">
+                <label className="text-xs font-medium">Tvrdo blokiraj slanje nakon dnevnog limita:</label>
+                <p className="text-[11px] text-muted-foreground">
+                  Automatski zaustavlja skupno slanje kad dosegne dnevnu kvotu radi zaštite domene.
+                </p>
+              </div>
+              <Switch
+                checked={String(settings.enforce_daily_limit ?? "true") !== "false"}
+                onCheckedChange={(checked) =>
+                  setSettings({ ...settings, enforce_daily_limit: checked ? "true" : "false" })
+                }
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Javni URL aplikacije (za 1-klik odjavu u mailu):</label>
+              <Input
+                placeholder="https://cms.rodoslovlje.hr"
+                value={settings.public_base_url || ""}
+                onChange={(e) => setSettings({ ...settings, public_base_url: e.target.value })}
+                className="font-mono text-xs"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Ako je upisan, svaki mail dobiva sigurnu poveznicu za 1-klik odjavu i zaglavlje List-Unsubscribe.
+              </p>
+            </div>
+          </div>
+
+          {/* Cilj kampanje i argumenti za donatore */}
+          <div className="rounded-xl border border-[#CEA369]/50 bg-card p-5 shadow-sm space-y-4">
+            <div className="flex items-center gap-2 border-b pb-3">
+              <CheckCircle2 className="h-4 w-4 text-[#D97706]" />
+              <h3 className="font-semibold text-sm">Cilj kampanje i argumenti za veću konverziju</h3>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Svrha donatorske akcije (koristi se u svim AI i predložak mailovima):</label>
+              <Textarea
+                rows={3}
+                value={settings.campaign_goal || ""}
+                onChange={(e) => setSettings({ ...settings, campaign_goal: e.target.value })}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Ciljani iznos kampanje (EUR):</label>
+                <Input
+                  type="number"
+                  min="100"
+                  value={settings.campaign_target_eur || "5000"}
+                  onChange={(e) => setSettings({ ...settings, campaign_target_eur: e.target.value })}
+                  className="font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Poveznica na stranicu kampanje:</label>
+                <Input
+                  placeholder="https://www.rodoslovlje.hr"
+                  value={settings.campaign_url || "https://www.rodoslovlje.hr"}
+                  onChange={(e) => setSettings({ ...settings, campaign_url: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Opipljiv učinak donacije (1 rečenica u mailu):</label>
+              <Input
+                value={settings.campaign_unit_impact || ""}
+                onChange={(e) => setSettings({ ...settings, campaign_unit_impact: e.target.value })}
+                placeholder="Već donacija od 50 EUR omogućuje digitalizaciju oko 200 stranica starih matičnih knjiga."
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Osobni potpisnik maila (ime i prezime):</label>
+                <Input
+                  placeholder="npr. Ivan Horvat"
+                  value={settings.sender_person_name || ""}
+                  onChange={(e) => setSettings({ ...settings, sender_person_name: e.target.value })}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Funkcija potpisnika u Društvu:</label>
+                <Input
+                  placeholder="npr. Predsjednik Društva"
+                  value={settings.sender_person_role || ""}
+                  onChange={(e) => setSettings({ ...settings, sender_person_role: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+                <div>
+                  <div className="text-xs font-medium">Otvoreni iznos u HUB-3A i SEPA QR barkodu</div>
+                  <div className="text-[11px] text-muted-foreground">Ne fiksira 50 € nego dopušta uplatitelju upis bilo kojeg iznosa.</div>
+                </div>
+                <Switch
+                  checked={String(settings.hub3_open_amount ?? "true") !== "false"}
+                  onCheckedChange={(checked) => setSettings({ ...settings, hub3_open_amount: checked ? "true" : "false" })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+                <div>
+                  <div className="text-xs font-medium">Uključi i SEPA EPC QR kod uz HUB-3A</div>
+                  <div className="text-[11px] text-muted-foreground">Omogućuje uplate i putem Revolut i EU bankovnih aplikacija.</div>
+                </div>
+                <Switch
+                  checked={String(settings.include_sepa_qr ?? "true") !== "false"}
+                  onCheckedChange={(checked) => setSettings({ ...settings, include_sepa_qr: checked ? "true" : "false" })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+                <div>
+                  <div className="text-xs font-medium">Napomena o poreznoj olakšici (do 2% prihoda)</div>
+                  <div className="text-[11px] text-muted-foreground">Uključuje podatak o porezno priznatom rashodu i potvrdi za knjigovodstvo.</div>
+                </div>
+                <Switch
+                  checked={String(settings.include_tax_deduction_note ?? "true") !== "false"}
+                  onCheckedChange={(checked) => setSettings({ ...settings, include_tax_deduction_note: checked ? "true" : "false" })}
+                />
+              </div>
+
+              <div className="flex items-center justify-between p-2.5 rounded-lg border bg-muted/20">
+                <div>
+                  <div className="text-xs font-medium">Ponudi javnu zahvalu na stranicama Društva</div>
+                  <div className="text-[11px] text-muted-foreground">Nudi objavu naziva podupiratelja na www.rodoslovlje.hr uz suglasnost.</div>
+                </div>
+                <Switch
+                  checked={String(settings.include_public_ack_offer ?? "true") !== "false"}
+                  onCheckedChange={(checked) => setSettings({ ...settings, include_public_ack_offer: checked ? "true" : "false" })}
+                />
+              </div>
+            </div>
           </div>
         </div>
 

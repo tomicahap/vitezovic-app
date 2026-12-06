@@ -747,6 +747,27 @@ export async function simulateBackupRestore(
         if (liveMcDb) {
           try { liveMcDb.close(); } catch (e) {}
         }
+
+        // Provjera ključnih novih stupaca u mailcrawl.db (stariji backupovi automatski ih dobivaju pri povratu)
+        const mcColumnChecks = [
+          { table: "leads", column: "quality_score" },
+          { table: "leads", column: "quality_tier" },
+          { table: "leads", column: "is_hrd_member" },
+          { table: "sent_registry", column: "delivery_status" },
+          { table: "sent_registry", column: "receipt_issued" },
+          { table: "sent_registry", column: "public_ack_consent" },
+        ];
+        for (const chk of mcColumnChecks) {
+          if (allMcTablesInTest.includes(chk.table)) {
+            const cols = (testMcDb.pragma(`table_info(${chk.table})`) as any[]).map((c: any) => c.name);
+            if (!cols.includes(chk.column)) {
+              warnings.push(
+                `Stariji format baze donacija (${chk.table}.${chk.column} nedostaje) — pri povratu će biti automatski nadograđen.`
+              );
+            }
+          }
+        }
+
         testMcDb.close();
 
         if (mcIntegrityCheck !== "ok") {

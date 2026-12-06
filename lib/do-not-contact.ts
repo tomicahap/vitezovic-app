@@ -88,6 +88,31 @@ export function getDoNotContactEmailSet(): Set<string> {
   return set
 }
 
+export function getActiveMemberEmailSet(): Set<string> {
+  const set = new Set<string>()
+  try {
+    const db = getAppDb()
+    const rows = db
+      .prepare(
+        `SELECT LOWER(TRIM(COALESCE(email, ''))) AS email, LOWER(COALESCE(role, 'member')) AS role
+         FROM members
+         WHERE TRIM(COALESCE(email, '')) != ''`
+      )
+      .all() as Array<{ email?: string; role?: string }>
+
+    for (const r of rows || []) {
+      if (r.role === 'admin') continue
+      const email = String(r.email || '').trim().toLowerCase()
+      if (email && email.includes('@')) {
+        set.add(email)
+      }
+    }
+  } catch {
+    // Ako app.db nije dostupan u ovom kontekstu, vrati prazan skup
+  }
+  return set
+}
+
 export function findBlockedDoNotContactMembers(
   ...recipientFields: Array<string | string[] | null | undefined>
 ): DoNotContactMemberInfo[] {

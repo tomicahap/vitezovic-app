@@ -27,12 +27,60 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   })
 }
 
+const COMMON_DOMAIN_TYPOS = new Set([
+  'gmail.con',
+  'gmail.co',
+  'gmal.com',
+  'gmial.com',
+  'gmaill.com',
+  'gnail.com',
+  'yahoo.con',
+  'yaho.com',
+  'hotmal.com',
+  'hotmai.com',
+  'outlook.con',
+  'net.ht',
+  't-com.ht',
+  't-com.com',
+])
+
+export function isValidEmailSyntax(email: string): {
+  valid: boolean
+  reason?: string
+  normalized: string
+} {
+  const raw = String(email || '').trim().toLowerCase()
+  if (!raw || raw.length < 6 || raw.length > 100) {
+    return { valid: false, reason: 'Neispravna duljina e-mail adrese.', normalized: raw }
+  }
+  if (/[\s<>()[\]\\,;:]|%20/.test(raw)) {
+    return { valid: false, reason: 'E-mail sadrži nedopuštene znakove ili razmake.', normalized: raw }
+  }
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,12}$/.test(raw)) {
+    return { valid: false, reason: 'Neispravan format e-mail adrese.', normalized: raw }
+  }
+  if (raw.includes('..')) {
+    return { valid: false, reason: 'E-mail sadrži uzastopne točke.', normalized: raw }
+  }
+  const [local, domain] = raw.split('@')
+  if (!local || !domain || local.startsWith('.') || local.endsWith('.') || domain.startsWith('-') || domain.endsWith('-')) {
+    return { valid: false, reason: 'Neispravan lokalni dio ili domena e-mail adrese.', normalized: raw }
+  }
+  if (COMMON_DOMAIN_TYPOS.has(domain)) {
+    return { valid: false, reason: `Vjerojatan tipfeler u domeni (${domain}).`, normalized: raw }
+  }
+  return { valid: true, normalized: raw }
+}
+
 /**
  * Brza DNS MX / A provjera domene e-mail adrese (cache do 2000 domena, timeout 2500 ms).
  * Vraća false isključivo kad je sigurno da domena ne postoji (ENOTFOUND/ENODATA bez MX i A zapisa).
  */
 export async function hasValidMailDomain(email: string): Promise<boolean> {
-  const clean = String(email || '').trim().toLowerCase()
+  const syntax = isValidEmailSyntax(email)
+  if (!syntax.valid) return false
+
+  const clean = syntax.normalized
   const atIdx = clean.lastIndexOf('@')
   if (atIdx <= 0) return false
 

@@ -23,6 +23,7 @@ export async function POST(req: NextRequest) {
       ids = [],
       delaySec,
       autoFillTemplate = true,
+      includeHrdMembers = false,
       dryRunPreflight = false,
       testOnly = false,
       testEmail,
@@ -36,7 +37,11 @@ export async function POST(req: NextRequest) {
     }
 
     const numericIds = ids.map((id: any) => Number(id)).filter((id: number) => Number.isFinite(id) && id > 0)
-    const { eligible, preflight } = analyzeInitialBulkLeads(numericIds, Boolean(autoFillTemplate))
+    const { eligible, preflight } = analyzeInitialBulkLeads(
+      numericIds,
+      Boolean(autoFillTemplate),
+      Boolean(includeHrdMembers)
+    )
     const settings = getCampaignSettings()
     const dailySentCount = getDailySentCount()
     const parsedLimit = parseInt(String(settings.bulk_send_daily_limit || '150'), 10)
@@ -89,6 +94,7 @@ export async function POST(req: NextRequest) {
       leadIds: numericIds,
       delaySec,
       autoFillTemplate: Boolean(autoFillTemplate),
+      includeHrdMembers: Boolean(includeHrdMembers),
       actor: auth.actor,
     })
 

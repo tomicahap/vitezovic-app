@@ -9,6 +9,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url)
     const status = searchParams.get('status')
     const entity_type = searchParams.get('entity_type')
+    const quality_tier = searchParams.get('quality_tier')
+    const sort = searchParams.get('sort')
     const member_id = searchParams.get('member_id')
     const q = searchParams.get('q')
 
@@ -27,6 +29,10 @@ export async function GET(req: NextRequest) {
       sql += ' AND entity_type = ?'
       params.push(entity_type)
     }
+    if (quality_tier && ['A', 'B', 'C'].includes(quality_tier.toUpperCase())) {
+      sql += ' AND quality_tier = ?'
+      params.push(quality_tier.toUpperCase())
+    }
     if (member_id && Number.isFinite(Number(member_id)) && Number(member_id) > 0) {
       sql += ' AND member_id = ?'
       params.push(Number(member_id))
@@ -37,7 +43,7 @@ export async function GET(req: NextRequest) {
       params.push(term, term, term, term, term, term)
     }
 
-    sql += ' ORDER BY id DESC'
+    sql += sort === 'quality' ? ' ORDER BY COALESCE(quality_score, 0) DESC, id DESC' : ' ORDER BY id DESC'
     const rows = db.prepare(sql).all(...params)
     return NextResponse.json(rows)
   } catch (err: any) {

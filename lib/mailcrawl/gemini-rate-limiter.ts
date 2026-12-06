@@ -81,9 +81,9 @@ function defaultSleep(ms: number): Promise<void> {
 export class GeminiRateLimiter {
   private readonly now: () => number
   private readonly rawSleep: (ms: number) => Promise<void>
-  private readonly minIntervalMs: number
+  private minIntervalMs: number
   private readonly windowMs: number
-  private readonly maxRequestsPerWindow: number
+  private maxRequestsPerWindow: number
   private readonly safetyMarginMs: number
   private readonly retry429DelaysMs: readonly number[]
 
@@ -343,6 +343,14 @@ export class GeminiRateLimiter {
 
       return res
     }
+  }
+
+  configureFromRpm(rpmLimit?: number): void {
+    const parsed = Number(rpmLimit)
+    if (!Number.isFinite(parsed) || parsed < 2) return
+    const safeRpm = Math.max(1, Math.min(60, Math.trunc(parsed) - 1))
+    this.maxRequestsPerWindow = safeRpm
+    this.minIntervalMs = Math.max(500, Math.ceil(this.windowMs / safeRpm))
   }
 
   getStatus(): GeminiLimiterStatus {

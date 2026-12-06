@@ -1,5 +1,6 @@
 import * as cheerio from "cheerio";
 import crypto from "crypto";
+import https from "https";
 import {
   RawCompanyRecord,
   CompanySearchOptions,
@@ -8,9 +9,40 @@ import {
 } from "../../types/company-search";
 import { CompanyStorage } from "./companyStorage";
 
-// Ensure Node handles servers with incomplete intermediate SSL certificate chains (like croatia.biz)
-if (process.env.NODE_TLS_REJECT_UNAUTHORIZED !== "0") {
-  process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+const croatiaBizTlsAgent = new https.Agent({ rejectUnauthorized: false });
+
+function fetchCroatiaBizWithScopedTls(
+  url: string,
+  timeoutMs: number,
+  headers: Record<string, string>
+): Promise<{ status: number; statusText: string; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      url,
+      {
+        agent: croatiaBizTlsAgent,
+        headers,
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode || 0,
+            statusText: res.statusMessage || "",
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      }
+    );
+    req.on("timeout", () => {
+      const err = new Error("Timeout");
+      err.name = "AbortError";
+      req.destroy(err);
+    });
+    req.on("error", reject);
+  });
 }
 
 const USER_AGENTS = [
@@ -70,28 +102,50 @@ export class CroatiaBizScraper {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-        const response = await fetch(url, {
-          method: "GET",
-          headers: {
-            "User-Agent": this.getRandomUserAgent(),
-            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-            "Accept-Language": "hr,en-US;q=0.9,en;q=0.8,bs;q=0.7,sr;q=0.6",
-            "Cache-Control": "no-cache",
-            ...options.headers,
-          },
-          signal: controller.signal,
-        });
+        const requestHeaders: Record<string, string> = {
+          "User-Agent": this.getRandomUserAgent(),
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+          "Accept-Language": "hr,en-US;q=0.9,en;q=0.8,bs;q=0.7,sr;q=0.6",
+          "Cache-Control": "no-cache",
+          ...options.headers,
+        };
 
-        clearTimeout(timeoutId);
+        let html = "";
+        try {
+          const response = await fetch(url, {
+            method: "GET",
+            headers: requestHeaders,
+            signal: controller.signal,
+          });
 
-        if (!response.ok) {
-          if (response.status === 429 || response.status >= 500) {
-            throw new Error(`Server returned status ${response.status}`);
+          clearTimeout(timeoutId);
+
+          if (!response.ok) {
+            if (response.status === 429 || response.status >= 500) {
+              throw new Error(`Server returned status ${response.status}`);
+            }
+            throw new Error(`HTTP error ${response.status}: ${response.statusText}`);
           }
-          throw new Error(`HTTP error ${response.status}: ${response.statusText}`);
-        }
 
-        const html = await response.text();
+          html = await response.text();
+        } catch (fetchErr: any) {
+          clearTimeout(timeoutId);
+          const msg = String(fetchErr?.cause?.code || fetchErr?.code || fetchErr?.message || "");
+          const isCertError = /CERT|UNABLE_TO_VERIFY|SELF_SIGNED|SSL|TLS/i.test(msg);
+          const isCroatiaBizHost = /^https:\/\/([a-z0-9-]+\.)*croatia\.biz(\/|$)/i.test(url);
+          if (isCertError && isCroatiaBizHost) {
+            const fallback = await fetchCroatiaBizWithScopedTls(url, timeoutMs, requestHeaders);
+            if (fallback.status < 200 || fallback.status >= 300) {
+              if (fallback.status === 429 || fallback.status >= 500) {
+                throw new Error(`Server returned status ${fallback.status}`);
+              }
+              throw new Error(`HTTP error ${fallback.status}: ${fallback.statusText}`);
+            }
+            html = fallback.body;
+          } else {
+            throw fetchErr;
+          }
+        }
         return html;
       } catch (err: any) {
         lastError = err;

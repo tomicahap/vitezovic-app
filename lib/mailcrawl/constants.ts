@@ -153,16 +153,16 @@ export const CROATIAN_NICHE_CATEGORIES: { category: string; terms: string[] }[] 
     ]
   },
   {
-    category: 'Edukacija, kultura i udruge',
+    category: 'Edukacija, izdavaštvo i zaklade',
     terms: [
       'škola stranih jezika',
-      'glazbena i likovna radionica',
-      'zavičajni muzej i udruga',
-      'kulturno umjetničko društvo',
-      'udruga za očuvanje baštine',
-      'dječji vrtić privatni',
+      'privatni dječji vrtić',
       'obrazovanje odraslih i učilište',
-      'zaklada za kulturu i znanost'
+      'zaklada za kulturu i znanost',
+      'obiteljska tvrtka tradicija',
+      'privatna poliklinika',
+      'hotel baština heritage',
+      'nakladništvo i knjige'
     ]
   }
 ]

@@ -25,11 +25,14 @@ export async function POST(
       return NextResponse.json({ ok: false, error: 'Unesite valjanu e-mail adresu za primanje testnog maila.' }, { status: 400 })
     }
 
+    const rawSubject = (email_subject || lead.email_subject || 'Poziv za donaciju').trim()
+    const testSubject = rawSubject.toUpperCase().startsWith('[TEST]') ? rawSubject : `[TEST] ${rawSubject}`
+
     const tempLead = {
       ...lead,
       contact_person: contact_person !== undefined ? contact_person : lead.contact_person,
       email: email || lead.email,
-      email_subject: email_subject || lead.email_subject,
+      email_subject: testSubject,
       email_body: email_body || lead.email_body
     }
 

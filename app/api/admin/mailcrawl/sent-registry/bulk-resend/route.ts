@@ -7,7 +7,8 @@ import {
   startBulkResend,
 } from '@/lib/mailcrawl/bulk-send-state'
 import { sendDonationEmail } from '@/lib/mailcrawl/mailer'
-import { buildGreeting, capitalizeRespectfulPronouns } from '@/lib/mailcrawl/ai'
+import { buildGreeting, buildSmartFollowUpEmail, capitalizeRespectfulPronouns } from '@/lib/mailcrawl/ai'
+import { getDonationPublicStats } from '@/lib/mailcrawl/db'
 import { DoNotContactBlockedError } from '@/lib/do-not-contact'
 
 export const runtime = 'nodejs'
@@ -23,6 +24,8 @@ export async function POST(req: NextRequest) {
       ids = [],
       delaySec,
       addReminderPrefix = true,
+      useShortFollowUp = true,
+      ignoreCooldown = false,
       dryRunPreflight = false,
       testOnly = false,
       testEmail,
@@ -36,7 +39,9 @@ export async function POST(req: NextRequest) {
     }
 
     const numericIds = ids.map((id: any) => Number(id)).filter((id: number) => Number.isFinite(id) && id > 0)
-    const { eligible, preflight } = analyzeBulkResendItems(numericIds)
+    const { eligible, preflight } = analyzeBulkResendItems(numericIds, {
+      ignoreCooldown: Boolean(ignoreCooldown),
+    })
     const settings = getCampaignSettings()
     const dailySentCount = getDailySentCount()
     const parsedLimit = parseInt(String(settings.bulk_send_daily_limit || '150'), 10)
@@ -68,16 +73,24 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         )
       }
-      const baseSubject = (sample.subject || 'Zamolba za podršku Hrvatskom rodoslovnom društvu').trim()
-      const finalSubject =
-        addReminderPrefix && !baseSubject.startsWith('[Podsjetnik]')
-          ? `[Podsjetnik] ${baseSubject}`
-          : baseSubject
-      const greeting = buildGreeting({ contact_person: sample.contact_person })
-      const finalBody = capitalizeRespectfulPronouns(
-        (sample.body || '').trim() ||
-          `${greeting}\n\nLjubazno Vam se ponovno obraćamo vezano uz podršku radu Hrvatskog rodoslovnog društva "Pavao Ritter Vitezović".`
-      )
+      let finalSubject: string
+      let finalBody: string
+      if (useShortFollowUp !== false) {
+        const fu = buildSmartFollowUpEmail(sample, settings, getDonationPublicStats())
+        finalSubject = fu.subject
+        finalBody = fu.body
+      } else {
+        const baseSubject = (sample.subject || 'Zamolba za podršku Hrvatskom rodoslovnom društvu').trim()
+        finalSubject =
+          addReminderPrefix && !baseSubject.startsWith('[Podsjetnik]')
+            ? `[Podsjetnik] ${baseSubject}`
+            : baseSubject
+        const greeting = buildGreeting({ contact_person: sample.contact_person })
+        finalBody = capitalizeRespectfulPronouns(
+          (sample.body || '').trim() ||
+            `${greeting}\n\nLjubazno Vam se ponovno obraćamo vezano uz podršku radu Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”.`
+        )
+      }
       await sendDonationEmail(
         {
           name: sample.company_name || 'Primatelj',
@@ -101,6 +114,8 @@ export async function POST(req: NextRequest) {
       sentIds: numericIds,
       delaySec,
       addReminderPrefix: Boolean(addReminderPrefix),
+      useShortFollowUp: useShortFollowUp !== false,
+      ignoreCooldown: Boolean(ignoreCooldown),
       actor: auth.actor,
     })
 

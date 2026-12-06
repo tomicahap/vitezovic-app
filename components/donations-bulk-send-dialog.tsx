@@ -55,7 +55,10 @@ export function DonationsBulkSendDialog({
   const [dailyLimit, setDailyLimit] = React.useState(150)
   const [delaySec, setDelaySec] = React.useState("3.5")
   const [autoFillTemplate, setAutoFillTemplate] = React.useState(true)
+  const [includeHrdMembers, setIncludeHrdMembers] = React.useState(false)
   const [addReminderPrefix, setAddReminderPrefix] = React.useState(true)
+  const [useShortFollowUp, setUseShortFollowUp] = React.useState(true)
+  const [ignoreCooldown, setIgnoreCooldown] = React.useState(false)
   const [testEmail, setTestEmail] = React.useState(defaultTestEmail || "")
   const [sendingTest, setSendingTest] = React.useState(false)
   const [startingSend, setStartingSend] = React.useState(false)
@@ -82,6 +85,8 @@ export function DonationsBulkSendDialog({
           ids: selectedIds,
           dryRunPreflight: true,
           autoFillTemplate,
+          includeHrdMembers,
+          ignoreCooldown,
         }),
       })
       const data = await res.json()
@@ -100,7 +105,7 @@ export function DonationsBulkSendDialog({
     } finally {
       setLoadingPreflight(false)
     }
-  }, [open, selectedIds, endpoint, autoFillTemplate])
+  }, [open, selectedIds, endpoint, autoFillTemplate, includeHrdMembers, ignoreCooldown])
 
   React.useEffect(() => {
     loadPreflight()
@@ -121,7 +126,10 @@ export function DonationsBulkSendDialog({
           testOnly: true,
           testEmail: testEmail.trim(),
           autoFillTemplate,
+          includeHrdMembers,
           addReminderPrefix,
+          useShortFollowUp,
+          ignoreCooldown,
         }),
       })
       const data = await res.json()
@@ -147,7 +155,10 @@ export function DonationsBulkSendDialog({
           ids: selectedIds,
           delaySec: parseFloat(delaySec) || 3.5,
           autoFillTemplate,
+          includeHrdMembers,
           addReminderPrefix,
+          useShortFollowUp,
+          ignoreCooldown,
         }),
       })
       const data = await res.json()
@@ -231,6 +242,19 @@ export function DonationsBulkSendDialog({
                 {preflight.skippedInvalidOrRejected > 0 && (
                   <Badge variant="outline">Neispravno / Donator / Odbijeno: {preflight.skippedInvalidOrRejected}</Badge>
                 )}
+                {(preflight.skippedHrdMember || 0) > 0 && (
+                  <Badge variant="outline" className="border-[#CEA369] text-[#7C2D12]">
+                    Članovi HRD-a: {preflight.skippedHrdMember}
+                  </Badge>
+                )}
+                {(preflight.skippedCooldown || 0) > 0 && (
+                  <Badge variant="outline" className="border-amber-300 text-amber-800">
+                    Čeka razdoblje hlađenja: {preflight.skippedCooldown}
+                  </Badge>
+                )}
+                {(preflight.skippedMaxResends || 0) > 0 && (
+                  <Badge variant="outline">Dosegnut maks. podsjetnika: {preflight.skippedMaxResends}</Badge>
+                )}
               </div>
             )}
           </div>
@@ -278,24 +302,61 @@ export function DonationsBulkSendDialog({
             </div>
 
             {mode === "initial" ? (
-              <div className="flex items-center justify-between p-3 rounded-lg border bg-muted/20">
-                <div>
-                  <div className="font-medium text-foreground">Automatski pripremi kontakte bez teksta</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Ako neki odabrani kontakt još nema AI nacrt, primijeni brzi personalizirani predložak.
+              <div className="space-y-2">
+                <div className="flex items-center justify-between p-3 rounded-lg border bg-muted/20">
+                  <div>
+                    <div className="font-medium text-foreground">Automatski pripremi kontakte bez teksta</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Ako neki odabrani kontakt još nema AI nacrt, primijeni brzi personalizirani predložak.
+                    </div>
                   </div>
+                  <Switch checked={autoFillTemplate} onCheckedChange={setAutoFillTemplate} />
                 </div>
-                <Switch checked={autoFillTemplate} onCheckedChange={setAutoFillTemplate} />
+                {(preflight?.skippedHrdMember || 0) > 0 || includeHrdMembers ? (
+                  <div className="flex items-center justify-between p-3 rounded-lg border border-[#CEA369]/50 bg-[#FEFCE8]/60">
+                    <div>
+                      <div className="font-medium text-[#7C2D12]">Uključi i članove Društva u ovu seriju</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Zadano su isključeni kako članovi ne bi dobivali hladne B2B pozive.
+                      </div>
+                    </div>
+                    <Switch checked={includeHrdMembers} onCheckedChange={setIncludeHrdMembers} />
+                  </div>
+                ) : null}
               </div>
             ) : (
-              <div className="flex items-center justify-between p-3 rounded-lg border bg-muted/20">
-                <div>
-                  <div className="font-medium text-foreground">Dodaj oznaku [Podsjetnik] u predmet</div>
-                  <div className="text-[11px] text-muted-foreground">
-                    Automatski ističe da se radi o ljubaznom podsjetniku na prethodni poziv.
+              <div className="space-y-2">
+                <div className="flex items-center justify-between p-3 rounded-lg border border-[#D97706]/30 bg-[#FEFCE8]/60">
+                  <div>
+                    <div className="font-medium text-[#7C2D12]">Pošalji kratki ljudski podsjetnik (preporučeno)</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Umjesto ponavljanja cijelog prvog pisma šalje kratku, osobnu poruku od 3 rečenice s napretkom cilja.
+                    </div>
                   </div>
+                  <Switch checked={useShortFollowUp} onCheckedChange={setUseShortFollowUp} />
                 </div>
-                <Switch checked={addReminderPrefix} onCheckedChange={setAddReminderPrefix} />
+                {!useShortFollowUp && (
+                  <div className="flex items-center justify-between p-3 rounded-lg border bg-muted/20">
+                    <div>
+                      <div className="font-medium text-foreground">Dodaj oznaku [Podsjetnik] u predmet</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Automatski ističe da se radi o ljubaznom podsjetniku na prethodni poziv.
+                      </div>
+                    </div>
+                    <Switch checked={addReminderPrefix} onCheckedChange={setAddReminderPrefix} />
+                  </div>
+                )}
+                {((preflight?.skippedCooldown || 0) > 0 || ignoreCooldown) && (
+                  <div className="flex items-center justify-between p-3 rounded-lg border bg-muted/20">
+                    <div>
+                      <div className="font-medium text-foreground">Zaobiđi razdoblje hlađenja (cooldown)</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        Omogućuje slanje i kontaktima kojima još nije prošao preporučeni razmak od zadnjeg maila.
+                      </div>
+                    </div>
+                    <Switch checked={ignoreCooldown} onCheckedChange={setIgnoreCooldown} />
+                  </div>
+                )}
               </div>
             )}
           </div>

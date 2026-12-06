@@ -315,13 +315,23 @@ export function validateAiDraft(params: {
     issues.push('Lažna familijarnost („Prateći rad…”) — izbjegavati takve tvrdnje')
   }
 
-  // 4. Curenje predloška / placeholderi
+  // 4. Curenje predloška, JSON-a ili birokratskih fraza
   if (
     /\{\{[^}]+\}\}|\[(?:ime|prezime|tvrtk|grad|mjesto|datum|iznos|naziv)[^\]]*\]|\b(?:undefined|null|CREO)\b/i.test(
       fullOutput
     )
   ) {
     issues.push('Otkriven nepopunjen placeholder ili ostaci primjera u tekstu')
+  }
+  if (/[{}]/.test(fullOutput) || /"personalized_intro"|"subject"|```/i.test(fullOutput)) {
+    issues.push('Otkriveno curenje sirovog JSON/markdown formata u tekstu')
+  }
+  if (/\b(?:subjekt\s+vaša\s+organizacija|opće\s+poslovanje|subjekt\s+pronađen\s+u\s+registru)\b/i.test(fullOutput)) {
+    issues.push('Otkrivena neobrađena generička fraza iz baze')
+  }
+  const subjTrimmed = String(params.subject || '').trim()
+  if (subjTrimmed.length > 95) {
+    issues.push(`Predmet e-maila je predug (${subjTrimmed.length} znakova, preporučeno do 70)`)
   }
 
   // 5. Provjera duljine tijela (bez predmeta)

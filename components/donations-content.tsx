@@ -42,7 +42,10 @@ import {
   Download,
   FileSpreadsheet,
   ShieldBan,
-  Square
+  Square,
+  LayoutDashboard,
+  BookOpen,
+  Award,
 } from "lucide-react"
 import { cn, formatDateDMY, formatDateTimeDMY } from "@/lib/utils"
 import {
@@ -51,10 +54,12 @@ import {
   FinishActionButton,
   SaveActionButton,
 } from "@/components/ui/action-bar"
+import { SectionTabsBar, type SectionTabItem } from "@/components/ui/section-tabs"
 import { useAuth } from "@/contexts/auth-context"
 import { useMembers, isAdminAccountEntry } from "@/contexts/members-context"
 import { useActivityLog } from "@/contexts/activity-log-context"
 import { buildGreeting, capitalizeRespectfulPronouns } from "@/lib/mailcrawl/text-helpers"
+import { computeLeadQuality } from "@/lib/mailcrawl/scoring"
 import { CROATIAN_NICHE_CATEGORIES } from "@/lib/mailcrawl/constants"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -87,6 +92,15 @@ import { DonationsBulkSendDialog } from "@/components/donations-bulk-send-dialog
 import { DonationsImportDialog } from "@/components/donations-import-dialog"
 import { DonationsOptOutDialog } from "@/components/donations-opt-out-dialog"
 import {
+  DonationsOverviewPanel,
+  type DonationsDashboardStats,
+} from "@/components/donations/donations-overview-panel"
+import {
+  DonationsSentPanel,
+  type SentFilterMode,
+} from "@/components/donations/donations-sent-panel"
+import { DonationsLedgerPanel } from "@/components/donations/donations-ledger-panel"
+import {
   DonationThankYouDialog,
   type DonationThankYouTarget,
 } from "@/components/donation-thank-you-dialog"
@@ -113,7 +127,7 @@ export function DonationsContent() {
   const { user } = useAuth()
   const { members } = useMembers()
   const { addLog } = useActivityLog()
-  const [activeTab, setActiveTab] = React.useState("search")
+  const [activeTab, setActiveTab] = React.useState<"overview" | "search" | "leads" | "sent" | "ledger" | "settings">("overview")
 
   const hasLoggedViewRef = React.useRef(false)
   React.useEffect(() => {
@@ -130,24 +144,14 @@ export function DonationsContent() {
   }, [user?.id])
   
   // Stats
-  const [stats, setStats] = React.useState<{
-    total: number
-    newCount: number
-    draftCount: number
-    remainingCount?: number
-    sentCount: number
-    donorCount?: number
-    totalDonatedEur?: number
-    rejectedCount: number
-    registrySentTotal: number
-    optOutCount?: number
-    dailySentCount?: number
-    dailyLimit?: number
-    serperConfigured?: boolean
-    tavilyConfigured?: boolean
-    firecrawlConfigured?: boolean
-    byType: { tvrtka: number; obrt: number; udruga: number }
-  }>({
+  const [stats, setStats] = React.useState<
+    DonationsDashboardStats & {
+      serperConfigured?: boolean
+      tavilyConfigured?: boolean
+      firecrawlConfigured?: boolean
+      byType: { tvrtka: number; obrt: number; udruga: number }
+    }
+  >({
     total: 0,
     newCount: 0,
     draftCount: 0,
@@ -155,9 +159,19 @@ export function DonationsContent() {
     sentCount: 0,
     donorCount: 0,
     totalDonatedEur: 0,
+    targetEur: 5000,
+    conversionRate: 0,
     rejectedCount: 0,
     registrySentTotal: 0,
     optOutCount: 0,
+    bouncedCount: 0,
+    optedOutCount: 0,
+    followUpEligibleCount: 0,
+    thankYouPendingCount: 0,
+    receiptPendingCount: 0,
+    tierCounts: { A: 0, B: 0, C: 0 },
+    monthlyDonations: [],
+    donorBreakdown: { campaign: 0, member: 0, direct: 0 },
     dailySentCount: 0,
     dailyLimit: 150,
     serperConfigured: false,
@@ -298,12 +312,17 @@ export function DonationsContent() {
   const [leads, setLeads] = React.useState<Lead[]>([])
   const [leadFilterStatus, setLeadFilterStatus] = React.useState("pending")
   const [leadFilterType, setLeadFilterType] = React.useState("all")
+  const [leadFilterTier, setLeadFilterTier] = React.useState("all")
+  const [leadSort, setLeadSort] = React.useState<"quality" | "newest">("quality")
   const [leadSearchQuery, setLeadSearchQuery] = React.useState("")
   const [leadsLoading, setLeadsLoading] = React.useState(false)
 
-  // Sent Registry list state
+  // Sent Registry & Ledger state
   const [sentRegistry, setSentRegistry] = React.useState<SentRegistryItem[]>([])
   const [sentFilter, setSentFilter] = React.useState("")
+  const [sentFilterMode, setSentFilterMode] = React.useState<SentFilterMode>("all")
+  const [ledgerFilter, setLedgerFilter] = React.useState("all")
+  const [scanningBounces, setScanningBounces] = React.useState(false)
   const [donorSentItem, setDonorSentItem] = React.useState<SentRegistryItem | null>(null)
   const [resendItem, setResendItem] = React.useState<SentRegistryItem | null>(null)
   const [resendDialogOpen, setResendDialogOpen] = React.useState(false)
@@ -379,6 +398,9 @@ export function DonationsContent() {
   const [donorAmount, setDonorAmount] = React.useState("50.00")
   const [donorDate, setDonorDate] = React.useState(new Date().toISOString().split("T")[0])
   const [donorNote, setDonorNote] = React.useState("Uplaćeno prema pozivu za donaciju")
+  const [donorPaymentMethod, setDonorPaymentMethod] = React.useState("Transakcijski račun / Virman")
+  const [donorReceiptIssued, setDonorReceiptIssued] = React.useState(false)
+  const [donorPublicAckConsent, setDonorPublicAckConsent] = React.useState(false)
   const [savingDonor, setSavingDonor] = React.useState(false)
   const [openThankYouAfterDonorSave, setOpenThankYouAfterDonorSave] = React.useState(false)
   const [openThankYouAfterDirectSave, setOpenThankYouAfterDirectSave] = React.useState(false)
@@ -419,6 +441,8 @@ export function DonationsContent() {
       const params = new URLSearchParams()
       if (leadFilterStatus !== "all") params.append("status", leadFilterStatus)
       if (leadFilterType !== "all") params.append("entity_type", leadFilterType)
+      if (leadFilterTier !== "all") params.append("quality_tier", leadFilterTier)
+      if (leadSort) params.append("sort", leadSort)
       if (leadSearchQuery) params.append("q", leadSearchQuery)
       const res = await fetch(`/api/admin/mailcrawl/leads?${params.toString()}`)
       if (res.ok) {
@@ -430,7 +454,7 @@ export function DonationsContent() {
     } finally {
       setLeadsLoading(false)
     }
-  }, [leadFilterStatus, leadFilterType, leadSearchQuery])
+  }, [leadFilterStatus, leadFilterType, leadFilterTier, leadSort, leadSearchQuery])
 
   // Load sent registry
   const fetchSearchHistory = React.useCallback(async () => {
@@ -545,7 +569,7 @@ export function DonationsContent() {
   // Keep selections synced and reset pagination on filter changes
   React.useEffect(() => {
     setLeadsPage(1)
-  }, [leadFilterStatus, leadFilterType, leadSearchQuery])
+  }, [leadFilterStatus, leadFilterType, leadFilterTier, leadSort, leadSearchQuery])
 
   React.useEffect(() => {
     const validIds = new Set(leads.map((l) => Number(l.id)).filter((id) => Number.isFinite(id)))
@@ -1069,6 +1093,9 @@ export function DonationsContent() {
     setDonorAmount(lead.donated_amount || settings?.suggested_amount_eur || "50.00")
     setDonorDate(lead.donated_at || new Date().toISOString().split("T")[0])
     setDonorNote(lead.donation_note || "Uplaćeno prema pozivu za donaciju")
+    setDonorPaymentMethod("Transakcijski račun / Virman")
+    setDonorReceiptIssued(false)
+    setDonorPublicAckConsent(false)
     setDonorDialogOpen(true)
   }
 
@@ -1079,7 +1106,85 @@ export function DonationsContent() {
     setDonorAmount(item.donated_amount || settings?.suggested_amount_eur || "50.00")
     setDonorDate(item.donated_at || new Date().toISOString().split("T")[0])
     setDonorNote(item.donation_note || "Uplaćeno prema pozivu za donaciju")
+    setDonorPaymentMethod(item.payment_method || "Transakcijski račun / Virman")
+    setDonorReceiptIssued(Boolean(item.receipt_issued))
+    setDonorPublicAckConsent(Boolean(item.public_ack_consent))
     setDonorDialogOpen(true)
+  }
+
+  const handleScanBounces = async () => {
+    setScanningBounces(true)
+    try {
+      const res = await fetch("/api/admin/mailcrawl/sent-registry/scan-bounces", {
+        method: "POST",
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.ok) {
+        if (data.matchedCount > 0) {
+          toast.warning(data.message)
+        } else {
+          toast.success(data.message)
+        }
+        fetchStats()
+        fetchSentRegistry()
+        fetchLeads()
+      } else {
+        toast.error(data.error || "Skeniranje Gmaila nije uspjelo.")
+      }
+    } catch {
+      toast.error("Greška pri spajanju s poslužiteljem.")
+    } finally {
+      setScanningBounces(false)
+    }
+  }
+
+  const handleUpdateDeliveryStatus = async (item: SentRegistryItem, nextStatus: "sent" | "replied") => {
+    if (!item.id) return
+    try {
+      const res = await fetch("/api/admin/mailcrawl/sent-registry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "update_delivery_status",
+          id: item.id,
+          deliveryStatus: nextStatus,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.ok) {
+        toast.success(nextStatus === "replied" ? "Označeno da je primatelj odgovorio." : "Oznaka odgovora uklonjena.")
+        fetchSentRegistry()
+        fetchStats()
+      } else {
+        toast.error(data.error || "Greška pri promjeni statusa.")
+      }
+    } catch {
+      toast.error("Greška pri spajanju s poslužiteljem.")
+    }
+  }
+
+  const applyShortFollowUpToResend = () => {
+    if (!resendItem) return
+    const greeting = buildGreeting({ contact_person: resendItem.contact_person })
+    const company = (resendItem.company_name || "").trim()
+    const goalText =
+      (settings?.campaign_goal || "").trim() ||
+      "nabavu profesionalnog knjižnog skenera i opreme za digitalizaciju starih matičnih knjiga"
+    const donated = Number(stats.totalDonatedEur || 0)
+    const target = Number(stats.targetEur || 5000)
+    const progressPart =
+      donated > 0 && target > 0
+        ? ` U dosadašnjoj akciji prikupili smo ${donated.toFixed(0)} EUR od potrebnih ${target.toFixed(0)} EUR.`
+        : ""
+    const baseSubj = (resendItem.subject || "Podrška očuvanju hrvatske baštine").replace(/^\[Podsjetnik\]\s*/i, "").trim()
+    setResendSubject(
+      baseSubj.length <= 55 ? `Kratki podsjetnik: ${baseSubj}` : "Kratki podsjetnik — HRD „Pavao Ritter Vitezović”"
+    )
+    setResendBody(
+      capitalizeRespectfulPronouns(
+        `${greeting}\n\nljubazno i kratko provjeravamo je li naša prethodna zamolba${company ? ` upućena za ${company}` : ""} stigla do Vas.\n\nNaša akcija za ${goalText.replace(/\.$/, "")} je u tijeku.${progressPart} Podsjećamo da je donacija porezno priznati rashod (do 2% prihoda) te na zahtjev izdajemo službenu potvrdu za knjigovodstvo. Podaci za uplatu i 2D barkod nalaze se u nastavku.\n\nUnaprijed Vam zahvaljujemo na pažnji i vremenu.`
+      )
+    )
   }
 
   // Open resend dialog for sent registry item
@@ -1267,7 +1372,10 @@ export function DonationsContent() {
             donorName: donorSentItem.company_name,
             donorAmount: donorAmount,
             donorDate: donorDate,
-            donorNote: donorNote
+            donorNote: donorNote,
+            paymentMethod: donorPaymentMethod,
+            receiptIssued: donorReceiptIssued,
+            publicAckConsent: donorPublicAckConsent,
           })
         })
         const data = await res.json()
@@ -1461,13 +1569,28 @@ export function DonationsContent() {
     return leads.findIndex((l) => l.id === selectedLead.id)
   }, [leads, selectedLead?.id])
 
-  const handleNavigateLead = (delta: number) => {
+  const handleNavigateLead = React.useCallback((delta: number) => {
     if (currentLeadIndex < 0) return
     const nextIdx = currentLeadIndex + delta
     if (nextIdx >= 0 && nextIdx < leads.length) {
       openLeadPreview(leads[nextIdx])
     }
-  }
+  }, [currentLeadIndex, leads])
+
+  React.useEffect(() => {
+    if (!previewDialogOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault()
+        handleNavigateLead(1)
+      } else if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault()
+        handleNavigateLead(-1)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [previewDialogOpen, handleNavigateLead])
 
   const handleSaveLeadAndNext = async () => {
     const saved = await handleSaveLeadEdits(true)
@@ -1475,6 +1598,45 @@ export function DonationsContent() {
     toast.success("Izmjene spremljene!")
     if (currentLeadIndex >= 0 && currentLeadIndex + 1 < leads.length) {
       openLeadPreview(leads[currentLeadIndex + 1])
+    }
+  }
+
+  const handleApproveSendAndNext = async () => {
+    if (!selectedLead) return
+    setSendingEmail(true)
+    try {
+      const res = await fetch(`/api/admin/mailcrawl/leads/${selectedLead.id}/approve-and-send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: editEmail,
+          email_subject: editSubject,
+          email_body: editBody,
+          contact_person: editContact
+        })
+      })
+      const data = await res.json()
+      if (res.ok) {
+        toast.success(`Mail poslan na ${editEmail}! Učitavam sljedeći kontakt...`)
+        const nextLead =
+          currentLeadIndex >= 0 && currentLeadIndex + 1 < leads.length
+            ? leads[currentLeadIndex + 1]
+            : null
+        fetchStats()
+        fetchLeads()
+        fetchSentRegistry()
+        if (nextLead) {
+          openLeadPreview(nextLead)
+        } else {
+          setPreviewDialogOpen(false)
+        }
+      } else {
+        toast.error(data.error || "Greška pri slanju.")
+      }
+    } catch {
+      toast.error("Greška pri slanju.")
+    } finally {
+      setSendingEmail(false)
     }
   }
 
@@ -1920,88 +2082,79 @@ export function DonationsContent() {
         </div>
       </div>
 
-      {/* Stats Cards Row */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="rounded-xl border bg-card p-4 shadow-sm">
-          <div className="text-xs font-medium text-muted-foreground">UKUPNO KANDIDATA</div>
-          <div className="text-2xl font-bold mt-1">{stats.total}</div>
-          <div className="text-[11px] text-muted-foreground mt-1">
-            {stats.byType.tvrtka} tvrtki · {stats.byType.obrt} obrta · {stats.byType.udruga} udruga
-          </div>
-        </div>
+      {/* Main Tabs (Standardizirani SectionTabsBar s 6 jasnih modula) */}
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+        <SectionTabsBar
+          variant="page"
+          mobileLayout="grid"
+          ariaLabel="Izbornik modula donacija i kampanja"
+          value={activeTab}
+          onValueChange={(v) => setActiveTab(v as any)}
+          tabs={[
+            {
+              id: "overview",
+              label: "Pregled i analitika",
+              shortLabel: "Pregled",
+              icon: LayoutDashboard,
+              count: stats.donorCount ? `${stats.donorCount} don.` : undefined,
+              badgeTone: "success",
+            },
+            {
+              id: "search",
+              label: "Prikupljanje",
+              icon: Search,
+            },
+            {
+              id: "leads",
+              label: "Za slanje",
+              icon: Mail,
+              count: stats.remainingCount !== undefined ? stats.remainingCount : stats.newCount + stats.draftCount,
+              badgeTone: "warning",
+            },
+            {
+              id: "sent",
+              label: "Poslani mailovi",
+              shortLabel: "Poslani",
+              icon: ShieldCheck,
+              count: stats.registrySentTotal,
+              badgeTone: "accent",
+            },
+            {
+              id: "ledger",
+              label: "Knjiga donacija",
+              shortLabel: "Donacije",
+              icon: BookOpen,
+              count: stats.donorCount || 0,
+              badgeTone: "success",
+              hasDot: (stats.thankYouPendingCount || 0) > 0,
+            },
+            {
+              id: "settings",
+              label: "Postavke kampanje",
+              shortLabel: "Postavke",
+              icon: Settings,
+            },
+          ]}
+        />
 
-        <div className="rounded-xl border bg-card p-4 shadow-sm border-blue-500/20 bg-blue-50/10">
-          <div className="text-xs font-medium text-blue-600 dark:text-blue-400">NOVI KONTAKTI</div>
-          <div className="text-2xl font-bold mt-1 text-blue-600 dark:text-blue-400">{stats.newCount}</div>
-          <div className="text-[11px] text-muted-foreground mt-1">Čekaju AI pripremu</div>
-        </div>
-
-        <div className="rounded-xl border bg-card p-4 shadow-sm border-amber-500/20 bg-amber-50/10">
-          <div className="text-xs font-medium text-amber-600 dark:text-amber-400">NACRTI SPREMNI</div>
-          <div className="text-2xl font-bold mt-1 text-amber-600 dark:text-amber-400">{stats.draftCount}</div>
-          <div className="text-[11px] text-muted-foreground mt-1">Čekaju Vaše odobrenje</div>
-        </div>
-
-        <div className="rounded-xl border bg-card p-4 shadow-sm border-emerald-500/20 bg-emerald-50/10">
-          <div className="text-xs font-medium text-emerald-600 dark:text-emerald-400">POSLANO ZAMOLBI</div>
-          <div className="text-2xl font-bold mt-1 text-emerald-600 dark:text-emerald-400">{stats.sentCount}</div>
-          <div className="text-[11px] text-muted-foreground mt-1">Čekaju uplatu</div>
-        </div>
-
-        <div className="rounded-xl border bg-card p-4 shadow-sm border-rose-500/30 bg-rose-50/15 dark:bg-rose-950/20">
-          <div className="text-xs font-medium text-rose-600 dark:text-rose-400 flex items-center justify-between">
-            <span>UPLAĆENE DONACIJE</span>
-            <Heart className="h-4 w-4 text-rose-500 fill-rose-500" />
-          </div>
-          <div className="text-2xl font-bold mt-1 text-rose-600 dark:text-rose-400">{stats.donorCount || 0}</div>
-          <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold mt-1">
-            {stats.totalDonatedEur ? `${stats.totalDonatedEur.toFixed(2)} EUR` : "0.00 EUR"} uplaćeno
-          </div>
-        </div>
-
-        <div className="rounded-xl border bg-card p-4 shadow-sm">
-          <div className="text-xs font-medium text-muted-foreground">TRAJNI REGISTAR</div>
-          <div className="text-2xl font-bold mt-1 flex items-center gap-1.5">
-            <ShieldCheck className="h-5 w-5 text-indigo-500" />
-            {stats.registrySentTotal}
-          </div>
-          <div className="text-[11px] text-muted-foreground mt-1">Zaštićeno od duplikata</div>
-        </div>
-      </div>
-
-      {/* API Quota Metrics Panel */}
-      <DonationsQuotaPanel refreshTrigger={quotaRefreshTick} />
-
-      {/* Main Tabs */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 max-w-3xl h-auto">
-          <TabsTrigger value="search" className="flex items-center gap-2">
-            <Search className="h-4 w-4" />
-            <span>Pretraživanje</span>
-          </TabsTrigger>
-          <TabsTrigger value="leads" className="flex items-center gap-2">
-            <Mail className="h-4 w-4" />
-            <span>Za slanje</span>
-            {(stats.remainingCount !== undefined ? stats.remainingCount : (stats.newCount + stats.draftCount)) > 0 && (
-              <span className="ml-1 rounded-full bg-amber-500 text-white text-[10px] px-1.5 py-0.2 font-semibold">
-                {stats.remainingCount !== undefined ? stats.remainingCount : (stats.newCount + stats.draftCount)}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="sent" className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4" />
-            <span>Poslani mailovi</span>
-            {stats.sentCount > 0 && (
-              <span className="ml-1 rounded-full bg-emerald-600 text-white text-[10px] px-1.5 py-0.2 font-semibold">
-                {stats.sentCount}
-              </span>
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="settings" className="flex items-center gap-2">
-            <Settings className="h-4 w-4" />
-            <span>Postavke kampanje</span>
-          </TabsTrigger>
-        </TabsList>
+        {/* TAB 0: PREGLED I ANALITIKA */}
+        <TabsContent value="overview" className="space-y-6 mt-2">
+          <DonationsOverviewPanel
+            stats={stats}
+            campaignGoal={settings?.campaign_goal}
+            quotaRefreshTick={quotaRefreshTick}
+            scanningBounces={scanningBounces}
+            onScanBounces={handleScanBounces}
+            onOpenDirectDonor={() => setDirectDonorDialogOpen(true)}
+            onNavigateTab={(tab, opts) => {
+              if (opts?.leadStatus) setLeadFilterStatus(opts.leadStatus)
+              if (opts?.leadTier) setLeadFilterTier(opts.leadTier)
+              if (opts?.sentFilterMode) setSentFilterMode(opts.sentFilterMode as SentFilterMode)
+              if (opts?.ledgerFilter) setLedgerFilter(opts.ledgerFilter)
+              setActiveTab(tab)
+            }}
+          />
+        </TabsContent>
 
         {/* TAB 1: PRETRAŽIVANJE I PRONALAZAK SUBJEKATA */}
         <TabsContent value="search" className="space-y-6 mt-6">
@@ -2709,7 +2862,7 @@ export function DonationsContent() {
               </Select>
 
               <Select value={leadFilterType} onValueChange={setLeadFilterType}>
-                <SelectTrigger className="w-40 h-9 text-xs">
+                <SelectTrigger className="w-36 h-9 text-xs">
                   <SelectValue placeholder="Vrsta" />
                 </SelectTrigger>
                 <SelectContent>
@@ -2719,6 +2872,28 @@ export function DonationsContent() {
                   <SelectItem value="tvrtka">Tvrtka</SelectItem>
                   <SelectItem value="obrt">Obrt</SelectItem>
                   <SelectItem value="udruga">Udruga</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select value={leadFilterTier} onValueChange={setLeadFilterTier}>
+                <SelectTrigger className="w-36 h-9 text-xs">
+                  <SelectValue placeholder="Kvaliteta" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Svi razredi</SelectItem>
+                  <SelectItem value="A">Razred A (Top)</SelectItem>
+                  <SelectItem value="B">Razred B (Srednji)</SelectItem>
+                  <SelectItem value="C">Razred C (Slabiji)</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select value={leadSort} onValueChange={(v: any) => setLeadSort(v)}>
+                <SelectTrigger className="w-40 h-9 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="quality">Sort: Najviša kvaliteta</SelectItem>
+                  <SelectItem value="newest">Sort: Najnoviji</SelectItem>
                 </SelectContent>
               </Select>
 
@@ -2744,11 +2919,11 @@ export function DonationsContent() {
                 size="sm"
                 disabled={draftGenProgress.active}
                 onClick={() => handleBulkGenerate(undefined, "gemini")}
-                className="h-9 text-xs"
-                title="Priprema i sprema personalizirane AI nacrte za nove subjekte bez slanja e-mailova"
+                className="h-9 text-xs border-[#D97706]/50 text-[#7C2D12] bg-[#FEFCE8]/60 hover:bg-[#FEFCE8]"
+                title="Priprema personalizirane AI nacrte u skupinama po 6 (do 6× brže) bez slanja e-mailova"
               >
-                <Bot className="h-3.5 w-3.5 mr-1.5 text-amber-500" />
-                AI generiraj sve nacrte
+                <Bot className="h-3.5 w-3.5 mr-1.5 text-[#D97706]" />
+                Batch AI nacrti (6× brže)
               </Button>
             </div>
           </div>
@@ -2968,6 +3143,36 @@ export function DonationsContent() {
                           <td className="py-3 px-4">
                             <div className="font-medium text-foreground flex flex-wrap items-center gap-1.5">
                               <span>{lead.name}</span>
+                              {(() => {
+                                const q = lead.quality_tier
+                                  ? { tier: String(lead.quality_tier), score: Number(lead.quality_score || 0), reasons: computeLeadQuality(lead).reasons }
+                                  : computeLeadQuality(lead)
+                                return (
+                                  <Badge
+                                    variant="outline"
+                                    title={`Ocjena kvalitete: ${q.score}/100\n${q.reasons.join("\n")}`}
+                                    className={cn(
+                                      "text-[10px] font-bold px-1.5 py-0 cursor-help",
+                                      q.tier === "A"
+                                        ? "border-emerald-400 bg-emerald-50 text-emerald-800"
+                                        : q.tier === "B"
+                                        ? "border-amber-300 bg-amber-50 text-amber-800"
+                                        : "border-slate-300 bg-slate-50 text-slate-600"
+                                    )}
+                                  >
+                                    Razred {q.tier} ({q.score})
+                                  </Badge>
+                                )
+                              })()}
+                              {Number(lead.is_hrd_member) === 1 && !lead.member_id && lead.entity_type !== "clan" && (
+                                <Badge
+                                  variant="outline"
+                                  className="text-[10px] border-amber-400 bg-amber-50 text-amber-900"
+                                  title="E-mail adresa pripada aktivnom članu Društva — automatski zaštićeno od hladnog B2B slanja"
+                                >
+                                  Član HRD-a
+                                </Badge>
+                              )}
                               {(lead.member_id || lead.entity_type === "clan") && (
                                 lead.member_id ? (
                                   <Link
@@ -3231,396 +3436,56 @@ export function DonationsContent() {
           </div>
         </TabsContent>
 
-        {/* TAB 3: POSLANI DONACIJSKI MAILOVI & DONATORI */}
-        <TabsContent value="sent" className="space-y-4 mt-6">
-          {bulkSendJob?.mode === "resend" && (
-            <EmailSendProgressBanner
-              progress={bulkSendProgress}
-              onCancel={bulkSendJob?.running ? handleCancelBulkSend : undefined}
-              cancelling={cancellingBulkSend}
-            />
-          )}
-
-          <div className="rounded-xl border bg-card p-5 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b pb-3">
-              <div>
-                <h3 className="font-semibold text-sm flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                  Poslani donacijski mailovi & Evidencija donacija
-                </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Pregled svih poslanih mailova, broj poslanih podsjetnika po subjektu, skupno slanje podsjetnika te evidencija uplata.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {selectedSentIds.length > 0 && (
-                  <Button
-                    size="sm"
-                    disabled={Boolean(bulkSendJob?.running)}
-                    className="h-9 text-xs bg-[#1E3A5F] hover:bg-[#1E3A5F]/90 text-white border border-[#D97706]"
-                    onClick={() =>
-                      setBulkSendDialog({ open: true, mode: "resend", ids: selectedSentIds })
-                    }
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-                    Pošalji podsjetnik odabranima ({selectedSentIds.length})
-                  </Button>
-                )}
-                <Button size="sm" className="bg-rose-600 hover:bg-rose-700 text-white h-9 text-xs" onClick={() => setDirectDonorDialogOpen(true)}>
-                  <Heart className="h-3.5 w-3.5 mr-1.5 fill-current" />
-                  + Ručni upis donatora
-                </Button>
-                <div className="relative w-64">
-                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <Input
-                    placeholder="Pretraži poslane..."
-                    className="pl-8 text-xs h-9"
-                    value={sentFilter}
-                    onChange={(e) => setSentFilter(e.target.value)}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-muted/50 border-b text-muted-foreground font-medium">
-                  <tr>
-                    <th className="py-2.5 px-3 w-10">
-                      <Checkbox
-                        aria-label="Odaberi sve aktivne na stranici"
-                        checked={
-                          paginatedSent.some((s) => !(s.status === "donor" || Boolean(s.donated_amount)) && s.is_invalid_email !== 1 && s.id) &&
-                          paginatedSent
-                            .filter((s) => !(s.status === "donor" || Boolean(s.donated_amount)) && s.is_invalid_email !== 1 && s.id)
-                            .every((s) => selectedSentIds.includes(Number(s.id)))
-                        }
-                        onCheckedChange={(checked) => {
-                          const eligiblePageIds = paginatedSent
-                            .filter((s) => !(s.status === "donor" || Boolean(s.donated_amount)) && s.is_invalid_email !== 1 && s.id)
-                            .map((s) => Number(s.id))
-                          if (checked) {
-                            setSelectedSentIds((prev) => Array.from(new Set([...prev, ...eligiblePageIds])))
-                          } else {
-                            const pageSet = new Set(eligiblePageIds)
-                            setSelectedSentIds((prev) => prev.filter((id) => !pageSet.has(id)))
-                          }
-                        }}
-                      />
-                    </th>
-                    <th className="py-2.5 px-4">Subjekt & OIB</th>
-                    <th className="py-2.5 px-4">Kontakt & E-mail</th>
-                    <th className="py-2.5 px-4">Slanja & Povijest</th>
-                    <th className="py-2.5 px-4">Status uplate</th>
-                    <th className="py-2.5 px-4 text-right">Akcije</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {filteredSent.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-muted-foreground">
-                        Još nema poslanih donacijskih poziva.
-                      </td>
-                    </tr>
-                  ) : (
-                    paginatedSent.map((s) => {
-                      const isDonor = s.status === "donor" || Boolean(s.donated_amount)
-                      const sendCount = s.send_count || 1
-                      const isInvalid = s.is_invalid_email === 1
-                      const sentIdNum = Number(s.id || 0)
-                      const canBulkResend = sentIdNum > 0 && !isDonor && !isInvalid
-                      const isChecked = canBulkResend && selectedSentIds.includes(sentIdNum)
-
-                      return (
-                        <tr 
-                          key={s.id} 
-                          className={cn(
-                            "transition-colors", 
-                            isInvalid 
-                              ? "bg-rose-50/70 dark:bg-rose-950/25 border-l-4 border-l-rose-500" 
-                              : isChecked
-                              ? "bg-primary/5"
-                              : "hover:bg-muted/30"
-                          )}
-                        >
-                          <td className="py-3 px-3">
-                            <Checkbox
-                              aria-label={`Odaberi ${s.company_name}`}
-                              disabled={!canBulkResend}
-                              checked={isChecked}
-                              onCheckedChange={(checked) => {
-                                if (!canBulkResend) return
-                                if (checked) {
-                                  setSelectedSentIds((prev) => Array.from(new Set([...prev, sentIdNum])))
-                                } else {
-                                  setSelectedSentIds((prev) => prev.filter((id) => id !== sentIdNum))
-                                }
-                              }}
-                            />
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="font-medium text-foreground flex flex-wrap items-center gap-1.5">
-                              <span>{s.company_name}</span>
-                              {s.member_id && (
-                                <Link
-                                  href={`/members/${s.member_id}`}
-                                  className="inline-flex items-center rounded-full border border-[#CEA369] bg-[#FEFCE8] px-2 py-0.5 text-[10px] font-semibold text-[#1E3A5F] hover:bg-amber-100"
-                                  title="Otvori karton člana u Registru članova"
-                                >
-                                  Član Društva ↗
-                                </Link>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-muted-foreground mt-0.5">
-                              {s.oib ? `OIB: ${s.oib}` : "OIB nije naveden"}
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            {s.contact_person && (
-                              <div className="font-medium text-foreground">{s.contact_person}</div>
-                            )}
-                            <div className={cn("font-mono text-[11px]", isInvalid ? "text-rose-600 dark:text-rose-400 font-semibold line-through decoration-rose-500" : "text-primary")}>
-                              {s.recipient_email || String(s.email_norm || "").replace(/#don-.*$/, "")}
-                            </div>
-                            {isInvalid ? (
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                <Badge variant="outline" className="bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/40 text-[10px] font-semibold flex items-center gap-1">
-                                  <AlertTriangle className="h-3 w-3 text-rose-500 shrink-0" />
-                                  Neispravna adresa
-                                </Badge>
-                                <span className="text-[10px] text-rose-600 dark:text-rose-400 italic">
-                                  (Neaktivno do ispravka)
-                                </span>
-                              </div>
-                            ) : s.subject ? (
-                              <div className="text-[10px] text-muted-foreground truncate max-w-xs mt-0.5" title={s.subject}>
-                                {s.subject}
-                              </div>
-                            ) : null}
-                          </td>
-
-                          <td className="py-3 px-4">
-                            <div className="flex flex-col gap-1 items-start">
-                              <div className="flex items-center gap-1.5">
-                                <Badge variant={sendCount > 1 ? "secondary" : "outline"} className={cn("text-[11px] font-semibold", sendCount > 1 && "bg-purple-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30")}>
-                                  <Send className="h-3 w-3 mr-1" />
-                                  Poslano {sendCount}x
-                                </Badge>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-                                  onClick={() => openHistoryDialog(s)}
-                                  title="Prikaži detaljnu povijest svih slanja"
-                                >
-                                  <Clock className="h-3 w-3 mr-1" />
-                                  Povijest
-                                </Button>
-                              </div>
-                              <span className="text-[10px] text-muted-foreground">
-                                Zadnje: {formatDateTimeDMY(s.sent_at)}
-                              </span>
-                            </div>
-                          </td>
-
-                          <td className="py-3 px-4">
-                            {isDonor ? (
-                              <div className="flex flex-col gap-1 items-start">
-                                <div className="flex items-center gap-1.5">
-                                  <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium border-0 shadow-xs">
-                                    <HeartHandshake className="h-3 w-3 mr-1" />
-                                    Donator: {s.donated_amount ? `${s.donated_amount} EUR` : "Uplaćeno"}
-                                  </Badge>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-6 w-6 p-0 text-muted-foreground hover:text-emerald-600"
-                                    onClick={() => openDonorDialogForSent(s)}
-                                    title="Uredi podatke o uplatitelju"
-                                  >
-                                    <SlidersHorizontal className="h-3 w-3" />
-                                  </Button>
-                                </div>
-                                {s.thank_you_sent_at && (
-                                  <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                                    ✓ Zahvala poslana ({formatDateDMY(s.thank_you_sent_at)})
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 text-xs border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30"
-                                onClick={() => openDonorDialogForSent(s)}
-                              >
-                                <HeartHandshake className="h-3.5 w-3.5 mr-1" />
-                                Zabilježi uplatu
-                              </Button>
-                            )}
-                          </td>
-
-                          <td className="py-3 px-4 text-right">
-                            <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                              {isInvalid ? (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    className="h-7 text-xs bg-rose-600 hover:bg-rose-700 text-white font-medium shadow-xs"
-                                    onClick={() => openEditEmailDialog(s)}
-                                    title="Upišite ispravnu e-mail adresu za reaktivaciju subjekta"
-                                  >
-                                    <Mail className="h-3 w-3 mr-1" />
-                                    Ispravi e-mail
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled
-                                    className="h-7 text-xs opacity-50 cursor-not-allowed border-dashed text-muted-foreground"
-                                    title="Subjekt je neaktivan jer je adresa neispravna. Prvo upišite ispravnu adresu."
-                                  >
-                                    <RotateCcw className="h-3 w-3 mr-1" />
-                                    Pošalji ponovno
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-7 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
-                                    onClick={() => handleUnmarkInvalid(s)}
-                                    title="Poništi status neispravne adrese"
-                                  >
-                                    Poništi
-                                  </Button>
-                                </>
-                              ) : (
-                                <>
-                                  {isDonor && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      className={cn(
-                                        "h-7 text-xs px-2.5",
-                                        s.thank_you_sent_at
-                                          ? "border-emerald-500/40 text-emerald-700 bg-emerald-50/70 hover:bg-emerald-100"
-                                          : "border-[#D97706] bg-[#FEFCE8] text-[#7C2D12] hover:bg-amber-100 font-semibold"
-                                      )}
-                                      onClick={() =>
-                                        openThankYouDialog({
-                                          sentId: s.id,
-                                          leadId: s.lead_id || undefined,
-                                        })
-                                      }
-                                      title="Pripremi i pošalji personaliziranu zahvalu za donaciju"
-                                    >
-                                      <HeartHandshake className="h-3.5 w-3.5 mr-1 text-[#D97706]" />
-                                      {s.thank_you_sent_at ? "Ponovi zahvalu ✓" : "Pošalji zahvalu"}
-                                    </Button>
-                                  )}
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-7 text-xs border-blue-500/30 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30"
-                                    onClick={() => openResendDialog(s)}
-                                    title="Pošalji ponovno donacijski mail ili podsjetnik"
-                                  >
-                                    <RotateCcw className="h-3 w-3 mr-1" />
-                                    Pošalji ponovno
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-7 px-2 text-[11px] text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                                    onClick={() => handleMarkInvalid(s)}
-                                    title="Označi ovu adresu kao neispravnu (bounced/pogrešna adresa)"
-                                  >
-                                    <AlertTriangle className="h-3.5 w-3.5 mr-1 text-rose-500" />
-                                    Neispravan mail
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-7 px-2 text-[11px] text-muted-foreground hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                                    onClick={() =>
-                                      handleOptOutItem({
-                                        email: s.recipient_email || s.email_norm,
-                                        oib: s.oib,
-                                        companyName: s.company_name,
-                                        reason: "Označeno kao Ne kontaktirati iz registra poslanih mailova",
-                                      })
-                                    }
-                                    title="Dodaj na trajnu listu odjava (Ne kontaktirati)"
-                                  >
-                                    <ShieldBan className="h-3.5 w-3.5 mr-1 text-rose-600" />
-                                    Ne kontaktirati
-                                  </Button>
-                                </>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {filteredSent.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t text-xs">
-                <div className="flex items-center gap-2 text-muted-foreground">
-                  <span>Po stranici:</span>
-                  <Select
-                    value={String(sentPageSize)}
-                    onValueChange={(v) => {
-                      setSentPageSize(parseInt(v, 10) || 25)
-                      setSentPage(1)
-                    }}
-                  >
-                    <SelectTrigger className="h-7 w-18 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="25">25</SelectItem>
-                      <SelectItem value="50">50</SelectItem>
-                      <SelectItem value="100">100</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <span>
-                    Stranica <strong className="text-foreground">{safeSentPage}</strong> / {sentTotalPages} · Ukupno {filteredSent.length}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs px-2"
-                    disabled={safeSentPage <= 1}
-                    onClick={() => setSentPage((p) => Math.max(1, p - 1))}
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5 mr-1" />
-                    Prethodna
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs px-2"
-                    disabled={safeSentPage >= sentTotalPages}
-                    onClick={() => setSentPage((p) => Math.min(sentTotalPages, p + 1))}
-                  >
-                    Sljedeća
-                    <ChevronRight className="h-3.5 w-3.5 ml-1" />
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
+        {/* TAB 3: POSLANI DONACIJSKI MAILOVI */}
+        <TabsContent value="sent" className="space-y-4 mt-4">
+          <DonationsSentPanel
+            sentRegistry={sentRegistry}
+            sentFilter={sentFilter}
+            onSentFilterChange={setSentFilter}
+            statusMode={sentFilterMode}
+            onStatusModeChange={setSentFilterMode}
+            cooldownDays={Math.max(1, parseInt(String(settings?.resend_cooldown_days || "10"), 10) || 10)}
+            maxResends={Math.max(1, parseInt(String(settings?.resend_max_count || "2"), 10) || 2)}
+            selectedSentIds={selectedSentIds}
+            onSelectedSentIdsChange={setSelectedSentIds}
+            bulkSendJob={bulkSendJob}
+            bulkSendProgress={bulkSendProgress}
+            cancellingBulkSend={cancellingBulkSend}
+            onCancelBulkSend={handleCancelBulkSend}
+            onOpenBulkResend={(ids) => setBulkSendDialog({ open: true, mode: "resend", ids })}
+            onOpenDirectDonor={() => setDirectDonorDialogOpen(true)}
+            scanningBounces={scanningBounces}
+            onScanBounces={handleScanBounces}
+            onOpenHistory={openHistoryDialog}
+            onOpenDonorDialog={openDonorDialogForSent}
+            onOpenThankYou={openThankYouDialog}
+            onOpenResend={openResendDialog}
+            onMarkInvalid={handleMarkInvalid}
+            onUnmarkInvalid={handleUnmarkInvalid}
+            onOpenEditEmail={openEditEmailDialog}
+            onUpdateDeliveryStatus={handleUpdateDeliveryStatus}
+            onOptOutItem={handleOptOutItem}
+          />
         </TabsContent>
 
-        {/* TAB 4: POSTAVKE KAMPANJE */}
+        {/* TAB 4: KNJIGA DONACIJA */}
+        <TabsContent value="ledger" className="space-y-4 mt-4">
+          <DonationsLedgerPanel
+            sentRegistry={sentRegistry}
+            leads={leads}
+            initialFilter={ledgerFilter}
+            onOpenDirectDonor={() => setDirectDonorDialogOpen(true)}
+            onOpenDonorDialog={openDonorDialogForSent}
+            onOpenThankYou={openThankYouDialog}
+            onRefresh={() => {
+              fetchSentRegistry()
+              fetchStats()
+              fetchLeads()
+            }}
+          />
+        </TabsContent>
+
+        {/* TAB 5: POSTAVKE KAMPANJE */}
         <TabsContent value="settings" className="space-y-6 mt-6">
           <DonationsSettingsPanel
             externalSettings={settings}
@@ -3963,6 +3828,18 @@ export function DonationsContent() {
                   </>
                 )}
               </Button>
+              {currentLeadIndex >= 0 && currentLeadIndex + 1 < leads.length && selectedLead?.status !== "sent" && (
+                <Button
+                  type="button"
+                  onClick={handleApproveSendAndNext}
+                  disabled={sendingEmail}
+                  className={ACTION_BUTTON_STYLES.finish}
+                  title="Pošalji ovaj mail i odmah otvori sljedeći kontakt (prečac za navigaciju: Alt + strelice)"
+                >
+                  Pošalji i sljedeći
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              )}
             </div>
           </div>
         </DialogContent>
@@ -4126,6 +4003,21 @@ export function DonationsContent() {
               </div>
 
               <div className="space-y-1.5">
+                <label className="font-semibold">Način uplate:</label>
+                <Select value={donorPaymentMethod} onValueChange={setDonorPaymentMethod}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Transakcijski račun / Virman">Transakcijski račun / Virman</SelectItem>
+                    <SelectItem value="2D barkod (HUB-3A)">2D barkod (HUB-3A)</SelectItem>
+                    <SelectItem value="SEPA QR kod">SEPA QR kod</SelectItem>
+                    <SelectItem value="Gotovina / Blagajna">Gotovina / Blagajna</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
                 <label className="font-semibold">Napomena uz uplatu:</label>
                 <Input
                   placeholder="npr. Uplata po HUB-3 uplatnici preko banke..."
@@ -4133,6 +4025,25 @@ export function DonationsContent() {
                   onChange={(e) => setDonorNote(e.target.value)}
                 />
               </div>
+
+              {donorSentItem && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs cursor-pointer">
+                    <Checkbox
+                      checked={donorReceiptIssued}
+                      onCheckedChange={(checked) => setDonorReceiptIssued(Boolean(checked))}
+                    />
+                    <span>Izdana potvrda za knjigovodstvo</span>
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs cursor-pointer">
+                    <Checkbox
+                      checked={donorPublicAckConsent}
+                      onCheckedChange={(checked) => setDonorPublicAckConsent(Boolean(checked))}
+                    />
+                    <span>Suglasnost za javnu zahvalu</span>
+                  </label>
+                </div>
+              )}
 
               <label className="flex items-center gap-2 rounded-lg border border-amber-200 bg-[#FEFCE8] px-3 py-2 text-xs text-[#7C2D12] cursor-pointer">
                 <Checkbox
@@ -4198,7 +4109,19 @@ export function DonationsContent() {
             </div>
 
             <div className="space-y-1">
-              <label className="font-semibold text-muted-foreground">Tekst poruke:</label>
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-muted-foreground">Tekst poruke:</label>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 text-[11px] border-[#D97706] text-[#7C2D12] bg-[#FEFCE8]"
+                  onClick={applyShortFollowUpToResend}
+                >
+                  <Sparkles className="h-3 w-3 mr-1 text-[#D97706]" />
+                  Primijeni kratki ljudski podsjetnik
+                </Button>
+              </div>
               <Textarea
                 rows={9}
                 value={resendBody}

@@ -7,7 +7,7 @@ import {
   recordSearchHistory,
 } from '@/lib/mailcrawl/db'
 import { discoverCroatianEntities, runWithConcurrency } from '@/lib/mailcrawl/scraper'
-import { buildSmartFallbackEmail, generatePersonalizedEmail } from '@/lib/mailcrawl/ai'
+import { buildSmartFallbackEmail, generatePersonalizedEmailsBatch } from '@/lib/mailcrawl/ai'
 import {
   currentCrawlJob,
   addCrawlLog,
@@ -207,13 +207,16 @@ export async function POST(req: NextRequest) {
       if (!signal.aborted && resolvedAiMode === 'gemini' && newlyInsertedLeads.length > 0) {
         currentCrawlJob.phase = 'analyzing'
         addCrawlLog(
-          `Prikupljanje završeno! Pokrećem sekvencijalnu Gemini AI izradu nacrta za ${newlyInsertedLeads.length} novih subjekata (9/10 RPM)...`,
+          `Prikupljanje završeno! Pokrećem batch Gemini AI izradu nacrta (6 po pozivu) za ${newlyInsertedLeads.length} novih subjekata...`,
           'info'
         )
-        for (const lead of newlyInsertedLeads) {
-          if (signal.aborted || !lead.id) break
+        const BATCH_SIZE = 6
+        for (let i = 0; i < newlyInsertedLeads.length; i += BATCH_SIZE) {
+          if (signal.aborted) break
+          const chunk = newlyInsertedLeads.slice(i, i + BATCH_SIZE).filter((l) => Boolean(l.id))
+          if (chunk.length === 0) continue
           try {
-            const aiRes = await generatePersonalizedEmail(lead, settings, '', {
+            const batchResults = await generatePersonalizedEmailsBatch(chunk, settings, {
               signal,
               onRateLimitStatus: (evt) => {
                 if (evt.phase === 'pacing' || evt.phase === 'window_wait' || evt.phase === 'retry_429') {
@@ -221,17 +224,21 @@ export async function POST(req: NextRequest) {
                 }
               },
             })
-            updateLead(lead.id, {
-              email_subject: aiRes.subject,
-              email_body: aiRes.body,
-              ai_personalization_note: aiRes.personalization_note,
-              activity_summary: aiRes.concise_activity || lead.activity_summary,
-              status: 'draft_ready',
-            })
-            addCrawlLog(`AI nacrt spreman: ${lead.name} (${lead.email})`, 'success')
+            const map = new Map(batchResults.map((r) => [r.leadId, r]))
+            for (const lead of chunk) {
+              const aiRes = map.get(Number(lead.id))
+              if (!aiRes) continue
+              updateLead(lead.id!, {
+                email_subject: aiRes.subject,
+                email_body: aiRes.body,
+                ai_personalization_note: aiRes.personalization_note,
+                status: 'draft_ready',
+              })
+              addCrawlLog(`AI nacrt spreman: ${lead.name} (${lead.email})`, 'success')
+            }
           } catch (aiErr: any) {
             if (aiErr?.name === 'AbortError' || signal.aborted) break
-            addCrawlLog(`Upozorenje pri AI generiranju za ${lead.name}: ${aiErr.message}`, 'warn')
+            addCrawlLog(`Upozorenje pri batch AI generiranju: ${aiErr.message}`, 'warn')
           }
         }
       }

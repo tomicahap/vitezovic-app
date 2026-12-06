@@ -67,15 +67,68 @@ export function normalizeOrganizationName(text: string): string {
   return res
 }
 
+const GREETING_STOP_WORDS = new Set([
+  'opći', 'uvjeti', 'pravila', 'privatnosti', 'zaštita', 'podataka', 'radno', 'vrijeme',
+  'hrvatska', 'zagreb', 'split', 'rijeka', 'osijek', 'društvo', 'udruga', 'obrt',
+  'ime', 'prezime', 'vaše', 'tvrtke', 'je', 'naziv', 'adresa', 'poruka', 'kontakt',
+  'osoba', 'podaci', 'uprava', 'telefon', 'mobitel', 'pošalji', 'upit', 'korisnik',
+  'odgovorna', 'ovlaštena', 'zastupanje', 'direktor', 'vlasnik', 'predsjednik',
+  'pravo', 'obrta', 'ima', 'može', 'sva', 'naš', 'tim', 'osobni', 'kolačići', 'web', 'mail',
+])
+
+const MALE_NAMES_ENDING_IN_A = new Set([
+  'luka', 'nikola', 'matija', 'ilija', 'andrija', 'borna', 'saša', 'vanja', 'noa', 'toma',
+  'ivica', 'jurica', 'perica', 'joza', 'peja', 'nikša', 'miša', 'sava', 'jura', 'miha', 'antica',
+])
+
+const FEMALE_NAMES_NOT_ENDING_IN_A = new Set([
+  'ines', 'nives', 'iris', 'doris', 'ingrid', 'astrid', 'karmen', 'mirjam', 'dolores',
+  'ester', 'ruth', 'agnez', 'judit', 'karen', 'beatrice', 'edith', 'janet', 'helen',
+])
+
 export function buildGreeting(lead: Partial<Lead>): string {
-  const person = (lead.contact_person || '').trim()
-  if (person) {
-    const firstName = person.split(/\s+/)[0].toLowerCase()
-    const isFemale = firstName.endsWith('a') && !['luka', 'nikola', 'matija', 'ilija', 'andrija', 'borna', 'saša', 'vanja', 'noa', 'toma'].includes(firstName)
-    if (isFemale) {
-      return `Poštovana gospođo ${person},`
-    }
-    return `Poštovani gospodine ${person},`
+  const raw = (lead.contact_person || '').replace(/\s+/g, ' ').trim()
+  if (!raw) return 'Poštovani,'
+
+  const words = raw.split(/\s+/).filter(Boolean)
+  if (words.length === 0) return 'Poštovani,'
+  if (words.some((w) => GREETING_STOP_WORDS.has(w.toLowerCase()) || !/^[A-ZČĆŽŠĐa-zčćžšđ\-]+$/.test(w))) {
+    return 'Poštovani,'
+  }
+
+  const firstName = words[0].toLowerCase()
+  const isFemale =
+    FEMALE_NAMES_NOT_ENDING_IN_A.has(firstName) ||
+    (firstName.endsWith('a') && !MALE_NAMES_ENDING_IN_A.has(firstName))
+
+  if (words.length >= 2) {
+    // U hrvatskom poslovnom dopisivanju formalno se obraća s titulom + prezimenom u nominativu/vokativu
+    const lastName = words[words.length - 1]
+    return isFemale
+      ? `Poštovana gospođo ${lastName},`
+      : `Poštovani gospodine ${lastName},`
+  }
+
+  // Jedna riječ — koristi samo ako pouzdano prepoznajemo osobno ime
+  if (FEMALE_NAMES_NOT_ENDING_IN_A.has(firstName)) {
+    return `Poštovana ${words[0]},`
   }
   return 'Poštovani,'
+}
+
+/**
+ * Uklanja eventualni dupli pozdrav na početku i završnu frazu na kraju AI-generiranog uvoda.
+ */
+export function stripDuplicateGreetingAndSignoff(text: string): string {
+  if (!text) return ''
+  let clean = text.trim()
+  clean = clean.replace(
+    /^(?:poštovan[iaeo]?(?:\s+(?:gospodine|gospođo|gospodo|koleg[ae]))?(?:\s+[A-ZČĆŽŠĐ][a-zčćžšđ\-]+){0,3}\s*[,!:]?\s*\n*)+/i,
+    ''
+  )
+  clean = clean.replace(
+    /\n*(?:srdačan\s+pozdrav|s\s+poštovanjem|lijep\s+pozdrav)[,.!]?\s*$/i,
+    ''
+  )
+  return clean.trim()
 }

@@ -46,18 +46,37 @@ function ensureRestoredMailcrawlSchema(mcDestPath: string) {
       CREATE INDEX IF NOT EXISTS idx_opt_out_domain ON opt_out_registry(domain_norm);
     `)
     const leadCols = (mcDb.pragma('table_info(leads)') as any[]).map((c: any) => c.name)
-    if (leadCols.length > 0 && !leadCols.includes('name_norm')) {
-      mcDb.prepare('ALTER TABLE leads ADD COLUMN name_norm TEXT DEFAULT ""').run()
-    }
     if (leadCols.length > 0) {
+      const addLeadCol = (name: string, ddl: string) => {
+        if (!leadCols.includes(name)) {
+          mcDb.prepare(`ALTER TABLE leads ADD COLUMN ${name} ${ddl}`).run()
+        }
+      }
+      addLeadCol('name_norm', 'TEXT DEFAULT ""')
+      addLeadCol('quality_score', 'INTEGER DEFAULT 0')
+      addLeadCol('quality_tier', "TEXT DEFAULT 'B'")
+      addLeadCol('is_hrd_member', 'INTEGER DEFAULT 0')
+      addLeadCol('campaign_tag', 'TEXT DEFAULT ""')
       mcDb.exec('CREATE INDEX IF NOT EXISTS idx_leads_name_norm ON leads(name_norm)')
+      mcDb.exec('CREATE INDEX IF NOT EXISTS idx_leads_quality_tier ON leads(quality_tier)')
     }
     const sentCols = (mcDb.pragma('table_info(sent_registry)') as any[]).map((c: any) => c.name)
-    if (sentCols.length > 0 && !sentCols.includes('sent_at_iso')) {
-      mcDb.prepare('ALTER TABLE sent_registry ADD COLUMN sent_at_iso TEXT DEFAULT ""').run()
-    }
     if (sentCols.length > 0) {
+      const addSentCol = (name: string, ddl: string) => {
+        if (!sentCols.includes(name)) {
+          mcDb.prepare(`ALTER TABLE sent_registry ADD COLUMN ${name} ${ddl}`).run()
+        }
+      }
+      addSentCol('sent_at_iso', 'TEXT DEFAULT ""')
+      addSentCol('followup_stage', 'INTEGER DEFAULT 0')
+      addSentCol('last_sent_at_iso', 'TEXT DEFAULT ""')
+      addSentCol('delivery_status', "TEXT DEFAULT 'sent'")
+      addSentCol('payment_method', 'TEXT DEFAULT ""')
+      addSentCol('receipt_issued', 'INTEGER DEFAULT 0')
+      addSentCol('public_ack_consent', 'INTEGER DEFAULT 0')
+      addSentCol('campaign_tag', 'TEXT DEFAULT ""')
       mcDb.exec('CREATE INDEX IF NOT EXISTS idx_sent_registry_sent_at_iso ON sent_registry(sent_at_iso)')
+      mcDb.exec('CREATE INDEX IF NOT EXISTS idx_sent_registry_delivery_status ON sent_registry(delivery_status)')
     }
   } finally {
     try { mcDb.close() } catch {}

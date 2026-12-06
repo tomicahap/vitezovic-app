@@ -3,15 +3,19 @@ import type { CampaignSettings, Lead } from './types'
 
 /**
  * Generates the official Croatian HUB-3A payload string (HRVHUB30 specification).
- * Strict line-by-line format used by all Croatian mobile banking apps (m-zaba, PBZ, Erste George, OTP, RBA, HPB).
+ * When settings.hub3_open_amount !== 'false', leaves amount open (000000000000000) so the donor chooses any amount.
  */
 export function buildHub3Payload(settings: CampaignSettings, lead: Partial<Lead> = {}): string {
-  let rawAmount = parseFloat(String(settings.suggested_amount_eur || '50').replace(',', '.'))
-  if (isNaN(rawAmount) || rawAmount <= 0) {
-    rawAmount = 50
+  const isOpenAmount = String(settings.hub3_open_amount ?? 'true') !== 'false'
+  let amountFormatted = '000000000000000'
+  if (!isOpenAmount) {
+    let rawAmount = parseFloat(String(settings.suggested_amount_eur || '50').replace(',', '.'))
+    if (isNaN(rawAmount) || rawAmount <= 0) {
+      rawAmount = 50
+    }
+    const amountCents = Math.round(rawAmount * 100)
+    amountFormatted = String(amountCents).padStart(15, '0')
   }
-  const amountCents = Math.round(rawAmount * 100)
-  const amountFormatted = String(amountCents).padStart(15, '0')
 
   // Payer info (optional in HUB3A, populated from lead if available, truncated to spec max lengths)
   const payerName = (lead.name || '').trim().slice(0, 30)
@@ -26,7 +30,6 @@ export function buildHub3Payload(settings: CampaignSettings, lead: Partial<Lead>
   const iban = (settings.org_iban || 'HR0000000000000000000').replace(/\s+/g, '').toUpperCase().slice(0, 21)
   const model = (settings.payment_model || 'HR00').replace(/\s+/g, '').toUpperCase().slice(0, 4)
 
-  // Allow dynamic reference placeholder like {OIB} if lead has OIB
   let ref = (settings.payment_reference || '').trim()
   if (lead.oib && ref.includes('{OIB}')) {
     ref = ref.replace('{OIB}', lead.oib)
@@ -67,12 +70,57 @@ export async function generateHub3BarcodeBuffer(settings: CampaignSettings, lead
     bcid: 'pdf417',
     text: payload,
     scale: 2,
-    rowmult: 4, // povećana visina barkoda za 25% (s rowmult 3 = 102px na rowmult 4 = 128px)
+    rowmult: 4,
     height: 18,
     columns: 9,
     paddingwidth: 6,
     paddingheight: 6,
     backgroundcolor: 'FFFFFF'
+  } as any) as unknown as Promise<Buffer>)
+
+  return { pngBuffer, payload }
+}
+
+/**
+ * Generates a standard EPC069-12 v002 SEPA QR code PNG Buffer for European / Revolut / diaspora mobile banking apps.
+ */
+export async function generateSepaQrBuffer(settings: CampaignSettings): Promise<{ pngBuffer: Buffer; payload: string }> {
+  const iban = (settings.org_iban || 'HR6523600001102892498').replace(/\s+/g, '').toUpperCase().slice(0, 21)
+  const recipient = 'Hrvatsko rodoslovno drustvo Pavao Ritter Vitezovic'.slice(0, 70)
+  const purpose = (settings.payment_purpose || 'CHAR').trim().toUpperCase().slice(0, 4)
+  const description = (settings.payment_description || 'Donacija za digitalizaciju rodoslovlja').trim().slice(0, 140)
+  const isOpenAmount = String(settings.hub3_open_amount ?? 'true') !== 'false'
+
+  let amountField = ''
+  if (!isOpenAmount) {
+    const rawAmount = parseFloat(String(settings.suggested_amount_eur || '50').replace(',', '.'))
+    if (Number.isFinite(rawAmount) && rawAmount > 0) {
+      amountField = `EUR${rawAmount.toFixed(2)}`
+    }
+  }
+
+  const payload = [
+    'BCD',
+    '002',
+    '1',
+    'SCT',
+    '',
+    recipient,
+    iban,
+    amountField,
+    purpose,
+    '',
+    description,
+  ].join('\n')
+
+  const pngBuffer = await (bwipjs.toBuffer({
+    bcid: 'qrcode',
+    text: payload,
+    eclevel: 'M',
+    scale: 4,
+    paddingwidth: 4,
+    paddingheight: 4,
+    backgroundcolor: 'FFFFFF',
   } as any) as unknown as Promise<Buffer>)
 
   return { pngBuffer, payload }
