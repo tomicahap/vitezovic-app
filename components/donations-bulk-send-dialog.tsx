@@ -223,6 +223,21 @@ export function DonationsBulkSendDialog({
               </div>
             )}
 
+            {preflight && mode === "resend" && preflight.eligibleCount > 0 && (
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {(preflight.savedDraftCount || 0) > 0 && (
+                  <Badge variant="outline" className="border-purple-400 bg-purple-50 text-purple-800">
+                    Koristi spremljeni AI nacrt: {preflight.savedDraftCount}
+                  </Badge>
+                )}
+                {(preflight.fallbackTemplateCount || 0) > 0 && (
+                  <Badge variant="outline" className="border-slate-300 bg-white text-slate-700">
+                    Brzi osobni predložak: {preflight.fallbackTemplateCount}
+                  </Badge>
+                )}
+              </div>
+            )}
+
             {preflight && preflight.skippedCount > 0 && (
               <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
                 {preflight.skippedAlreadySent > 0 && (
@@ -245,6 +260,11 @@ export function DonationsBulkSendDialog({
                 {(preflight.skippedHrdMember || 0) > 0 && (
                   <Badge variant="outline" className="border-[#CEA369] text-[#7C2D12]">
                     Članovi HRD-a: {preflight.skippedHrdMember}
+                  </Badge>
+                )}
+                {(preflight.skippedReplied || 0) > 0 && (
+                  <Badge variant="outline" className="border-sky-300 text-sky-800">
+                    Već odgovorili: {preflight.skippedReplied}
                   </Badge>
                 )}
                 {(preflight.skippedCooldown || 0) > 0 && (
@@ -328,9 +348,9 @@ export function DonationsBulkSendDialog({
               <div className="space-y-2">
                 <div className="flex items-center justify-between p-3 rounded-lg border border-[#D97706]/30 bg-[#FEFCE8]/60">
                   <div>
-                    <div className="font-medium text-[#7C2D12]">Pošalji kratki ljudski podsjetnik (preporučeno)</div>
+                    <div className="font-medium text-[#7C2D12]">Pošalji osobni ljudski podsjetnik (preporučeno)</div>
                     <div className="text-[11px] text-muted-foreground">
-                      Umjesto ponavljanja cijelog prvog pisma šalje kratku, osobnu poruku od 3 rečenice s napretkom cilja.
+                      Za zapise sa spremljenim AI nacrtom uvijek šalje njihov pregledani tekst; za ostale generira kratki fazno-prilagođeni podsjetnik.
                     </div>
                   </div>
                   <Switch checked={useShortFollowUp} onCheckedChange={setUseShortFollowUp} />

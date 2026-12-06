@@ -20,8 +20,10 @@ import {
   ShieldBan,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
 } from "lucide-react"
 import { cn, formatDateDMY, formatDateTimeDMY } from "@/lib/utils"
+import { evaluateReminderEligibilityPure } from "@/lib/mailcrawl/followup-rules"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -54,6 +56,10 @@ interface DonationsSentPanelProps {
   bulkSendProgress: BulkEmailProgressState
   cancellingBulkSend: boolean
   onCancelBulkSend: () => void
+  followUpGenProgress?: BulkEmailProgressState
+  onCancelFollowUpGen?: () => void
+  onBatchGenerateFollowUps?: (ids: number[], mode: "ai" | "template") => void
+  onOpenSettingsTab?: () => void
   onOpenBulkResend: (ids: number[]) => void
   onOpenDirectDonor: () => void
   scanningBounces: boolean
@@ -96,6 +102,10 @@ export function DonationsSentPanel({
   bulkSendProgress,
   cancellingBulkSend,
   onCancelBulkSend,
+  followUpGenProgress,
+  onCancelFollowUpGen,
+  onBatchGenerateFollowUps,
+  onOpenSettingsTab,
   onOpenBulkResend,
   onOpenDirectDonor,
   scanningBounces,
@@ -123,12 +133,14 @@ export function DonationsSentPanel({
     let donors = 0
 
     for (const s of sentRegistry) {
-      const isDonor = s.status === "donor" || Boolean(s.donated_amount)
-      const isBounced = s.is_invalid_email === 1 || s.delivery_status === "bounced"
-      const isOptedOut = s.delivery_status === "opted_out"
+      const elig = evaluateReminderEligibilityPure(s, {
+        resend_cooldown_days: String(cooldownDays),
+        resend_max_count: String(maxResends),
+      })
+      const isDonor = elig.blockCode === "donor"
+      const isBounced = elig.blockCode === "bounced"
+      const isOptedOut = elig.blockCode === "opted_out"
       const isReplied = s.delivery_status === "replied"
-      const days = daysSinceIso(s.last_sent_at_iso || s.sent_at_iso)
-      const sendCount = Number(s.send_count || 1)
 
       if (isDonor) {
         donors++
@@ -139,7 +151,7 @@ export function DonationsSentPanel({
       } else {
         waiting++
         if (isReplied) replied++
-        if (sendCount < 1 + maxResends && days !== null && days >= cooldownDays) {
+        if (elig.eligible) {
           followup++
         }
       }
@@ -149,13 +161,15 @@ export function DonationsSentPanel({
 
   const filtered = React.useMemo(() => {
     return sentRegistry.filter((s) => {
-      const isDonor = s.status === "donor" || Boolean(s.donated_amount)
-      const isBounced = s.is_invalid_email === 1 || s.delivery_status === "bounced"
-      const isOptedOut = s.delivery_status === "opted_out"
+      const elig = evaluateReminderEligibilityPure(s, {
+        resend_cooldown_days: String(cooldownDays),
+        resend_max_count: String(maxResends),
+      })
+      const isDonor = elig.blockCode === "donor"
+      const isBounced = elig.blockCode === "bounced"
+      const isOptedOut = elig.blockCode === "opted_out"
       const isReplied = s.delivery_status === "replied"
-      const days = daysSinceIso(s.last_sent_at_iso || s.sent_at_iso)
-      const sendCount = Number(s.send_count || 1)
-      const canFollowUp = !isDonor && !isBounced && !isOptedOut && sendCount < 1 + maxResends && days !== null && days >= cooldownDays
+      const canFollowUp = elig.eligible
 
       if (statusMode === "waiting" && (isDonor || isBounced || isOptedOut)) return false
       if (statusMode === "followup" && !canFollowUp) return false
@@ -204,18 +218,51 @@ export function DonationsSentPanel({
         />
       )}
 
+      {followUpGenProgress && (followUpGenProgress.active || followUpGenProgress.status !== "idle") && (
+        <EmailSendProgressBanner
+          mode="prepare"
+          progress={followUpGenProgress}
+          onCancel={followUpGenProgress.active ? onCancelFollowUpGen : undefined}
+        />
+      )}
+
       <div className="rounded-xl border bg-card p-5 shadow-sm space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b pb-3">
           <div>
             <h3 className="font-serif font-bold text-base text-[#1E3A5F] flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-emerald-600" />
-              Poslani donacijski mailovi & praćenje isporuke
+              Poslani donacijski mailovi & sustav osobnih podsjetnika
             </h3>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Vremenska crta slanja, otkrivanje neisporučenih adresa putem Gmaila, kratki follow-up podsjetnici i brza evidencija odgovora/uplata.
+              Vremenska crta slanja, otkrivanje bounce adresa, priprema AI ljudskih podsjetnika za ne-donatore i pregled prije slanja.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {selectedSentIds.length > 0 && onBatchGenerateFollowUps && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={Boolean(followUpGenProgress?.active) || Boolean(bulkSendJob?.running)}
+                  className="h-9 text-xs border-[#D97706] bg-[#FEFCE8] text-[#7C2D12] hover:bg-amber-100"
+                  onClick={() => onBatchGenerateFollowUps(selectedSentIds, "ai")}
+                  title="Priprema osobne AI nacrte podsjetnika (6× po pozivu) BEZ slanja e-maila"
+                >
+                  <Sparkles className="h-3.5 w-3.5 mr-1.5 text-[#D97706]" />
+                  AI pripremi podsjetnike ({selectedSentIds.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={Boolean(followUpGenProgress?.active) || Boolean(bulkSendJob?.running)}
+                  className="h-9 text-xs"
+                  onClick={() => onBatchGenerateFollowUps(selectedSentIds, "template")}
+                  title="Brzo priprema nacrte podsjetnika predloškom BEZ slanja e-maila"
+                >
+                  Predložak ({selectedSentIds.length})
+                </Button>
+              </>
+            )}
             {selectedSentIds.length > 0 && (
               <Button
                 size="sm"
@@ -224,7 +271,7 @@ export function DonationsSentPanel({
                 onClick={() => onOpenBulkResend(selectedSentIds)}
               >
                 <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-                Kratki podsjetnik ({selectedSentIds.length})
+                Pošalji podsjetnik ({selectedSentIds.length})
               </Button>
             )}
             <Button
@@ -256,6 +303,26 @@ export function DonationsSentPanel({
               />
             </div>
           </div>
+        </div>
+
+        {/* Aktivna pravila podsjetnika sažetak */}
+        <div className="rounded-lg border border-[#CEA369]/40 bg-[#FBF9F6] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-bold text-[#1E3A5F]">Pravila podsjetnika:</span>
+            <span>✓ Samo ne-donatori</span>
+            <span>· Hlađenje: <strong>{cooldownDays} dana</strong></span>
+            <span>· Maks. podsjetnika: <strong>{maxResends}</strong></span>
+            <span>· Automatsko preskakanje: Odgovorili / Bounce / Odjavljeni / Ne kontaktirati</span>
+          </div>
+          {onOpenSettingsTab && (
+            <button
+              type="button"
+              onClick={onOpenSettingsTab}
+              className="text-[#1E3A5F] font-semibold hover:underline shrink-0"
+            >
+              Uredi pravila ↗
+            </button>
+          )}
         </div>
 
         {/* Status filter pills */}
@@ -369,11 +436,14 @@ export function DonationsSentPanel({
                   const isOptedOut = s.delivery_status === "opted_out"
                   const isReplied = s.delivery_status === "replied"
                   const sentIdNum = Number(s.id || 0)
-                  const canBulkResend = sentIdNum > 0 && !isDonor && !isInvalid && !isOptedOut
+                  const elig = evaluateReminderEligibilityPure(s, {
+                    resend_cooldown_days: String(cooldownDays),
+                    resend_max_count: String(maxResends),
+                  })
+                  const canBulkResend = sentIdNum > 0 && !elig.isHardBlocked
                   const isChecked = canBulkResend && selectedSentIds.includes(sentIdNum)
-                  const daysAgo = daysSinceIso(s.last_sent_at_iso || s.sent_at_iso)
-                  const readyForFollowUp =
-                    !isDonor && !isInvalid && !isOptedOut && sendCount < 1 + maxResends && daysAgo !== null && daysAgo >= cooldownDays
+                  const daysAgo = elig.daysSinceLastSend ?? daysSinceIso(s.last_sent_at_iso || s.sent_at_iso)
+                  const readyForFollowUp = elig.eligible
                   const isExpanded = expandedId === sentIdNum
 
                   return (
@@ -467,11 +537,27 @@ export function DonationsSentPanel({
                                 <Badge className="bg-rose-700 text-white text-[10px]">Odjavljen</Badge>
                               )}
                               {isReplied && !isDonor && (
-                                <Badge className="bg-sky-600 text-white text-[10px]">Odgovorio</Badge>
+                                <Badge className="bg-sky-600 text-white text-[10px]">Odgovorio (pauzirano)</Badge>
                               )}
                               {readyForFollowUp && (
-                                <Badge variant="outline" className="border-[#D97706] bg-[#FEFCE8] text-[#7C2D12] text-[10px]">
-                                  Spreman za podsjetnik
+                                <Badge variant="outline" className="border-emerald-400 bg-emerald-50 text-emerald-800 text-[10px]">
+                                  Spreman za {elig.nextStage}. podsjetnik
+                                </Badge>
+                              )}
+                              {!elig.isHardBlocked && !elig.eligible && elig.blockCode === "cooldown" && (
+                                <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800 text-[10px]">
+                                  Hlađenje: još {elig.daysUntilEligible} d.
+                                </Badge>
+                              )}
+                              {!elig.isHardBlocked && !elig.eligible && elig.blockCode === "max_resends" && (
+                                <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                                  Završeno ({maxResends}/{maxResends})
+                                </Badge>
+                              )}
+                              {elig.hasSavedDraft && !isDonor && !isInvalid && !isOptedOut && (
+                                <Badge variant="outline" className="border-purple-400/60 bg-purple-50 text-purple-800 text-[10px]">
+                                  <Sparkles className="h-2.5 w-2.5 mr-1" />
+                                  AI nacrt spreman
                                 </Badge>
                               )}
                               <Button
@@ -572,15 +658,15 @@ export function DonationsSentPanel({
                                     {s.thank_you_sent_at ? "Zahvala ✓" : "Zahvala"}
                                   </Button>
                                 )}
-                                {!isOptedOut && (
+                                {!isDonor && !isOptedOut && (
                                   <Button
                                     size="sm"
                                     variant="outline"
-                                    className="h-7 text-xs border-blue-500/30 text-blue-700 hover:bg-blue-50"
+                                    className="h-7 text-xs border-[#1E3A5F]/40 text-[#1E3A5F] hover:bg-[#FEFCE8] hover:border-[#D97706]"
                                     onClick={() => onOpenResend(s)}
                                   >
-                                    <RotateCcw className="h-3 w-3 mr-1" />
-                                    Podsjetnik
+                                    <RotateCcw className="h-3 w-3 mr-1 text-[#D97706]" />
+                                    {elig.hasSavedDraft ? "Studio (nacrt ✓)" : "Podsjetnik / Studio"}
                                   </Button>
                                 )}
                                 {!isDonor && !isOptedOut && (

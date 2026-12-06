@@ -16,6 +16,7 @@ import {
   buildSmartFollowUpEmail,
   capitalizeRespectfulPronouns,
 } from './ai'
+import { evaluateReminderEligibilityServer } from './followup-rules-server'
 import { assertEmailsAllowedToContact } from '@/lib/do-not-contact'
 import { DatabaseService } from '@/lib/database'
 import { abortableSleep } from '@/lib/ndjson-stream'
@@ -429,14 +430,12 @@ export function startBulkDonationSend(options: {
 
 export function analyzeBulkResendItems(
   sentIds: number[],
-  options?: { ignoreCooldown?: boolean }
+  options?: { ignoreCooldown?: boolean; ignoreReplied?: boolean }
 ): {
   eligible: SentRegistryItem[]
   preflight: PreflightSummary
 } {
   const settings = getCampaignSettings()
-  const cooldownDays = Math.max(0, parseInt(String(settings.resend_cooldown_days || '10'), 10) || 10)
-  const maxResends = Math.max(1, parseInt(String(settings.resend_max_count || '2'), 10) || 2)
   const parsedLimit = parseInt(String(settings.bulk_send_daily_limit || '150'), 10)
   const dailyLimit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 150
   const dailyLimitRemaining = Math.max(0, dailyLimit - getDailySentCount())
@@ -456,6 +455,9 @@ export function analyzeBulkResendItems(
         skippedInvalidOrRejected: 0,
         skippedCooldown: 0,
         skippedMaxResends: 0,
+        skippedReplied: 0,
+        savedDraftCount: 0,
+        fallbackTemplateCount: 0,
         dailyLimitRemaining,
       },
     }
@@ -471,64 +473,47 @@ export function analyzeBulkResendItems(
   let skippedInvalidOrRejected = 0
   let skippedCooldown = 0
   let skippedMaxResends = 0
-  const nowMs = Date.now()
-  const cooldownMs = cooldownDays * 24 * 60 * 60 * 1000
+  let skippedReplied = 0
+  let savedDraftCount = 0
+  let fallbackTemplateCount = 0
 
   for (const id of cleanIds) {
     const item = rowMap.get(id)
-    if (
-      !item ||
-      item.is_invalid_email === 1 ||
-      item.status === 'donor' ||
-      item.delivery_status === 'bounced'
-    ) {
+    if (!item) {
       skippedInvalidOrRejected++
       continue
     }
 
-    if (item.delivery_status === 'opted_out') {
-      skippedBlocked++
-      continue
-    }
+    const elig = evaluateReminderEligibilityServer(item, settings, {
+      ignoreCooldown: Boolean(options?.ignoreCooldown),
+      ignoreReplied: Boolean(options?.ignoreReplied),
+      checkDailyLimit: false,
+    })
 
-    const email = normalizeEmail(item.recipient_email || item.email_norm)
-    if (!email || !email.includes('@')) {
-      skippedMissingEmail++
-      continue
-    }
-
-    let blocked = false
-    try {
-      assertEmailsAllowedToContact(email)
-    } catch {
-      blocked = true
-    }
-    if (!blocked) {
-      const opt = isOptedOut({ email, website: item.domain_norm, oib: item.oib })
-      if (opt.optedOut) blocked = true
-    }
-    if (blocked) {
-      skippedBlocked++
-      continue
-    }
-
-    const sendCount = Number(item.send_count || 1)
-    if (sendCount >= 1 + maxResends) {
-      skippedMaxResends++
-      continue
-    }
-
-    if (!options?.ignoreCooldown && cooldownDays > 0) {
-      const lastIso = item.last_sent_at_iso || item.sent_at_iso || ''
-      if (lastIso) {
-        const lastTs = new Date(lastIso).getTime()
-        if (Number.isFinite(lastTs) && nowMs - lastTs < cooldownMs) {
-          skippedCooldown++
-          continue
-        }
+    if (!elig.eligible) {
+      if (elig.blockCode === 'donor' || elig.blockCode === 'bounced') {
+        skippedInvalidOrRejected++
+      } else if (elig.blockCode === 'opted_out' || elig.blockCode === 'do_not_contact') {
+        skippedBlocked++
+      } else if (elig.blockCode === 'missing_email') {
+        skippedMissingEmail++
+      } else if (elig.blockCode === 'replied') {
+        skippedReplied++
+      } else if (elig.blockCode === 'max_resends') {
+        skippedMaxResends++
+      } else if (elig.blockCode === 'cooldown') {
+        skippedCooldown++
+      } else {
+        skippedInvalidOrRejected++
       }
+      continue
     }
 
+    if (elig.hasSavedDraft) {
+      savedDraftCount++
+    } else {
+      fallbackTemplateCount++
+    }
     eligible.push(item)
   }
 
@@ -537,7 +522,8 @@ export function analyzeBulkResendItems(
     skippedMissingEmail +
     skippedInvalidOrRejected +
     skippedCooldown +
-    skippedMaxResends
+    skippedMaxResends +
+    skippedReplied
 
   return {
     eligible,
@@ -552,6 +538,9 @@ export function analyzeBulkResendItems(
       skippedInvalidOrRejected,
       skippedCooldown,
       skippedMaxResends,
+      skippedReplied,
+      savedDraftCount,
+      fallbackTemplateCount,
       dailyLimitRemaining,
     },
   }
@@ -563,6 +552,7 @@ export function startBulkResend(options: {
   addReminderPrefix?: boolean
   useShortFollowUp?: boolean
   ignoreCooldown?: boolean
+  ignoreReplied?: boolean
   actor?: TrashActor
 }): { started: boolean; preflight: PreflightSummary; job: BulkSendJobState } {
   const current = getBulkSendJobState()
@@ -589,6 +579,7 @@ export function startBulkResend(options: {
   const useShortFollowUp = options.useShortFollowUp !== false
   const { eligible, preflight } = analyzeBulkResendItems(options.sentIds, {
     ignoreCooldown: options.ignoreCooldown,
+    ignoreReplied: options.ignoreReplied,
   })
 
   if (eligible.length === 0) {
@@ -650,10 +641,21 @@ export function startBulkResend(options: {
         job.currentName = item.company_name || recipient
         job.currentEmail = recipient
 
+        let realLead: Lead | undefined
+        if (item.lead_id) {
+          realLead = db.prepare('SELECT * FROM leads WHERE id = ?').get(item.lead_id) as Lead | undefined
+        }
+
         let finalSubject: string
         let finalBody: string
-        if (useShortFollowUp) {
-          const fu = buildSmartFollowUpEmail(item, settings, pubStats)
+        const savedSubj = String(item.followup_subject || '').trim()
+        const savedBody = String(item.followup_body || '').trim()
+
+        if (savedSubj && savedBody) {
+          finalSubject = savedSubj
+          finalBody = savedBody
+        } else if (useShortFollowUp) {
+          const fu = buildSmartFollowUpEmail(item, settings, pubStats, realLead)
           finalSubject = fu.subject
           finalBody = fu.body
         } else {
@@ -670,20 +672,14 @@ export function startBulkResend(options: {
         }
 
         let leadObj: Partial<Lead> = {
-          name: item.company_name || 'Poštovani',
+          ...(realLead || {}),
+          name: item.company_name || realLead?.name || 'Poštovani',
           email: recipient,
-          oib: item.oib,
-          website: item.domain_norm ? `https://${item.domain_norm}` : '',
+          oib: item.oib || realLead?.oib || '',
+          website: item.domain_norm ? `https://${item.domain_norm}` : realLead?.website || '',
           contact_person: item.contact_person,
           email_subject: finalSubject,
           email_body: finalBody,
-        }
-
-        if (item.lead_id) {
-          const realLead = db.prepare('SELECT * FROM leads WHERE id = ?').get(item.lead_id) as Lead | undefined
-          if (realLead) {
-            leadObj = { ...realLead, ...leadObj }
-          }
         }
 
         try {

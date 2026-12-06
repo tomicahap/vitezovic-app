@@ -756,6 +756,9 @@ export async function simulateBackupRestore(
           { table: "sent_registry", column: "delivery_status" },
           { table: "sent_registry", column: "receipt_issued" },
           { table: "sent_registry", column: "public_ack_consent" },
+          { table: "sent_registry", column: "followup_subject" },
+          { table: "sent_registry", column: "followup_body" },
+          { table: "sent_registry", column: "followup_status" },
         ];
         for (const chk of mcColumnChecks) {
           if (allMcTablesInTest.includes(chk.table)) {

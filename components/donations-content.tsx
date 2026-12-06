@@ -99,6 +99,7 @@ import {
   DonationsSentPanel,
   type SentFilterMode,
 } from "@/components/donations/donations-sent-panel"
+import { DonationsFollowUpModal } from "@/components/donations/donations-followup-modal"
 import { DonationsLedgerPanel } from "@/components/donations/donations-ledger-panel"
 import {
   DonationThankYouDialog,
@@ -111,6 +112,7 @@ import {
   type BulkEmailProgressState,
 } from "@/lib/bulk-email-stream"
 import type { Lead, CampaignSettings, SentRegistryItem, BulkSendJobState } from "@/lib/mailcrawl/types"
+import { resolveReminderPolicy } from "@/lib/mailcrawl/followup-rules"
 import type { CrawlJobState } from "@/lib/mailcrawl/crawler-state"
 
 function formatEntityTypeLabel(entityType?: string | null): string {
@@ -326,10 +328,8 @@ export function DonationsContent() {
   const [donorSentItem, setDonorSentItem] = React.useState<SentRegistryItem | null>(null)
   const [resendItem, setResendItem] = React.useState<SentRegistryItem | null>(null)
   const [resendDialogOpen, setResendDialogOpen] = React.useState(false)
-  const [resendSubject, setResendSubject] = React.useState("")
-  const [resendBody, setResendBody] = React.useState("")
-  const [resendRecipient, setResendRecipient] = React.useState("")
-  const [resendingMail, setResendingMail] = React.useState(false)
+  const [followUpGenProgress, setFollowUpGenProgress] = React.useState<BulkEmailProgressState>(INITIAL_BULK_EMAIL_PROGRESS)
+  const followUpGenAbortRef = React.useRef<AbortController | null>(null)
   const [historyItem, setHistoryItem] = React.useState<SentRegistryItem | null>(null)
   const [historyDialogOpen, setHistoryDialogOpen] = React.useState(false)
   const [editEmailDialogOpen, setEditEmailDialogOpen] = React.useState(false)
@@ -1163,83 +1163,86 @@ export function DonationsContent() {
     }
   }
 
-  const applyShortFollowUpToResend = () => {
-    if (!resendItem) return
-    const greeting = buildGreeting({ contact_person: resendItem.contact_person })
-    const company = (resendItem.company_name || "").trim()
-    const goalText =
-      (settings?.campaign_goal || "").trim() ||
-      "nabavu profesionalnog knjižnog skenera i opreme za digitalizaciju starih matičnih knjiga"
-    const donated = Number(stats.totalDonatedEur || 0)
-    const target = Number(stats.targetEur || 5000)
-    const progressPart =
-      donated > 0 && target > 0
-        ? ` U dosadašnjoj akciji prikupili smo ${donated.toFixed(0)} EUR od potrebnih ${target.toFixed(0)} EUR.`
-        : ""
-    const baseSubj = (resendItem.subject || "Podrška očuvanju hrvatske baštine").replace(/^\[Podsjetnik\]\s*/i, "").trim()
-    setResendSubject(
-      baseSubj.length <= 55 ? `Kratki podsjetnik: ${baseSubj}` : "Kratki podsjetnik — HRD „Pavao Ritter Vitezović”"
-    )
-    setResendBody(
-      capitalizeRespectfulPronouns(
-        `${greeting}\n\nljubazno i kratko provjeravamo je li naša prethodna zamolba${company ? ` upućena za ${company}` : ""} stigla do Vas.\n\nNaša akcija za ${goalText.replace(/\.$/, "")} je u tijeku.${progressPart} Podsjećamo da je donacija porezno priznati rashod (do 2% prihoda) te na zahtjev izdajemo službenu potvrdu za knjigovodstvo. Podaci za uplatu i 2D barkod nalaze se u nastavku.\n\nUnaprijed Vam zahvaljujemo na pažnji i vremenu.`
+  const nonDonorSentItems = React.useMemo(
+    () =>
+      sentRegistry.filter(
+        (s) =>
+          !(s.status === "donor" || Boolean(s.donated_amount)) &&
+          s.is_invalid_email !== 1 &&
+          s.delivery_status !== "bounced" &&
+          s.delivery_status !== "opted_out"
+      ),
+    [sentRegistry]
+  )
+
+  const handleBatchGenerateFollowUps = async (ids: number[], mode: "ai" | "template") => {
+    if (!ids || ids.length === 0) return
+    if (followUpGenAbortRef.current) {
+      followUpGenAbortRef.current.abort()
+    }
+    const controller = new AbortController()
+    followUpGenAbortRef.current = controller
+
+    try {
+      const result = await consumeEmailSendStream<{
+        ok?: boolean
+        cancelled?: boolean
+        generated?: number
+        failed?: number
+        total?: number
+        message?: string
+        error?: string
+      }>(
+        "/api/admin/mailcrawl/sent-registry/bulk-generate-followup",
+        { ids, mode, onlyEligible: false, overwriteExisting: true, stream: true },
+        (prog) =>
+          setFollowUpGenProgress({
+            ...prog,
+            label:
+              mode === "template"
+                ? "Brza priprema nacrta podsjetnika predloškom (ne šalje e-poštu)"
+                : "Gemini AI priprema osobnih podsjetnika (ne šalje e-poštu)",
+          }),
+        controller.signal
       )
-    )
+
+      if (result?.total === 0) {
+        toast.info(result.message || "Nema odabranih ne-donatora za pripremu podsjetnika.")
+      } else if (result?.cancelled) {
+        toast.info(result.message || "Priprema nacrta podsjetnika je zaustavljena (nijedan e-mail nije poslan).")
+      } else {
+        toast.success(
+          result?.message ||
+            `Pripremljeno ${result?.generated || 0} osobnih nacrta podsjetnika (nijedan e-mail nije poslan).`
+        )
+      }
+      fetchSentRegistry()
+    } catch (err: any) {
+      if (err?.name === "AbortError") {
+        setFollowUpGenProgress((prev) => ({
+          ...prev,
+          active: false,
+          status: "cancelled",
+          finishedAt: new Date().toISOString(),
+        }))
+        toast.info("Priprema nacrta podsjetnika je zaustavljena.")
+        fetchSentRegistry()
+      } else {
+        toast.error(err?.message || "Greška pri pripremi nacrta podsjetnika.")
+      }
+    } finally {
+      followUpGenAbortRef.current = null
+    }
   }
 
-  // Open resend dialog for sent registry item
+  const handleCancelFollowUpGen = () => {
+    followUpGenAbortRef.current?.abort()
+  }
+
+  // Open Split-View Reminder Studio for sent registry non-donor item
   const openResendDialog = (item: SentRegistryItem) => {
     setResendItem(item)
-    setResendRecipient(item.recipient_email || item.email_norm)
-    const baseSubj = item.subject || `Zamolba za podršku Hrvatskom rodoslovnom društvu`
-    setResendSubject(baseSubj.startsWith("[Podsjetnik]") ? baseSubj : `[Podsjetnik] ${baseSubj}`)
-    const greeting = buildGreeting({ contact_person: item.contact_person })
-    const bodyText = item.body || `${greeting},\n\nLjubazno Vam se ponovno obraćamo vezano uz podršku radu Hrvatskog rodoslovnog društva "Pavao Ritter Vitezović".\n\nVaša podrška digitalizaciji arhivske građe, nabavi specijaliziranog skenera i informatičke opreme bila bi od iznimnog značaja za trajno očuvanje hrvatske kulturne i povijesne baštine.\n\nU privitku Vam dostavljamo podatke za uplatu donacije s 2D HUB-3A barkodom.\n\nS poštovanjem,\nHrvatsko rodoslovno društvo "Pavao Ritter Vitezović"`
-    setResendBody(capitalizeRespectfulPronouns(bodyText))
     setResendDialogOpen(true)
-  }
-
-  // Execute resend mail
-  const handleExecuteResend = async () => {
-    if (!resendItem?.id) return
-    if (!resendRecipient || !resendRecipient.includes("@")) {
-      toast.error("Unesite ispravnu e-mail adresu primatelja.")
-      return
-    }
-    setResendingMail(true)
-    try {
-      const res = await fetch(`/api/admin/mailcrawl/sent-registry/${resendItem.id}/resend`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          recipient: resendRecipient,
-          subject: resendSubject,
-          emailBody: resendBody
-        })
-      })
-      const data = await res.json()
-      if (res.ok && data.ok) {
-        toast.success(data.message || `Mail uspješno ponovno poslan na ${resendRecipient}!`)
-        setResendDialogOpen(false)
-        fetchSentRegistry()
-        fetchStats()
-        if (user) {
-          addLog({
-            userId: user.id.toString(),
-            userName: user.name,
-            userRole: user.role,
-            action: 'Ponovno slanje donacijskog maila',
-            details: `Korisnik ${user.name} je ponovno poslao donacijski mail za subjekt "${resendItem.company_name}" na ${resendRecipient}`
-          })
-        }
-      } else {
-        toast.error(data.error || "Greška pri ponovnom slanju.")
-      }
-    } catch {
-      toast.error("Greška pri pozivu poslužitelja.")
-    } finally {
-      setResendingMail(false)
-    }
   }
 
   // Open history dialog
@@ -3444,14 +3447,18 @@ export function DonationsContent() {
             onSentFilterChange={setSentFilter}
             statusMode={sentFilterMode}
             onStatusModeChange={setSentFilterMode}
-            cooldownDays={Math.max(1, parseInt(String(settings?.resend_cooldown_days || "10"), 10) || 10)}
-            maxResends={Math.max(1, parseInt(String(settings?.resend_max_count || "2"), 10) || 2)}
+            cooldownDays={resolveReminderPolicy(settings).cooldownDays}
+            maxResends={resolveReminderPolicy(settings).maxResends}
             selectedSentIds={selectedSentIds}
             onSelectedSentIdsChange={setSelectedSentIds}
             bulkSendJob={bulkSendJob}
             bulkSendProgress={bulkSendProgress}
             cancellingBulkSend={cancellingBulkSend}
             onCancelBulkSend={handleCancelBulkSend}
+            followUpGenProgress={followUpGenProgress}
+            onCancelFollowUpGen={handleCancelFollowUpGen}
+            onBatchGenerateFollowUps={handleBatchGenerateFollowUps}
+            onOpenSettingsTab={() => setActiveTab("settings")}
             onOpenBulkResend={(ids) => setBulkSendDialog({ open: true, mode: "resend", ids })}
             onOpenDirectDonor={() => setDirectDonorDialogOpen(true)}
             scanningBounces={scanningBounces}
@@ -4066,96 +4073,33 @@ export function DonationsContent() {
         </DialogContent>
       </Dialog>
 
-      {/* MODAL 4: PONOVNO SLANJE MAILA ZA DONACIJU */}
-      <Dialog open={resendDialogOpen} onOpenChange={setResendDialogOpen}>
-        <DialogContent className="sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <RotateCcw className="h-5 w-5 text-primary" />
-              Ponovno slanje donacijskog maila / podsjetnika
-            </DialogTitle>
-            <DialogDescription>
-              Pošaljite podsjetnik ili ponovni poziv za donaciju subjektu &quot;{resendItem?.company_name}&quot;. Brojač slanja će se automatski uvećati.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2 text-xs">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="font-semibold text-muted-foreground">Primatelj (E-mail):</label>
-                <Input
-                  value={resendRecipient}
-                  onChange={(e) => setResendRecipient(e.target.value)}
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="font-semibold text-muted-foreground">Kontakt osoba:</label>
-                <Input
-                  value={resendItem?.contact_person || "(Nije navedeno)"}
-                  disabled
-                  className="bg-muted text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-semibold text-muted-foreground">Predmet maila:</label>
-              <Input
-                value={resendSubject}
-                onChange={(e) => setResendSubject(e.target.value)}
-                className="text-xs font-medium"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="font-semibold text-muted-foreground">Tekst poruke:</label>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-[11px] border-[#D97706] text-[#7C2D12] bg-[#FEFCE8]"
-                  onClick={applyShortFollowUpToResend}
-                >
-                  <Sparkles className="h-3 w-3 mr-1 text-[#D97706]" />
-                  Primijeni kratki ljudski podsjetnik
-                </Button>
-              </div>
-              <Textarea
-                rows={9}
-                value={resendBody}
-                onChange={(e) => setResendBody(e.target.value)}
-                className="text-xs leading-relaxed font-sans resize-y"
-              />
-              <p className="text-[11px] text-muted-foreground italic">
-                U poruku se automatski umeće HUB-3A 2D uplatnica i službeni potpis društva.
-              </p>
-            </div>
-          </div>
-
-          <DialogFooter className="gap-2.5">
-            <CloseActionButton label="Odustani" onClick={() => setResendDialogOpen(false)} />
-            <Button
-              onClick={handleExecuteResend}
-              disabled={resendingMail}
-              className="rounded-full h-10 px-6 bg-[#1E3A5F] hover:bg-[#1E3A5F]/90 border border-[#D97706] text-white font-bold shadow-md gap-2"
-            >
-              {resendingMail ? (
-                <>
-                  <RefreshCw className="h-4 w-4 animate-spin" />
-                  Slanje u tijeku...
-                </>
-              ) : (
-                <>
-                  <Send className="h-4 w-4 text-[#D97706]" />
-                  Pošalji ponovno
-                </>
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* MODAL 4: SPLIT-VIEW STUDIO OSOBNOG PODSJETNIKA (NE-DONATORI) */}
+      <DonationsFollowUpModal
+        open={resendDialogOpen}
+        onOpenChange={setResendDialogOpen}
+        item={resendItem}
+        itemsList={nonDonorSentItems}
+        settings={settings}
+        defaultTestEmail={defaultTestEmail}
+        onSelectItem={(next) => setResendItem(next)}
+        onUpdated={() => {
+          fetchSentRegistry()
+          fetchStats()
+          fetchLeads()
+        }}
+        onOptOutItem={handleOptOutItem}
+        onLogActivity={(action, details) => {
+          if (user) {
+            addLog({
+              userId: user.id.toString(),
+              userName: user.name,
+              userRole: user.role,
+              action,
+              details,
+            })
+          }
+        }}
+      />
 
       {/* MODAL 5: DETALJNA POVIJEST SLANJA */}
       <Dialog open={historyDialogOpen} onOpenChange={setHistoryDialogOpen}>

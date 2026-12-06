@@ -79,9 +79,47 @@ export interface SentRegistryItem {
   thank_you_count?: number
   thank_you_subject?: string
   thank_you_body?: string
+  followup_subject?: string
+  followup_body?: string
+  followup_ai_note?: string
+  followup_status?: '' | 'draft_ready' | string
   status?: 'sent' | 'donor'
   is_invalid_email?: number
   invalid_reason?: string
+}
+
+export interface ReminderRuleOptions {
+  ignoreCooldown?: boolean
+  ignoreMaxResends?: boolean
+  ignoreReplied?: boolean
+  nowMs?: number
+}
+
+export type ReminderBlockCode =
+  | 'donor'
+  | 'bounced'
+  | 'opted_out'
+  | 'do_not_contact'
+  | 'missing_email'
+  | 'replied'
+  | 'max_resends'
+  | 'cooldown'
+  | 'daily_limit'
+
+export interface ReminderEligibilityResult {
+  eligible: boolean
+  isHardBlocked: boolean
+  blockCode: ReminderBlockCode | null
+  blockReason: string
+  nextStage: number
+  maxResends: number
+  cooldownDays: number
+  sendCount: number
+  remindersSentCount: number
+  daysSinceLastSend: number | null
+  daysUntilEligible: number
+  nextEligibleDateIso: string | null
+  hasSavedDraft: boolean
 }
 
 export interface OptOutItem {
@@ -232,6 +270,9 @@ export interface PreflightSummary {
   skippedInvalidOrRejected: number
   skippedCooldown?: number
   skippedMaxResends?: number
+  skippedReplied?: number
   skippedHrdMember?: number
+  savedDraftCount?: number
+  fallbackTemplateCount?: number
   dailyLimitRemaining?: number
 }

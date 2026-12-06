@@ -75,6 +75,10 @@ function ensureRestoredMailcrawlSchema(mcDestPath: string) {
       addSentCol('receipt_issued', 'INTEGER DEFAULT 0')
       addSentCol('public_ack_consent', 'INTEGER DEFAULT 0')
       addSentCol('campaign_tag', 'TEXT DEFAULT ""')
+      addSentCol('followup_subject', 'TEXT DEFAULT ""')
+      addSentCol('followup_body', 'TEXT DEFAULT ""')
+      addSentCol('followup_ai_note', 'TEXT DEFAULT ""')
+      addSentCol('followup_status', 'TEXT DEFAULT ""')
       mcDb.exec('CREATE INDEX IF NOT EXISTS idx_sent_registry_sent_at_iso ON sent_registry(sent_at_iso)')
       mcDb.exec('CREATE INDEX IF NOT EXISTS idx_sent_registry_delivery_status ON sent_registry(delivery_status)')
     }

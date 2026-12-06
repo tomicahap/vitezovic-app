@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireMailcrawlAdmin } from '@/lib/mailcrawl/auth'
-import { getCampaignSettings, getDailySentCount } from '@/lib/mailcrawl/db'
+import { getCampaignSettings, getDailySentCount, getDonationPublicStats, getLinkedLeadForSentItem } from '@/lib/mailcrawl/db'
 import {
   analyzeBulkResendItems,
   getBulkSendJobState,
@@ -8,7 +8,7 @@ import {
 } from '@/lib/mailcrawl/bulk-send-state'
 import { sendDonationEmail } from '@/lib/mailcrawl/mailer'
 import { buildGreeting, buildSmartFollowUpEmail, capitalizeRespectfulPronouns } from '@/lib/mailcrawl/ai'
-import { getDonationPublicStats } from '@/lib/mailcrawl/db'
+import { DatabaseService } from '@/lib/database'
 import { DoNotContactBlockedError } from '@/lib/do-not-contact'
 
 export const runtime = 'nodejs'
@@ -75,8 +75,16 @@ export async function POST(req: NextRequest) {
       }
       let finalSubject: string
       let finalBody: string
-      if (useShortFollowUp !== false) {
-        const fu = buildSmartFollowUpEmail(sample, settings, getDonationPublicStats())
+      const linkedLead = getLinkedLeadForSentItem(sample)
+      const savedSubj = String(sample.followup_subject || '').trim()
+      const savedBody = String(sample.followup_body || '').trim()
+      const usedSavedDraft = Boolean(savedSubj && savedBody)
+
+      if (usedSavedDraft) {
+        finalSubject = savedSubj
+        finalBody = savedBody
+      } else if (useShortFollowUp !== false) {
+        const fu = buildSmartFollowUpEmail(sample, settings, getDonationPublicStats(), linkedLead)
         finalSubject = fu.subject
         finalBody = fu.body
       } else {
@@ -93,6 +101,7 @@ export async function POST(req: NextRequest) {
       }
       await sendDonationEmail(
         {
+          ...(linkedLead || {}),
           name: sample.company_name || 'Primatelj',
           email: sample.recipient_email || sample.email_norm,
           oib: sample.oib,
@@ -103,10 +112,20 @@ export async function POST(req: NextRequest) {
         settings,
         targetEmail
       )
+      try {
+        DatabaseService.insertLog({
+          userId: auth.actor.id || 'system',
+          userName: auth.actor.name || 'Administrator',
+          userRole: auth.actor.role || 'admin',
+          action: 'Testni podsjetnik za donaciju (skupni uzorak)',
+          details: `Poslan [TEST] skupni podsjetnik (uzorak: "${sample.company_name || sample.email_norm}", izvor: ${usedSavedDraft ? 'spremljeni AI nacrt' : 'brzi predložak'}) na ${targetEmail}.`,
+          timestamp: new Date().toISOString(),
+        })
+      } catch {}
       return NextResponse.json({
         ok: true,
         testOnly: true,
-        message: `Testni podsjetnik (uzorak za "${sample.company_name || sample.email_norm}") poslan je na ${targetEmail}!`,
+        message: `Testni podsjetnik (uzorak za "${sample.company_name || sample.email_norm}"${usedSavedDraft ? ' · AI nacrt' : ''}) poslan je na ${targetEmail}!`,
       })
     }
 

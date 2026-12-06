@@ -41,22 +41,21 @@ function getMailcrawlDatabase(): Database.Database {
     return globalForMailcrawlDb.__mailcrawlDb
   }
   const instance = new Database(dbPath)
-  instance.pragma('journal_mode = WAL')
-  instance.pragma('busy_timeout = 5000')
-  instance.pragma('synchronous = NORMAL')
-  instance.pragma('temp_store = MEMORY')
-  instance.pragma('cache_size = -16000')
+  try { instance.pragma('busy_timeout = 8000') } catch {}
+  try { instance.pragma('journal_mode = WAL') } catch {}
+  try { instance.pragma('synchronous = NORMAL') } catch {}
+  try { instance.pragma('temp_store = MEMORY') } catch {}
+  try { instance.pragma('cache_size = -16000') } catch {}
   globalForMailcrawlDb.__mailcrawlDb = instance
   return instance
 }
 
 export const db = getMailcrawlDatabase()
 
-// Initialize schema
+// Initialize schema (guarded against parallel Next.js build worker contention on Windows)
 if (!globalForMailcrawlDb.__mailcrawlDbInitialized) {
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-
+  try {
+    db.exec(`
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT
@@ -169,7 +168,10 @@ if (!globalForMailcrawlDb.__mailcrawlDbInitialized) {
 
     CREATE INDEX IF NOT EXISTS idx_api_usage_provider_iso ON api_usage_logs(provider, created_at_iso);
   `)
-  globalForMailcrawlDb.__mailcrawlDbInitialized = true
+    globalForMailcrawlDb.__mailcrawlDbInitialized = true
+  } catch (initErr: any) {
+    console.warn('[Mailcrawl DB] Upozorenje pri inicijalizaciji sheme:', initErr?.message || initErr)
+  }
 }
 
 // Safe column migrations for existing databases
@@ -316,6 +318,18 @@ try {
     }
     if (!sentColNames.includes('campaign_tag')) {
       db.prepare("ALTER TABLE sent_registry ADD COLUMN campaign_tag TEXT DEFAULT ''").run()
+    }
+    if (!sentColNames.includes('followup_subject')) {
+      db.prepare("ALTER TABLE sent_registry ADD COLUMN followup_subject TEXT DEFAULT ''").run()
+    }
+    if (!sentColNames.includes('followup_body')) {
+      db.prepare("ALTER TABLE sent_registry ADD COLUMN followup_body TEXT DEFAULT ''").run()
+    }
+    if (!sentColNames.includes('followup_ai_note')) {
+      db.prepare("ALTER TABLE sent_registry ADD COLUMN followup_ai_note TEXT DEFAULT ''").run()
+    }
+    if (!sentColNames.includes('followup_status')) {
+      db.prepare("ALTER TABLE sent_registry ADD COLUMN followup_status TEXT DEFAULT ''").run()
     }
   }
 
@@ -1149,7 +1163,11 @@ export function recordSentMail({
         followup_stage = ?,
         delivery_status = ?,
         send_count = ?,
-        sent_history = ?
+        sent_history = ?,
+        followup_subject = '',
+        followup_body = '',
+        followup_ai_note = '',
+        followup_status = ''
       WHERE id = ?
     `).run(
       leadId || 0,
@@ -1620,6 +1638,118 @@ export function unmarkSentItemInvalidEmail(id: number) {
     db.prepare('UPDATE leads SET is_invalid_email = 0, invalid_reason = "" WHERE id = ?').run(item.lead_id)
   }
   return db.prepare('SELECT * FROM sent_registry WHERE id = ?').get(id)
+}
+
+export function getSentById(id: number | string): SentRegistryItem | null {
+  const row = db.prepare('SELECT * FROM sent_registry WHERE id = ?').get(id) as SentRegistryItem | undefined
+  return row || null
+}
+
+export function getLinkedLeadForSentItem(item: Partial<SentRegistryItem> | null | undefined): Lead | null {
+  if (!item) return null
+  if (item.lead_id && Number(item.lead_id) > 0) {
+    const byId = db.prepare('SELECT * FROM leads WHERE id = ?').get(item.lead_id) as Lead | undefined
+    if (byId) return byId
+  }
+  const emailN = normalizeEmail(item.recipient_email || item.email_norm)
+  if (emailN && emailN.includes('@')) {
+    const byEmail = db.prepare('SELECT * FROM leads WHERE email_norm = ? LIMIT 1').get(emailN) as Lead | undefined
+    if (byEmail) return byEmail
+  }
+  const cleanOib = String(item.oib || '').trim()
+  if (cleanOib.length === 11) {
+    const byOib = db.prepare('SELECT * FROM leads WHERE oib = ? LIMIT 1').get(cleanOib) as Lead | undefined
+    if (byOib) return byOib
+  }
+  return null
+}
+
+export function updateSentFollowUpDraft(
+  sentId: number | string,
+  fields: {
+    followup_subject?: string
+    followup_body?: string
+    followup_ai_note?: string
+    followup_status?: string
+    contact_person?: string
+    recipient_email?: string
+  }
+): SentRegistryItem | null {
+  const existing = db.prepare('SELECT * FROM sent_registry WHERE id = ?').get(sentId) as SentRegistryItem | undefined
+  if (!existing) return null
+
+  let nextEmailNorm = existing.email_norm
+  let nextRecipient = existing.recipient_email || existing.email_norm
+  let nextDomainNorm = existing.domain_norm || ''
+
+  if (fields.recipient_email !== undefined) {
+    const trimmed = String(fields.recipient_email || '').trim()
+    const clean = trimmed.toLowerCase()
+    if (!clean || !clean.includes('@') || !clean.includes('.')) {
+      throw new Error('Unesena adresa nije valjana e-mail adresa.')
+    }
+    if (clean !== normalizeEmail(existing.email_norm)) {
+      const collision = db
+        .prepare('SELECT id, company_name FROM sent_registry WHERE email_norm = ? AND id != ?')
+        .get(clean, existing.id) as { id: number; company_name?: string } | undefined
+      if (collision) {
+        throw new Error(
+          `E-mail adresa ${clean} već postoji u registru poslanih (${collision.company_name || `#${collision.id}`}).`
+        )
+      }
+      nextEmailNorm = clean
+      nextDomainNorm = clean.includes('@') ? clean.split('@')[1] : nextDomainNorm
+    }
+    nextRecipient = trimmed
+  }
+
+  const nextContact =
+    fields.contact_person !== undefined
+      ? String(fields.contact_person || '').trim()
+      : existing.contact_person || ''
+  const nextSubject =
+    fields.followup_subject !== undefined
+      ? String(fields.followup_subject || '').trim()
+      : existing.followup_subject || ''
+  const nextBody =
+    fields.followup_body !== undefined
+      ? String(fields.followup_body || '').trim()
+      : existing.followup_body || ''
+  const nextNote =
+    fields.followup_ai_note !== undefined
+      ? String(fields.followup_ai_note || '').trim()
+      : existing.followup_ai_note || ''
+  const nextStatus =
+    fields.followup_status !== undefined
+      ? String(fields.followup_status || '').trim()
+      : nextSubject && nextBody
+      ? 'draft_ready'
+      : ''
+
+  db.prepare(`
+    UPDATE sent_registry SET
+      email_norm = ?,
+      recipient_email = ?,
+      domain_norm = COALESCE(NULLIF(?, ''), domain_norm),
+      contact_person = ?,
+      followup_subject = ?,
+      followup_body = ?,
+      followup_ai_note = ?,
+      followup_status = ?
+    WHERE id = ?
+  `).run(
+    nextEmailNorm,
+    nextRecipient,
+    nextDomainNorm,
+    nextContact,
+    nextSubject,
+    nextBody,
+    nextNote,
+    nextStatus,
+    existing.id
+  )
+
+  return (db.prepare('SELECT * FROM sent_registry WHERE id = ?').get(existing.id) as SentRegistryItem) || null
 }
 
 /**

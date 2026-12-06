@@ -6,6 +6,7 @@ import {
   updateSentItemEmail,
   unmarkSentItemInvalidEmail,
   updateDonationLedgerFields,
+  updateSentFollowUpDraft,
 } from '@/lib/mailcrawl/db'
 import { requireMailcrawlAdmin } from '@/lib/mailcrawl/auth'
 
@@ -43,6 +44,12 @@ export async function POST(req: NextRequest) {
       deliveryStatus,
       reason,
       newEmail,
+      followupSubject,
+      followupBody,
+      followupAiNote,
+      followupStatus,
+      contactPerson,
+      recipientEmail,
     } = body || {}
 
     const targetSentId = Number(id || sentId) || undefined
@@ -125,6 +132,36 @@ export async function POST(req: NextRequest) {
       }
       const updated = unmarkSentItemInvalidEmail(targetSentId)
       return NextResponse.json({ ok: true, item: updated })
+    }
+
+    if (action === 'save_followup_draft') {
+      if (!targetSentId) {
+        return NextResponse.json({ error: 'Nedostaje ID zapisa.' }, { status: 400 })
+      }
+      try {
+        const updated = updateSentFollowUpDraft(targetSentId, {
+          followup_subject: followupSubject !== undefined ? String(followupSubject) : undefined,
+          followup_body: followupBody !== undefined ? String(followupBody) : undefined,
+          followup_ai_note: followupAiNote !== undefined ? String(followupAiNote) : undefined,
+          followup_status:
+            followupStatus !== undefined
+              ? String(followupStatus)
+              : followupSubject && followupBody
+              ? 'draft_ready'
+              : undefined,
+          contact_person: contactPerson !== undefined ? String(contactPerson) : undefined,
+          recipient_email: recipientEmail !== undefined ? String(recipientEmail) : undefined,
+        })
+        if (!updated) {
+          return NextResponse.json({ error: 'Zapis poslanog maila nije pronađen.' }, { status: 404 })
+        }
+        return NextResponse.json({ ok: true, item: updated })
+      } catch (draftErr: any) {
+        return NextResponse.json(
+          { error: draftErr?.message || 'Greška pri spremanju nacrta podsjetnika.' },
+          { status: 400 }
+        )
+      }
     }
 
     return NextResponse.json({ error: 'Nepoznata akcija.' }, { status: 400 })

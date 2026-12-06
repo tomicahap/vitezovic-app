@@ -37,6 +37,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "ispravak",
         text: "Kontrola duplikata, validacija adresa i sigurnosni ispravci (lib/mailcrawl/db.ts, lib/mailcrawl/scraper.ts, lib/mailcrawl/mx-check.ts, lib/mailcrawl/bulk-send-state.ts, src/services/scrapers/croatiaBizScraper.ts): popravljen updateSentItemEmail (ažurira i email_norm), proširena provjera duplikata po domeni/nazivu u sent_registry i pri uređivanju leada, re-sortiranje e-mailova po vlastitoj domeni u scraperu, ispravak /i buga kod vađenja kontakt osobe, MX provjera pri Excel/ručnom uvozu, uklonjen globalni NODE_TLS_REJECT_UNAUTHORIZED='0', dodana [TEST] oznaka i tvrdi server-side dnevni limit + cooldown za podsjetnike."
+      },
+      {
+        type: "novo",
+        text: "Cjeloviti sustav pravila, Split-View Studija i osobnih AI podsjetnika za ne-donatore (lib/mailcrawl/followup-rules.ts, lib/mailcrawl/followup-rules-server.ts, lib/mailcrawl/ai.ts, components/donations/donations-followup-modal.tsx, components/donations/donations-sent-panel.tsx): uvedena su tvrda poslužiteljska pravila za sve podsjetnike (trajna zabrana slanja donatorima, bounce i odjavljenim adresama te kontaktima s oznakom Ne kontaktirati; automatsko preskakanje primatelja koji su odgovorili, kontrola hlađenja, faznog limita i dnevnog limita), fazno-prilagođeno Gemini AI generiranje osobnih ljudskih podsjetnika (1. ljubazno javljanje i 2. završni podsjetnik bez pritiska) pojedinačno i skupno (6× po pozivu bez slanja e-mailova), Split-View Studio podsjetnika s HTML pretpregledom uživo (HUB-3A/SEPA QR), navigacijom Prethodni/Sljedeći i opcijom slanja [TEST] podsjetnika."
       }
     ]
   },
