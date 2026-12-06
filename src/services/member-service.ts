@@ -89,6 +89,8 @@ export class MemberService {
       status_clana: safeMember.statusClana || safeMember.status_clana,
       datum_zadnje_uplate: safeMember.datumZadnjeUplate || safeMember.datum_zadnje_uplate,
       lastPaymentReminderAt: safeMember.lastPaymentReminderAt || safeMember.last_payment_reminder_at,
+      paymentReminderCount: Number(safeMember.paymentReminderCount ?? safeMember.payment_reminder_count ?? 0) || 0,
+      paymentReminderHistory: this.safeParse(safeMember.paymentReminderHistory ?? safeMember.payment_reminder_history, []),
       lastBirthdayEmailAt: safeMember.lastBirthdayEmailAt || safeMember.last_birthday_email_at || null,
       lastMissingDataEmailAt: safeMember.lastMissingDataEmailAt || safeMember.last_missing_data_email_at || null,
       dataFormToken: safeMember.dataFormToken || safeMember.data_form_token || null,
@@ -219,6 +221,8 @@ export class MemberService {
       access_rights: m.accessRights ?? m.access_rights,
       is_temp_password: m.isTempPassword ?? m.is_temp_password,
       last_payment_reminder_at: m.lastPaymentReminderAt !== undefined ? m.lastPaymentReminderAt : m.last_payment_reminder_at,
+      payment_reminder_count: m.paymentReminderCount !== undefined ? m.paymentReminderCount : m.payment_reminder_count,
+      payment_reminder_history: m.paymentReminderHistory !== undefined ? m.paymentReminderHistory : m.payment_reminder_history,
       last_birthday_email_at: m.lastBirthdayEmailAt !== undefined ? m.lastBirthdayEmailAt : m.last_birthday_email_at,
       last_missing_data_email_at: m.lastMissingDataEmailAt !== undefined ? m.lastMissingDataEmailAt : m.last_missing_data_email_at,
       data_form_token: m.dataFormToken !== undefined ? m.dataFormToken : m.data_form_token,
@@ -253,6 +257,7 @@ export class MemberService {
       'payments',
       'allPayments',
       'data_form_updated_fields',
+      'payment_reminder_history',
     ];
     jsonFields.forEach((field) => {
       if (payload[field] !== undefined && payload[field] !== null && typeof payload[field] !== 'string') {

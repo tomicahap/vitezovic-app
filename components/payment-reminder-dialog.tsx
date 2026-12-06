@@ -13,23 +13,24 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
-import { Separator } from "@/components/ui/separator"
 import { Checkbox } from "@/components/ui/checkbox"
-import { 
-  DollarSign, 
-  Mail, 
-  CheckCircle, 
-  AlertCircle, 
-  Send, 
-  Clock, 
-  Users, 
-  FileText, 
-  Eye, 
-  Edit3, 
-  QrCode, 
+import { Switch } from "@/components/ui/switch"
+import {
+  DollarSign,
+  Mail,
+  CheckCircle,
+  AlertCircle,
+  Send,
+  Clock,
+  Users,
+  FileText,
+  Eye,
+  Edit3,
+  QrCode,
   RefreshCw,
   AlertTriangle,
-  Search
+  Search,
+  HeartHandshake,
 } from "lucide-react"
 import { formatInvitationDateTime } from "./invitation-preview-dialog"
 import { buildHrdMasterEmail, escapeHtml } from "@/lib/hrd-email-system"
@@ -40,6 +41,17 @@ import {
   INITIAL_BULK_EMAIL_PROGRESS,
   type BulkEmailProgressState,
 } from "@/lib/bulk-email-stream"
+import {
+  DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS,
+  DEFAULT_SECOND_PAYMENT_REMINDER_BODY,
+  DEFAULT_SECOND_PAYMENT_REMINDER_SUBJECT,
+  getMemberPaymentReminderState,
+  isMemberUnpaidForReminder,
+  renderMemberPaymentTemplate,
+  type MemberReminderCandidateLike,
+} from "@/lib/member-payment-reminders"
+
+export type BulkDebtorFilter = "all" | "no_reminder" | "first_sent" | "ready_for_second"
 
 interface PaymentReminderDialogProps {
   open: boolean
@@ -47,6 +59,8 @@ interface PaymentReminderDialogProps {
   mode: "single" | "bulk"
   member?: Member | null
   debtorsList?: Member[]
+  initialStage?: 1 | 2
+  initialDebtorFilter?: BulkDebtorFilter
   onSuccess?: () => void
 }
 
@@ -56,12 +70,23 @@ export function PaymentReminderDialog({
   mode,
   member,
   debtorsList,
+  initialStage,
+  initialDebtorFilter,
   onSuccess,
 }: PaymentReminderDialogProps) {
   const { members, updateMember } = useMembers()
   const { settings } = useSettings()
   const { user } = useAuth()
   const { addLog } = useActivityLog()
+
+  const cooldownDays =
+    typeof settings?.paymentReminderCooldownDays === "number" && settings.paymentReminderCooldownDays >= 0
+      ? settings.paymentReminderCooldownDays
+      : DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS
+
+  const [reminderStage, setReminderStage] = React.useState<1 | 2>(1)
+  const [ignoreCooldown, setIgnoreCooldown] = React.useState(false)
+  const [bulkDebtorFilter, setBulkDebtorFilter] = React.useState<BulkDebtorFilter>("all")
 
   const [subject, setSubject] = React.useState("")
   const [customBody, setCustomBody] = React.useState("")
@@ -71,7 +96,6 @@ export function PaymentReminderDialog({
   const [debtorSearch, setDebtorSearch] = React.useState("")
   const [testEmailAddress, setTestEmailAddress] = React.useState("")
 
-  // Za bulk mod: označeni ID-jevi članova
   const [selectedBulkIds, setSelectedBulkIds] = React.useState<number[]>([])
 
   const [isSending, setIsSending] = React.useState(false)
@@ -87,40 +111,103 @@ export function PaymentReminderDialog({
     details?: string[]
   }>({ status: "idle", message: "" })
 
-  // Izračunaj listu dužnika ako je bulk (uvijek isključi Ne kontaktirati i preminule)
+  const resolveTemplateForStage = React.useCallback(
+    (stage: 1 | 2) => {
+      if (stage === 2) {
+        return {
+          subj:
+            String(settings?.secondPaymentEmailSubject || "").trim() ||
+            DEFAULT_SECOND_PAYMENT_REMINDER_SUBJECT,
+          body:
+            String(settings?.secondPaymentEmailBody || "").trim() ||
+            DEFAULT_SECOND_PAYMENT_REMINDER_BODY,
+        }
+      }
+      return {
+        subj: settings?.paymentEmailSubject || "Obavijest o nepodmirenoj članarini — HRD „Pavao Ritter Vitezović”",
+        body:
+          settings?.paymentEmailBody ||
+          'Poštovani/a {{name}},\n\nPrema evidenciji Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”, molimo Vas za podmirenje godišnje članarine za tekuće razdoblje.\n\nUkoliko ste već izvršili uplatu u zadnjih nekoliko dana, molimo Vas da zanemarite ovu obavijest.',
+      }
+    },
+    [settings]
+  )
+
+  // Svi nepodmireni članovi (uključuje i DUG i neaktivne/ispisane; isključuje preminule, DNC, počasne, oslobođene)
   const allDebtors = React.useMemo(() => {
     if (mode === "single") return []
     const base =
       debtorsList && debtorsList.length > 0
         ? debtorsList
-        : members.filter((m) => m.status_clana === "DUG" || m.paymentStatus === "overdue")
-    return base.filter((m) => !m.doNotContact && !m.deceased)
+        : members.filter((m) => isMemberUnpaidForReminder(m))
+    return base.filter((m) => isMemberUnpaidForReminder(m) && !m.doNotContact)
   }, [mode, debtorsList, members])
 
+  const debtorCounts = React.useMemo(() => {
+    let noReminder = 0
+    let firstSent = 0
+    let readyForSecond = 0
+    for (const d of allDebtors) {
+      const st = getMemberPaymentReminderState(d, cooldownDays)
+      if (!st.hasActiveReminder) noReminder++
+      else if (st.activeCycleCount >= 1) firstSent++
+      if (st.isReadyForSecond) readyForSecond++
+    }
+    return {
+      all: allDebtors.length,
+      noReminder,
+      firstSent,
+      readyForSecond,
+    }
+  }, [allDebtors, cooldownDays])
+
   const filteredDebtors = React.useMemo(() => {
-    if (!debtorSearch.trim()) return allDebtors
-    const q = debtorSearch.toLowerCase().trim()
-    return allDebtors.filter(
-      (d) =>
-        d.name?.toLowerCase().includes(q) ||
-        d.email?.toLowerCase().includes(q) ||
-        d.registryNumber?.toLowerCase().includes(q)
-    )
-  }, [allDebtors, debtorSearch])
+    return allDebtors.filter((d) => {
+      const st = getMemberPaymentReminderState(d, cooldownDays)
+      if (bulkDebtorFilter === "no_reminder" && st.hasActiveReminder) return false
+      if (bulkDebtorFilter === "first_sent" && (!st.hasActiveReminder || st.activeCycleCount < 1)) return false
+      if (bulkDebtorFilter === "ready_for_second" && !st.isReadyForSecond) return false
+
+      if (debtorSearch.trim()) {
+        const q = debtorSearch.toLowerCase().trim()
+        const hay = `${d.name || ""} ${d.email || ""} ${d.registryNumber || ""}`.toLowerCase()
+        if (!hay.includes(q)) return false
+      }
+      return true
+    })
+  }, [allDebtors, bulkDebtorFilter, debtorSearch, cooldownDays])
+
+  const computeSelectableIdsForStage = React.useCallback(
+    (list: Member[], stage: 1 | 2, bypassCooldown: boolean) => {
+      return list
+        .filter((d) => {
+          const st = getMemberPaymentReminderState(d, cooldownDays)
+          if (!st.isEligibleTarget) return false
+          if (stage === 2 && !bypassCooldown && st.isInCooldown) return false
+          return true
+        })
+        .map((d) => d.id)
+    },
+    [cooldownDays]
+  )
 
   const prevOpenRef = React.useRef(false)
 
-  // Inicijalizacija pri otvaranju
   React.useEffect(() => {
     if (open && !prevOpenRef.current) {
       prevOpenRef.current = true
-      const defaultSubj = settings?.paymentEmailSubject || "Obavijest o nepodmirenoj članarini - HRD"
-      const defaultText =
-        settings?.paymentEmailBody ||
-        'Poštovani/a {{name}},\n\nPrema evidenciji Hrvatskog rodoslovnog društva "Pavao Ritter Vitezović", molimo Vas za podmirenje godišnje članarine za tekuće razdoblje.\n\nUkoliko ste već izvršili uplatu u zadnjih nekoliko dana, molimo Vas da zanemarite ovu obavijest.'
+      const singleState = member ? getMemberPaymentReminderState(member, cooldownDays) : null
+      const defaultStage: 1 | 2 =
+        initialStage ?? (mode === "single" && singleState?.recommendedStage === 2 ? 2 : 1)
+      const defaultFilter: BulkDebtorFilter =
+        initialDebtorFilter ?? (defaultStage === 2 ? "first_sent" : "all")
 
-      setSubject(defaultSubj)
-      setCustomBody(defaultText)
+      const tpl = resolveTemplateForStage(defaultStage)
+      setReminderStage(defaultStage)
+      setBulkDebtorFilter(defaultFilter)
+      setIgnoreCooldown(false)
+      setSubject(tpl.subj)
+      setCustomBody(tpl.body)
       setViewMode("preview")
       setSendResult({ status: "idle", message: "" })
       setSendProgress(INITIAL_BULK_EMAIL_PROGRESS)
@@ -130,47 +217,108 @@ export function PaymentReminderDialog({
       setTestEmailAddress(user?.email || settings?.smtpFrom || "")
 
       if (mode === "bulk") {
-        // Označi sve dužnike koji imaju email
-        const withEmail = (allDebtors || []).filter((d) => Boolean(d && d.email && d.email.includes("@"))).map((d) => d.id)
-        setSelectedBulkIds(withEmail)
+        const initiallyFiltered = allDebtors.filter((d) => {
+          const st = getMemberPaymentReminderState(d, cooldownDays)
+          if (defaultFilter === "no_reminder") return !st.hasActiveReminder
+          if (defaultFilter === "first_sent") return st.hasActiveReminder && st.activeCycleCount >= 1
+          if (defaultFilter === "ready_for_second") return st.isReadyForSecond
+          return true
+        })
+        setSelectedBulkIds(computeSelectableIdsForStage(initiallyFiltered, defaultStage, false))
       }
     } else if (!open) {
       prevOpenRef.current = false
     }
-  }, [open, mode, member, allDebtors, settings])
+  }, [
+    open,
+    mode,
+    member,
+    allDebtors,
+    settings,
+    initialStage,
+    initialDebtorFilter,
+    cooldownDays,
+    resolveTemplateForStage,
+    computeSelectableIdsForStage,
+    user?.email,
+  ])
+
+  const handleStageSwitch = (nextStage: 1 | 2) => {
+    setReminderStage(nextStage)
+    const tpl = resolveTemplateForStage(nextStage)
+    setSubject(tpl.subj)
+    setCustomBody(tpl.body)
+    if (mode === "bulk") {
+      if (nextStage === 2 && bulkDebtorFilter === "all") {
+        setBulkDebtorFilter("first_sent")
+        const firstSentList = allDebtors.filter((d) => {
+          const st = getMemberPaymentReminderState(d, cooldownDays)
+          return st.hasActiveReminder && st.activeCycleCount >= 1
+        })
+        setSelectedBulkIds(computeSelectableIdsForStage(firstSentList, 2, ignoreCooldown))
+      } else {
+        setSelectedBulkIds(computeSelectableIdsForStage(filteredDebtors, nextStage, ignoreCooldown))
+      }
+    }
+  }
+
+  const handleBulkFilterChange = (nextFilter: BulkDebtorFilter) => {
+    setBulkDebtorFilter(nextFilter)
+    const nextList = allDebtors.filter((d) => {
+      const st = getMemberPaymentReminderState(d, cooldownDays)
+      if (nextFilter === "no_reminder") return !st.hasActiveReminder
+      if (nextFilter === "first_sent") return st.hasActiveReminder && st.activeCycleCount >= 1
+      if (nextFilter === "ready_for_second") return st.isReadyForSecond
+      return true
+    })
+    setSelectedBulkIds(computeSelectableIdsForStage(nextList, reminderStage, ignoreCooldown))
+  }
+
+  const singleMemberState = React.useMemo(
+    () => (mode === "single" && member ? getMemberPaymentReminderState(member, cooldownDays) : null),
+    [mode, member, cooldownDays]
+  )
 
   const firstSelectedDebtor = React.useMemo(() => {
     if (mode === "single") return member
     if (selectedBulkIds.length > 0) {
-      return allDebtors.find((d) => d.id === selectedBulkIds[0]) || allDebtors[0]
+      return allDebtors.find((d) => d.id === selectedBulkIds[0]) || filteredDebtors[0] || allDebtors[0]
     }
-    return allDebtors[0] || null
-  }, [mode, member, selectedBulkIds, allDebtors])
+    return filteredDebtors[0] || allDebtors[0] || null
+  }, [mode, member, selectedBulkIds, filteredDebtors, allDebtors])
 
-  const targetMemberName = firstSelectedDebtor?.name || member?.name || "Ivan Horvat"
-  const targetMemberEmail = firstSelectedDebtor?.email || member?.email || "clan@email.hr"
+  const previewMember: MemberReminderCandidateLike = firstSelectedDebtor || member || {
+    name: "Ivan Horvat",
+    email: "clan@email.hr",
+    registryNumber: "123/2024",
+    membershipNumber: "HRD-123",
+    lastPaymentReminderAt: null,
+  }
+  const targetMemberName = previewMember.name || "Ivan Horvat"
+  const targetMemberEmail = previewMember.email || "clan@email.hr"
 
-  const previewBody = React.useMemo(() => {
-    return customBody
-      .replace(/{{name}}/gi, targetMemberName)
-      .replace(/{{ime}}/gi, targetMemberName)
-      .replace(/{{email}}/gi, targetMemberEmail)
-      .replace(/{{registryNumber}}/gi, firstSelectedDebtor?.registryNumber || member?.registryNumber || "123/2024")
-      .replace(/{{membershipNumber}}/gi, firstSelectedDebtor?.membershipNumber || member?.membershipNumber || "HRD-123")
-  }, [customBody, targetMemberName, targetMemberEmail, firstSelectedDebtor, member])
+  const previewSubject = React.useMemo(
+    () => renderMemberPaymentTemplate(subject || "Obavijest o članarini", previewMember),
+    [subject, previewMember]
+  )
+
+  const previewBody = React.useMemo(
+    () => renderMemberPaymentTemplate(customBody, previewMember),
+    [customBody, previewMember]
+  )
 
   const handleToggleSelectAll = (checked: boolean) => {
     if (checked) {
-      const valid = allDebtors.filter((d) => d.email && d.email.includes("@")).map((d) => d.id)
-      setSelectedBulkIds(valid)
+      setSelectedBulkIds(computeSelectableIdsForStage(filteredDebtors, reminderStage, ignoreCooldown))
     } else {
-      setSelectedBulkIds([])
+      const visibleIds = new Set(filteredDebtors.map((d) => d.id))
+      setSelectedBulkIds((prev) => prev.filter((id) => !visibleIds.has(id)))
     }
   }
 
   const handleToggleMember = (id: number, checked: boolean) => {
     if (checked) {
-      setSelectedBulkIds((prev) => [...prev, id])
+      setSelectedBulkIds((prev) => Array.from(new Set([...prev, id])))
     } else {
       setSelectedBulkIds((prev) => prev.filter((item) => item !== id))
     }
@@ -207,21 +355,45 @@ export function PaymentReminderDialog({
       </table>`
     }
 
-    const regNo = firstSelectedDebtor?.registryNumber || member?.registryNumber || ""
+    const regNo = previewMember.registryNumber || ""
+    const prevDate =
+      reminderStage === 2 && previewMember.lastPaymentReminderAt
+        ? formatDateDMY(previewMember.lastPaymentReminderAt)
+        : ""
+
     return buildHrdMasterEmail({
       templateType: "obavijest_clanovima",
-      title: subject || "Obavijest o članarini",
+      title: previewSubject,
+      subtitle:
+        reminderStage === 2
+          ? "Drugi podsjetnik za članarinu — podrška radu Društva"
+          : "Službena obavijest o članarini",
       bodyTextOrHtml: previewBody,
       infoBoxTitle: "Evidencija primatelja",
       infoBoxHtml: `<div>Član: <strong>${escapeHtml(targetMemberName)}</strong>${
         regNo ? ` • Broj matice: <strong>${escapeHtml(regNo)}</strong>` : ""
-      }<br/>Status članarine: <strong style="color: #7C2D12;">Podmirenje članarine za tekuće razdoblje</strong></div>`,
+      }<br/>Status članarine: <strong style="color: #7C2D12;">Podmirenje članarine za tekuće razdoblje</strong>${
+        prevDate && prevDate !== "—"
+          ? `<br/>Prethodna obavijest poslana: <strong>${escapeHtml(prevDate)}</strong>`
+          : ""
+      }</div>`,
       extraContentHtml: extra || undefined,
       settings,
       sender: buildClientSenderIdentity(user, members, settings),
       forBrowserPreview: true,
     })
-  }, [includeQr, includeSlip, settings, firstSelectedDebtor, member, subject, previewBody, targetMemberName, user, members])
+  }, [
+    includeQr,
+    includeSlip,
+    settings,
+    previewMember,
+    previewSubject,
+    previewBody,
+    targetMemberName,
+    reminderStage,
+    user,
+    members,
+  ])
 
   const handleSendTest = async () => {
     setIsSendingTest(true)
@@ -232,11 +404,13 @@ export function PaymentReminderDialog({
         customBody,
         includeSlip,
         includeQr,
+        reminderStage,
+        ignoreCooldown: true,
         testOnly: true,
         testEmail: testEmailAddress.trim() || user?.email || settings?.smtpFrom,
       }
       if (mode === "single" && member) payload.memberId = member.id
-      else payload.memberIds = selectedBulkIds
+      else payload.memberIds = selectedBulkIds.length > 0 ? selectedBulkIds : [previewMember.id].filter(Boolean)
       if (user) {
         payload.sender = buildClientSenderIdentity(user, members, settings)
       }
@@ -248,6 +422,7 @@ export function PaymentReminderDialog({
       const data = await response.json()
       if (response.ok && data.success) {
         setSendResult({ status: "success", message: data.message })
+        toast.success(data.message || "Testni e-mail je uspješno poslan.")
       } else {
         setSendResult({ status: "error", message: data.error || "Slanje testnog maila nije uspjelo." })
       }
@@ -267,14 +442,12 @@ export function PaymentReminderDialog({
         })
         return
       }
-    } else {
-      if (selectedBulkIds.length === 0) {
-        setSendResult({
-          status: "error",
-          message: "Niti jedan primatelj nije odabran.",
-        })
-        return
-      }
+    } else if (selectedBulkIds.length === 0) {
+      setSendResult({
+        status: "error",
+        message: "Niti jedan primatelj nije odabran.",
+      })
+      return
     }
 
     setIsSending(true)
@@ -282,12 +455,15 @@ export function PaymentReminderDialog({
     const abortController = new AbortController()
     sendAbortRef.current = abortController
     const totalExpected = mode === "single" ? 1 : selectedBulkIds.length
+    const progressLabel =
+      reminderStage === 2 ? "Slanje 2. ljudskog podsjetnika za članarinu" : "Slanje podsjetnika za članarinu"
+
     setSendProgress({
       ...INITIAL_BULK_EMAIL_PROGRESS,
       active: true,
       status: "running",
       total: totalExpected,
-      label: "Slanje podsjetnika za članarinu",
+      label: progressLabel,
     })
 
     try {
@@ -296,6 +472,8 @@ export function PaymentReminderDialog({
         customBody,
         includeSlip,
         includeQr,
+        reminderStage,
+        ignoreCooldown,
       }
 
       if (mode === "single" && member) {
@@ -311,52 +489,77 @@ export function PaymentReminderDialog({
       const data = await consumeEmailSendStream(
         "/api/admin/notifications/payment-reminders",
         payload,
-        (prog) => setSendProgress({ ...prog, label: "Slanje podsjetnika za članarinu" }),
+        (prog) => setSendProgress({ ...prog, label: progressLabel }),
         abortController.signal
       )
 
       if (data?.success) {
         const sentAt = data.sentAt || new Date().toISOString()
         const sentIds: number[] = Array.isArray(data.sentMemberIds) ? data.sentMemberIds : selectedBulkIds
+        const updatedMap = (data.updatedReminders || {}) as Record<
+          string,
+          {
+            lastPaymentReminderAt: string
+            paymentReminderCount: number
+            paymentReminderHistory: any[]
+          }
+        >
 
-        // Ažuriraj stanje članova u contextu
+        const applyReminderUpdate = (id: number) => {
+          const srv = updatedMap[String(id)]
+          if (srv) {
+            updateMember(id, {
+              lastPaymentReminderAt: srv.lastPaymentReminderAt,
+              paymentReminderCount: srv.paymentReminderCount,
+              paymentReminderHistory: srv.paymentReminderHistory,
+            })
+          } else {
+            const cur = members.find((x) => x.id === id)
+            const st = getMemberPaymentReminderState(cur, cooldownDays)
+            const nextCount = reminderStage === 2 ? Math.max(2, st.activeCycleCount + 1) : Math.max(1, st.activeCycleCount + 1)
+            updateMember(id, {
+              lastPaymentReminderAt: sentAt,
+              paymentReminderCount: nextCount,
+            })
+          }
+        }
+
         if (mode === "single" && member) {
           if (sentIds.length === 0 || sentIds.includes(member.id)) {
-            updateMember(member.id, { lastPaymentReminderAt: sentAt })
+            applyReminderUpdate(member.id)
           }
           if (user) {
             addLog({
               userId: user.id.toString(),
               userName: user.name,
               userRole: user.role,
-              action: "Slanje podsjetnika za članarinu",
-              details: `Poslan podsjetnik članu: ${member.name} (${member.email})`,
+              action: reminderStage === 2 ? "Slanje 2. podsjetnika za članarinu" : "Slanje podsjetnika za članarinu",
+              details: `Poslan ${reminderStage}. podsjetnik članu: ${member.name} (${member.email})`,
             })
           }
         } else if (mode === "bulk") {
-          sentIds.forEach((id) => {
-            updateMember(id, { lastPaymentReminderAt: sentAt })
-          })
+          sentIds.forEach(applyReminderUpdate)
           if (user) {
             addLog({
               userId: user.id.toString(),
               userName: user.name,
               userRole: user.role,
-              action: "Skupno slanje podsjetnika za članarinu",
-              details: `Poslan skupni podsjetnik za ${data.count || sentIds.length} članova sa statusom DUG.`,
+              action:
+                reminderStage === 2
+                  ? "Skupno slanje 2. podsjetnika za članarinu"
+                  : "Skupno slanje podsjetnika za članarinu",
+              details: `Poslan skupni ${reminderStage}. podsjetnik za ${data.count || sentIds.length} nepodmirenih članova.`,
             })
           }
         }
 
-        if (onSuccess) {
-          onSuccess()
-        }
+        if (onSuccess) onSuccess()
 
         const hasPartialErrors = Array.isArray(data.errors) && data.errors.length > 0
         if (data.cancelled || hasPartialErrors) {
           setSendResult({
             status: "success",
-            message: data.message || `Obavijest je poslana uz upozorenja.`,
+            message: data.message || "Obavijest je poslana uz upozorenja.",
             count: data.count,
             errors: data.errors,
             sentAt,
@@ -400,53 +603,63 @@ export function PaymentReminderDialog({
     }
   }
 
-  const debtorsWithoutEmail = allDebtors.filter((d) => !d.email || !d.email.includes("@"))
+  const debtorsWithoutEmail = filteredDebtors.filter((d) => !d.email || !d.email.includes("@"))
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="w-[98vw] sm:max-w-[98vw] md:max-w-[98vw] lg:max-w-[98vw] xl:max-w-[1750px] h-[96vh] max-h-[96vh] flex flex-col p-0 rounded-2xl border border-border shadow-2xl overflow-hidden bg-background">
         {/* Zaglavlje modala */}
         <div className="bg-[#1E3A5F] border-b-2 border-[#D97706] text-white p-5 px-6 rounded-t-2xl shrink-0">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="h-10 w-10 rounded-xl bg-white/10 backdrop-blur flex items-center justify-center shrink-0 border border-[#D97706]/40">
-                {mode === "single" ? (
+                {reminderStage === 2 ? (
+                  <HeartHandshake className="h-5 w-5 text-[#FEFCE8]" />
+                ) : mode === "single" ? (
                   <DollarSign className="h-5 w-5 text-[#FEFCE8]" />
                 ) : (
                   <Users className="h-5 w-5 text-[#FEFCE8]" />
                 )}
               </div>
               <div>
-                <DialogTitle className="text-lg font-bold text-white tracking-tight">
-                  {mode === "single"
-                    ? "Provjera i slanje obavijesti o članarini"
-                    : "Dužnici za slanje obavijesti o članarini"}
+                <DialogTitle className="text-lg font-bold text-white tracking-tight flex items-center gap-2 flex-wrap">
+                  <span>
+                    {mode === "single"
+                      ? "Provjera i slanje obavijesti o članarini"
+                      : "Nepodmireni članovi — slanje podsjetnika za članarinu"}
+                  </span>
+                  <Badge className="bg-[#D97706] text-white border-0 text-[11px]">
+                    {reminderStage === 2 ? "2. ljudski podsjetnik" : "1. obavijest"}
+                  </Badge>
                 </DialogTitle>
                 <DialogDescription className="text-xs text-[#F8FAFC]">
-                  Standardizirani HRD predložak (#1E3A5F / #7C2D12 / #D97706) s ugrađenim uplatnim podacima i službenim potpisom
+                  Standardizirani HRD predložak (#1E3A5F / #7C2D12 / #D97706) · Hlađenje između 1. i 2. podsjetnika: {cooldownDays} dana · Uključuje DUG i neaktivne/ispisane članove
                 </DialogDescription>
               </div>
             </div>
 
             {mode === "bulk" && (
               <Badge className="bg-[#D97706]/25 text-[#FEFCE8] border border-[#D97706]/50 text-xs px-3 py-1 font-semibold">
-                Odabrano: {selectedBulkIds.length} / {allDebtors.length} dužnika
+                Odabrano: {selectedBulkIds.length} / {allDebtors.length} nepodmirenih
               </Badge>
             )}
           </div>
         </div>
 
-        {/* Glavni sadržaj u 2 stupca (lijevo dužnici/opcije, desno cijeli mail) */}
+        {/* Glavni sadržaj */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
           {(sendProgress.active || sendProgress.status !== "idle") && (
             <EmailSendProgressBanner
               progress={sendProgress}
               onCancel={() => sendAbortRef.current?.abort()}
-              title="Brojač slanja podsjetnika za članarinu"
+              title={
+                reminderStage === 2
+                  ? "Brojač slanja 2. podsjetnika za članarinu"
+                  : "Brojač slanja podsjetnika za članarinu"
+              }
             />
           )}
 
-          {/* Status Alert - Uspjeh */}
           {sendResult.status === "success" && (
             <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900 shadow-sm animate-in fade-in duration-200">
               <div className="flex items-start gap-3">
@@ -459,15 +672,11 @@ export function PaymentReminderDialog({
                       <Clock className="h-3.5 w-3.5" /> Evidentirano vrijeme slanja: {formatInvitationDateTime(sendResult.sentAt)}
                     </p>
                   )}
-                  <p className="text-[11px] text-emerald-700 pt-0.5">
-                    Evidencija slanja je automatski zabilježena kod članova u sustavu.
-                  </p>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Status Alert - Greška */}
           {sendResult.status === "error" && (
             <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-red-900 shadow-sm animate-in fade-in duration-200">
               <div className="flex items-start gap-3">
@@ -482,134 +691,225 @@ export function PaymentReminderDialog({
                       ))}
                     </div>
                   )}
-                  <p className="text-[11px] text-red-700 pt-1">
-                    Provjerite SMTP postavke poslužitelja u Postavkama ili valjanost email adresa.
-                  </p>
                 </div>
               </div>
             </div>
           )}
 
-          {/* DVA STUPCA: 4 stupca kontrole / 8 stupaca široki prikaz maila */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* LIJEVI STUPAC: Dužnici / Primatelj + Postavke */}
+            {/* LIJEVI STUPAC */}
             <div className="lg:col-span-5 xl:col-span-4 2xl:col-span-3 space-y-4">
-              {/* POJEDINAČNI MOD: Provjera primatelja */}
+              {/* Odabir faze podsjetnika */}
+              <div className="rounded-xl border border-[#CEA369]/50 bg-[#FBF9F6] p-3.5 space-y-2.5 shadow-xs">
+                <Label className="text-[11px] font-bold uppercase tracking-wider text-[#1E3A5F] block">
+                  Vrsta podsjetnika
+                </Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => handleStageSwitch(1)}
+                    className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition text-left ${
+                      reminderStage === 1
+                        ? "bg-[#1E3A5F] text-white border-[#D97706] shadow-xs"
+                        : "bg-white text-foreground border-border hover:bg-muted/50"
+                    }`}
+                  >
+                    <div>1. obavijest</div>
+                    <div className={`text-[10px] font-normal ${reminderStage === 1 ? "text-white/80" : "text-muted-foreground"}`}>
+                      Standardni poziv
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => handleStageSwitch(2)}
+                    className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition text-left ${
+                      reminderStage === 2
+                        ? "bg-[#1E3A5F] text-white border-[#D97706] shadow-xs"
+                        : "bg-white text-foreground border-border hover:bg-muted/50"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1">
+                      <HeartHandshake className="h-3.5 w-3.5 text-[#D97706]" />
+                      2. ljudski
+                    </div>
+                    <div className={`text-[10px] font-normal ${reminderStage === 2 ? "text-white/80" : "text-muted-foreground"}`}>
+                      Podrška Društvu
+                    </div>
+                  </button>
+                </div>
+
+                {reminderStage === 2 && (
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-border/70 text-[11px]">
+                    <div>
+                      <div className="font-semibold text-[#7C2D12]">Zaobiđi hlađenje ({cooldownDays} d.)</div>
+                      <div className="text-[10px] text-muted-foreground">
+                        Zadano isključeno — preskače nedavno opomenute
+                      </div>
+                    </div>
+                    <Switch
+                      checked={ignoreCooldown}
+                      onCheckedChange={(checked) => {
+                        setIgnoreCooldown(checked)
+                        if (mode === "bulk") {
+                          setSelectedBulkIds(computeSelectableIdsForStage(filteredDebtors, 2, checked))
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* POJEDINAČNI MOD */}
               {mode === "single" && member && member.doNotContact && (
                 <div className="rounded-xl border-2 border-red-300 bg-red-50 p-3.5 text-xs text-red-950 space-y-1">
                   <p className="font-bold text-red-900">
                     Zabrana kontakta — Na izričitu napomenu član je zatražio da ga se ne kontaktira.
                   </p>
                   <p className="text-[11px] text-red-800">
-                    Slanje podsjetnika za članarinu ili bilo kakvih obavijesti ovom članu je onemogućeno.
+                    Slanje podsjetnika za članarinu ovom članu trajno je onemogućeno.
                   </p>
                 </div>
               )}
-              {mode === "single" && member && (() => {
-                const isExpelledOrExpired = Boolean(
-                  member.expelled || member.status === "expired" || member.status_clana === "ISPISAN"
-                )
-                const hasDebt = member.paymentStatus === "overdue" || member.status_clana === "DUG"
+
+              {mode === "single" && member && singleMemberState && (() => {
+                const isExpelledOrExpired = singleMemberState.isExpelledOrExpired
                 const singleStatusLabel = isExpelledOrExpired
                   ? "ISPISAN"
-                  : hasDebt
+                  : singleMemberState.isUnpaid
                   ? "DUG"
                   : member.status_clana || "AKTIVAN"
 
                 return (
-                <div className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-xs">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
-                    <span>Podaci o primatelju</span>
-                    <Badge
-                      className={`text-[10px] font-bold ${
-                        isExpelledOrExpired
-                          ? "bg-rose-100 text-rose-800 border-rose-200"
-                          : hasDebt
-                          ? "bg-red-100 text-red-800 border-red-200"
-                          : "bg-emerald-100 text-emerald-800 border-emerald-200"
-                      }`}
-                    >
-                      Status: {singleStatusLabel}
-                    </Badge>
-                  </div>
-
-                  <div className="grid gap-2.5 text-xs">
-                    <div>
-                      <span className="text-muted-foreground block text-[11px]">Primatelj (Član):</span>
-                      <p className="font-semibold text-foreground text-sm">{member.name}</p>
+                  <div className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-xs">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center justify-between">
+                      <span>Podaci o primatelju</span>
+                      <Badge
+                        className={`text-[10px] font-bold ${
+                          isExpelledOrExpired
+                            ? "bg-rose-100 text-rose-800 border-rose-200"
+                            : singleMemberState.isUnpaid
+                            ? "bg-red-100 text-red-800 border-red-200"
+                            : "bg-emerald-100 text-emerald-800 border-emerald-200"
+                        }`}
+                      >
+                        Status: {singleStatusLabel}
+                      </Badge>
                     </div>
 
-                    <div>
-                      <span className="text-muted-foreground block text-[11px]">Email adresa:</span>
-                      {member.email ? (
-                        <p className="font-mono text-xs font-semibold text-foreground bg-muted/50 px-2 py-1 rounded border border-border inline-block">
-                          {member.email}
-                        </p>
-                      ) : (
-                        <p className="text-xs font-semibold text-red-600 bg-red-50 px-2 py-1 rounded border border-red-200 inline-block">
-                          ⚠ Nema email adresu!
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-border">
-                      <div>
-                        <span className="text-muted-foreground block text-[10px]">Zadnja uplata:</span>
-                        <p className="font-medium text-foreground text-[11px]">
-                          {formatDateDMY(member.datum_zadnje_uplate, "Nema uplata")}
-                        </p>
+                    {reminderStage === 2 && singleMemberState.isInCooldown && !ignoreCooldown && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-900 flex items-start gap-2">
+                        <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          Razdoblje hlađenja: zadnja obavijest poslana prije{" "}
+                          <strong>{singleMemberState.daysSinceLastReminder ?? 0} d.</strong> (pravilo: {cooldownDays} d., preostalo još{" "}
+                          <strong>{singleMemberState.daysUntilCooldownEnds} d.</strong>). Uključite prekidač iznad za raniju iznimku.
+                        </span>
                       </div>
+                    )}
+
+                    <div className="grid gap-2.5 text-xs">
                       <div>
-                        <span className="text-muted-foreground block text-[10px]">Zadnja opomena:</span>
-                        <p className="font-medium text-foreground text-[11px] flex items-center gap-1">
-                          <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
-                          <span className="truncate">
-                            {member.lastPaymentReminderAt
-                              ? formatInvitationDateTime(member.lastPaymentReminderAt)
-                              : "Nikada"}
-                          </span>
-                        </p>
+                        <span className="text-muted-foreground block text-[11px]">Primatelj (Član):</span>
+                        <p className="font-semibold text-foreground text-sm">{member.name}</p>
+                      </div>
+
+                      <div>
+                        <span className="text-muted-foreground block text-[11px]">Email adresa:</span>
+                        {member.email ? (
+                          <p className="font-mono text-xs font-semibold text-foreground bg-muted/50 px-2 py-1 rounded border border-border inline-block">
+                            {member.email}
+                          </p>
+                        ) : (
+                          <p className="text-xs font-semibold text-red-600 bg-red-50 px-2 py-1 rounded border border-red-200 inline-block">
+                            ⚠ Nema email adresu!
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-border">
+                        <div>
+                          <span className="text-muted-foreground block text-[10px]">Zadnja uplata:</span>
+                          <p className="font-medium text-foreground text-[11px]">
+                            {formatDateDMY(member.datum_zadnje_uplate, "Nema uplata")}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground block text-[10px]">Zadnja opomena:</span>
+                          <p className="font-medium text-foreground text-[11px] flex items-center gap-1">
+                            <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
+                            <span className="truncate">
+                              {member.lastPaymentReminderAt
+                                ? `${singleMemberState.activeCycleCount > 0 ? `${singleMemberState.activeCycleCount}. · ` : ""}${formatInvitationDateTime(member.lastPaymentReminderAt)}`
+                                : "Nikada"}
+                            </span>
+                          </p>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
                 )
               })()}
 
-              {/* SKUPNI MOD: Popis dužnika za slanje */}
+              {/* SKUPNI MOD */}
               {mode === "bulk" && (
                 <div className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-xs">
                   <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
                     <div className="flex items-center gap-2">
                       <Users className="h-4 w-4 text-red-600" />
                       <h4 className="font-bold text-xs uppercase tracking-wider">
-                        Dužnici za slanje ({selectedBulkIds.length}/{allDebtors.length})
+                        Nepodmireni ({selectedBulkIds.length}/{filteredDebtors.length})
                       </h4>
                     </div>
                     <div className="flex items-center gap-2">
                       <Checkbox
                         id="selectAllDebtors"
                         checked={
-                          selectedBulkIds.length > 0 &&
-                          selectedBulkIds.length ===
-                            allDebtors.filter((d) => d.email && d.email.includes("@")).length
+                          filteredDebtors.length > 0 &&
+                          computeSelectableIdsForStage(filteredDebtors, reminderStage, ignoreCooldown).length > 0 &&
+                          computeSelectableIdsForStage(filteredDebtors, reminderStage, ignoreCooldown).every((id) =>
+                            selectedBulkIds.includes(id)
+                          )
                         }
                         onCheckedChange={(checked) => handleToggleSelectAll(Boolean(checked))}
                       />
                       <Label htmlFor="selectAllDebtors" className="text-xs cursor-pointer font-medium">
-                        Označi sve
+                        Označi dostupne
                       </Label>
                     </div>
                   </div>
 
-                  {/* Pretraživanje dužnika */}
+                  {/* Brzi filter-čipovi nepodmirenih */}
+                  <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    {[
+                      { id: "all" as const, label: `Svi (${debtorCounts.all})` },
+                      { id: "no_reminder" as const, label: `Bez podsjetnika (${debtorCounts.noReminder})` },
+                      { id: "first_sent" as const, label: `Poslan 1. (${debtorCounts.firstSent})` },
+                      { id: "ready_for_second" as const, label: `Spremni ≥ ${cooldownDays}d (${debtorCounts.readyForSecond})` },
+                    ].map((chip) => (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => handleBulkFilterChange(chip.id)}
+                        className={`px-2 py-1 rounded-full border font-semibold transition ${
+                          bulkDebtorFilter === chip.id
+                            ? "bg-[#1E3A5F] text-white border-[#D97706]"
+                            : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
+                  </div>
+
                   {allDebtors.length > 3 && (
                     <div className="relative">
                       <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
                       <Input
                         value={debtorSearch}
                         onChange={(e) => setDebtorSearch(e.target.value)}
-                        placeholder="Pretraži dužnike..."
+                        placeholder="Pretraži dužnike i ispisane..."
                         className="pl-8 text-xs h-8"
                       />
                     </div>
@@ -619,20 +919,22 @@ export function PaymentReminderDialog({
                     <div className="rounded-lg bg-amber-50 border border-amber-200 p-2 text-xs text-amber-900 flex items-center gap-2">
                       <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
                       <span>
-                        <strong>{debtorsWithoutEmail.length} dužnik(a)</strong> nema email.
+                        <strong>{debtorsWithoutEmail.length} član(a)</strong> nema e-mail.
                       </span>
                     </div>
                   )}
 
-                  {/* Lista dužnika */}
                   <div className="max-h-64 sm:max-h-72 overflow-y-auto space-y-1.5 pr-1 text-xs">
                     {filteredDebtors.length === 0 ? (
                       <p className="text-center text-muted-foreground py-4 italic">
-                        {debtorSearch ? "Nema dužnika koji odgovaraju pretrazi." : "Trenutno nema članova sa statusom DUG."}
+                        Nema nepodmirenih članova koji odgovaraju odabranom filtru.
                       </p>
                     ) : (
                       filteredDebtors.map((debtor) => {
-                        const hasEmail = Boolean(debtor.email && debtor.email.includes("@"))
+                        const st = getMemberPaymentReminderState(debtor, cooldownDays)
+                        const hasEmail = st.hasEmail
+                        const cooldownLocked = reminderStage === 2 && !ignoreCooldown && st.isInCooldown
+                        const disabled = !hasEmail || cooldownLocked || sendResult.status === "success" || isSending
                         const isSelected = selectedBulkIds.includes(debtor.id)
 
                         return (
@@ -641,16 +943,16 @@ export function PaymentReminderDialog({
                             className={`flex items-center justify-between p-2 rounded-lg border transition-colors ${
                               isSelected
                                 ? "bg-red-50/70 border-red-200"
-                                : hasEmail
-                                ? "bg-muted/30 border-border hover:bg-muted/50"
-                                : "bg-gray-50 border-gray-200 opacity-60"
+                                : disabled
+                                ? "bg-gray-50 border-gray-200 opacity-65"
+                                : "bg-muted/30 border-border hover:bg-muted/50"
                             }`}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <Checkbox
                                 id={`debtor-${debtor.id}`}
                                 checked={isSelected}
-                                disabled={!hasEmail || sendResult.status === "success" || isSending}
+                                disabled={disabled}
                                 onCheckedChange={(checked) => handleToggleMember(debtor.id, Boolean(checked))}
                               />
                               <div className="min-w-0">
@@ -661,11 +963,25 @@ export function PaymentReminderDialog({
                               </div>
                             </div>
 
-                            <div className="text-right shrink-0 text-[11px]">
-                              <span className="font-semibold text-red-700 block text-[10px]">DUG</span>
-                              {debtor.lastPaymentReminderAt && (
-                                <span className="text-muted-foreground text-[10px] block" title={`Podsjetnik poslan: ${formatInvitationDateTime(debtor.lastPaymentReminderAt)}`}>
-                                  Opomena: {formatInvitationDateTime(debtor.lastPaymentReminderAt)}
+                            <div className="text-right shrink-0 text-[10px] space-y-0.5 ml-2">
+                              <span
+                                className={`font-bold block ${
+                                  st.isExpelledOrExpired ? "text-rose-700" : "text-red-700"
+                                }`}
+                              >
+                                {st.isExpelledOrExpired ? "ISPISAN" : "DUG"}
+                              </span>
+                              {debtor.lastPaymentReminderAt && st.hasActiveReminder && (
+                                <span
+                                  className="text-muted-foreground block"
+                                  title={`Poslano: ${formatInvitationDateTime(debtor.lastPaymentReminderAt)}`}
+                                >
+                                  {st.activeCycleCount}. opomena: {formatDateDMY(debtor.lastPaymentReminderAt)}
+                                </span>
+                              )}
+                              {cooldownLocked && (
+                                <span className="text-amber-700 font-semibold block">
+                                  Hlađenje: još {st.daysUntilCooldownEnds} d.
                                 </span>
                               )}
                             </div>
@@ -677,7 +993,7 @@ export function PaymentReminderDialog({
                 </div>
               )}
 
-              {/* Predmet e-pošte */}
+              {/* Predmet */}
               <div className="space-y-1.5 bg-card p-4 rounded-xl border border-border shadow-xs">
                 <Label className="text-xs font-semibold">Predmet e-pošte (Subject):</Label>
                 <Input
@@ -688,7 +1004,7 @@ export function PaymentReminderDialog({
                 />
               </div>
 
-              {/* Uključivanje uplatnice / QR koda */}
+              {/* Prilozi */}
               <div className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-xs">
                 <Label className="text-xs font-semibold block text-foreground">
                   Ugrađivanje slika za plaćanje:
@@ -738,7 +1054,7 @@ export function PaymentReminderDialog({
                 </div>
               </div>
 
-              {/* Uređivanje teksta poruke */}
+              {/* Uređivanje teksta */}
               <div className="rounded-xl border border-border bg-card p-4 space-y-3 shadow-xs">
                 <div className="flex items-center justify-between">
                   <Label className="text-xs font-semibold">Prilagodba teksta poruke:</Label>
@@ -763,25 +1079,26 @@ export function PaymentReminderDialog({
                     <Textarea
                       value={customBody}
                       onChange={(e) => setCustomBody(e.target.value)}
-                      rows={8}
+                      rows={9}
                       className="text-xs font-mono"
                       disabled={sendResult.status === "success" || isSending}
                     />
                     <p className="text-[11px] text-muted-foreground">
-                      Dostupne oznake: <code className="bg-muted px-1 rounded">{"{{name}}"}</code> (ime i prezime),{" "}
-                      <code className="bg-muted px-1 rounded">{"{{email}}"}</code>,{" "}
-                      <code className="bg-muted px-1 rounded">{"{{registryNumber}}"}</code> (broj matice).
+                      Oznake: <code className="bg-muted px-1 rounded">{"{{name}}"}</code>,{" "}
+                      <code className="bg-muted px-1 rounded">{"{{lastReminderDate}}"}</code>,{" "}
+                      <code className="bg-muted px-1 rounded">{"{{registryNumber}}"}</code>,{" "}
+                      <code className="bg-muted px-1 rounded">{"{{year}}"}</code>.
                     </p>
                   </div>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    Tekst se automatski personalizira za svakog odabranog člana. Kliknite na &bdquo;Uredi predložak&rdquo; za izmjenu teksta.
+                    Tekst se automatski personalizira za svakog člana (uključujući datum prethodnog podsjetnika). Kliknite &bdquo;Uredi predložak&rdquo; za prilagodbu.
                   </p>
                 )}
               </div>
             </div>
 
-            {/* DESNI STUPAC: Široki prikaz cijelog maila s ugrađenom uplatnicom i barkodom */}
+            {/* DESNI STUPAC: Pregled uživo */}
             <div className="lg:col-span-7 xl:col-span-8 2xl:col-span-9 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -795,9 +1112,7 @@ export function PaymentReminderDialog({
                 </span>
               </div>
 
-              {/* Kartica simulacije Email klijenta */}
               <div className="rounded-xl border border-border bg-card shadow-sm overflow-hidden text-xs">
-                {/* Email headers */}
                 <div className="bg-muted/40 border-b border-border p-3.5 space-y-1.5 font-mono text-[11px]">
                   <div className="flex items-center">
                     <span className="w-16 text-muted-foreground shrink-0 font-sans text-xs">Od:</span>
@@ -815,11 +1130,10 @@ export function PaymentReminderDialog({
                   </div>
                   <div className="flex items-center">
                     <span className="w-16 text-muted-foreground shrink-0 font-sans text-xs">Predmet:</span>
-                    <span className="text-foreground font-bold">{subject}</span>
+                    <span className="text-foreground font-bold">{previewSubject}</span>
                   </div>
                 </div>
 
-                {/* Email body preview s ugrađenim slikama u punoj veličini */}
                 <div className="p-2 sm:p-4 bg-[#F8FAFC] max-h-[calc(96vh-240px)] overflow-y-auto">
                   <div dangerouslySetInnerHTML={{ __html: previewHtmlResult.html }} />
                 </div>
@@ -828,14 +1142,14 @@ export function PaymentReminderDialog({
           </div>
         </div>
 
-        {/* Podnožje s gumbima */}
-        <div className="border-t border-border bg-muted/40 p-4 px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-b-2xl shrink-0">
+        {/* Podnožje */}
+        <div className="border-t border-border bg-[#FBF9F6] p-4 px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-b-2xl shrink-0">
           <div className="flex items-center gap-2 flex-1 max-w-md">
             <Input
               value={testEmailAddress}
               onChange={(e) => setTestEmailAddress(e.target.value)}
               placeholder="E-mail za test (admin ili drugi mail)..."
-              className="h-8 text-xs bg-background"
+              className="h-9 text-xs bg-background"
               disabled={isSending || isSendingTest}
             />
             <Button
@@ -844,7 +1158,7 @@ export function PaymentReminderDialog({
               size="sm"
               onClick={handleSendTest}
               disabled={isSending || isSendingTest}
-              className="shrink-0 gap-1.5 border-[#D97706] text-[#1E3A5F] hover:bg-[#FEFCE8]"
+              className="shrink-0 gap-1.5 h-9 border-[#D97706] text-[#1E3A5F] hover:bg-[#FEFCE8]"
             >
               {isSendingTest ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5 text-[#D97706]" />}
               Pošalji testni e-mail
@@ -879,7 +1193,10 @@ export function PaymentReminderDialog({
                 disabled={
                   isSending ||
                   isSendingTest ||
-                  (mode === "single" && (!member?.email || Boolean(member?.doNotContact))) ||
+                  (mode === "single" &&
+                    (!member?.email ||
+                      Boolean(member?.doNotContact) ||
+                      (reminderStage === 2 && Boolean(singleMemberState?.isInCooldown) && !ignoreCooldown))) ||
                   (mode === "bulk" && selectedBulkIds.length === 0)
                 }
               >
@@ -894,7 +1211,11 @@ export function PaymentReminderDialog({
                   <>
                     <Send className="h-3.5 w-3.5 text-[#D97706]" />
                     {mode === "single"
-                      ? "Odobri i pošalji obavijest"
+                      ? reminderStage === 2
+                        ? "Odobri i pošalji 2. podsjetnik"
+                        : "Odobri i pošalji obavijest"
+                      : reminderStage === 2
+                      ? `Pošalji 2. podsjetnik svima (${selectedBulkIds.length})`
                       : `Odobri i pošalji svima (${selectedBulkIds.length})`}
                   </>
                 )}

@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 34
+const DRIZZLE_SCHEMA_VERSION = 35
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -50,6 +50,17 @@ try {
   ensureColumn('members', 'invitation_token', 'TEXT');
   ensureColumn('members', 'invitation_token_expires_at', 'TEXT');
   ensureColumn('members', 'last_payment_reminder_at', 'TEXT');
+  ensureColumn('members', 'payment_reminder_count', 'INTEGER DEFAULT 0');
+  ensureColumn('members', 'payment_reminder_history', "TEXT DEFAULT '[]'");
+  try {
+    sqlite.exec(`
+      UPDATE members
+      SET payment_reminder_count = 1
+      WHERE last_payment_reminder_at IS NOT NULL
+        AND TRIM(last_payment_reminder_at) != ''
+        AND COALESCE(payment_reminder_count, 0) = 0
+    `);
+  } catch {}
   ensureColumn('members', 'last_birthday_email_at', 'TEXT');
   ensureColumn('members', 'last_missing_data_email_at', 'TEXT');
   ensureColumn('members', 'data_form_token', 'TEXT');
@@ -185,6 +196,9 @@ try {
   ensureColumn('settings', 'lectureSummaryBody', 'TEXT');
   ensureColumn('settings', 'paymentEmailSubject', 'TEXT DEFAULT "Obavijest o članarini"');
   ensureColumn('settings', 'paymentEmailBody', 'TEXT');
+  ensureColumn('settings', 'secondPaymentEmailSubject', 'TEXT');
+  ensureColumn('settings', 'secondPaymentEmailBody', 'TEXT');
+  ensureColumn('settings', 'paymentReminderCooldownDays', 'INTEGER DEFAULT 21');
   ensureColumn('settings', 'paymentSlipUrl', 'TEXT');
   ensureColumn('settings', 'paymentQrUrl', 'TEXT');
   ensureColumn('settings', 'paymentEmailSignature', 'TEXT');

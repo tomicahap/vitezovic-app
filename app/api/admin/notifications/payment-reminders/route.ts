@@ -8,9 +8,29 @@ import { buildHrdMasterEmail, escapeHtml } from '@/lib/hrd-email-system'
 import { DoNotContactBlockedError, formatDoNotContactError, getDoNotContactEmailSet } from '@/lib/do-not-contact'
 import { abortableSleep, computeSafePacingMs, createNdjsonStreamResponse } from '@/lib/ndjson-stream'
 import { resolveServerSenderIdentity } from '@/lib/sender-role-server'
+import { formatDateDMY } from '@/lib/utils'
+import {
+  DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS,
+  DEFAULT_SECOND_PAYMENT_REMINDER_BODY,
+  DEFAULT_SECOND_PAYMENT_REMINDER_SUBJECT,
+  getMemberPaymentReminderState,
+  renderMemberPaymentTemplate,
+  type MemberPaymentReminderHistoryItem,
+} from '@/lib/member-payment-reminders'
 
 const memberService = new MemberService()
 const settingsService = new SettingsService()
+
+function enrichMemberWithLiveState(m: any, statusSettings: StatusSettings) {
+  const computed = computeMemberStates(m, statusSettings)
+  return {
+    ...m,
+    status: computed.status,
+    paymentStatus: computed.paymentStatus,
+    status_clana: computed.status_clana,
+    datum_zadnje_uplate: computed.datum_zadnje_uplate,
+  }
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,9 +55,23 @@ export async function POST(request: NextRequest) {
       testOnly,
       testEmail,
       stream,
+      reminderStage: rawStage,
+      ignoreCooldown = false,
     } = body
 
+    const reminderStage: 1 | 2 = Number(rawStage) === 2 ? 2 : 1
     const sender = resolveServerSenderIdentity(rawSender, settings)
+    const cooldownRaw = Number((settings as any).paymentReminderCooldownDays)
+    const cooldownDays =
+      Number.isFinite(cooldownRaw) && cooldownRaw >= 0
+        ? cooldownRaw
+        : DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS
+
+    const statusSettings: StatusSettings = {
+      overdueAfterDays: settings.overdueAfterDays || 365,
+      expiredAfterDays: settings.expiredAfterDays || 730,
+      requirePaymentToBeActive: Boolean((settings as any).requirePaymentToBeActive),
+    }
 
     let membersToNotify: any[] = []
 
@@ -46,70 +80,137 @@ export async function POST(request: NextRequest) {
       if (!member) {
         return NextResponse.json({ error: 'Član nije pronađen.' }, { status: 404 })
       }
-      membersToNotify = [member]
+      membersToNotify = [enrichMemberWithLiveState(member, statusSettings)]
     } else if (Array.isArray(memberIds) && memberIds.length > 0) {
+      const idSet = new Set(memberIds.map((x: any) => Number(x)).filter(Number.isFinite))
       const allMembers = await memberService.getAllMembers()
-      membersToNotify = allMembers.filter((m) => memberIds.includes(m.id))
+      membersToNotify = allMembers
+        .filter((m) => idSet.has(Number(m.id)))
+        .map((m) => enrichMemberWithLiveState(m, statusSettings))
     } else {
       const members = await memberService.getAllMembers()
-      const statusSettings: StatusSettings = {
-        overdueAfterDays: settings.overdueAfterDays || 365,
-        expiredAfterDays: settings.expiredAfterDays || 730,
-        requirePaymentToBeActive: Boolean((settings as any).requirePaymentToBeActive),
-      }
-
-      membersToNotify = members.filter((m) => {
-        const state = computeMemberStates(m, statusSettings)
-        return state.status_clana === 'DUG'
-      })
+      membersToNotify = members
+        .map((m) => enrichMemberWithLiveState(m, statusSettings))
+        .filter((m) => {
+          const remState = getMemberPaymentReminderState(m, cooldownDays)
+          if (!remState.isUnpaid) return false
+          if (reminderStage === 2) {
+            return remState.hasActiveReminder && remState.activeCycleCount >= 1
+          }
+          return true
+        })
 
       if (membersToNotify.length === 0 && !testOnly) {
         return NextResponse.json({
           success: true,
           count: 0,
           errors: 0,
-          message: 'Nema članova sa statusom DUG.',
+          message:
+            reminderStage === 2
+              ? 'Nema nepodmirenih članova koji čekaju 2. podsjetnik.'
+              : 'Nema nepodmirenih članova (DUG ili neaktivan status).',
         })
       }
     }
 
     let skippedDoNotContactCount = 0
+    let skippedIneligibleCount = 0
+    let skippedCooldownCount = 0
+
     if (!testOnly) {
-      if (membersToNotify.length === 1 && membersToNotify[0]?.doNotContact) {
-        const m = membersToNotify[0]
-        return NextResponse.json(
-          {
-            error: formatDoNotContactError([
-              {
-                id: m.id,
-                name: m.name,
-                email: m.email || '',
-                doNotContactDate: m.doNotContactDate || '',
-                doNotContactNote: m.doNotContactNote || '',
-              },
-            ]),
-          },
-          { status: 403 }
-        )
+      // Single member strict validation before sending
+      if (memberId && membersToNotify.length === 1) {
+        const single = membersToNotify[0]
+        if (single?.doNotContact) {
+          return NextResponse.json(
+            {
+              error: formatDoNotContactError([
+                {
+                  id: single.id,
+                  name: single.name,
+                  email: single.email || '',
+                  doNotContactDate: single.doNotContactDate || '',
+                  doNotContactNote: single.doNotContactNote || '',
+                },
+              ]),
+            },
+            { status: 403 }
+          )
+        }
+        const remState = getMemberPaymentReminderState(single, cooldownDays)
+        if (!remState.isUnpaid) {
+          return NextResponse.json(
+            {
+              error:
+                'Ovaj član nema nepodmirenu članarinu (članarina je podmirena, počasni je član ili oslobođen plaćanja).',
+            },
+            { status: 400 }
+          )
+        }
+        if (reminderStage === 2 && !ignoreCooldown && remState.isInCooldown) {
+          return NextResponse.json(
+            {
+              error: `Preporučeno razdoblje hlađenja između podsjetnika je ${cooldownDays} dana (preostalo još ${remState.daysUntilCooldownEnds} d.). Uključite opciju iznimke u prozoru ako želite poslati ranije.`,
+              code: 'COOLDOWN_ACTIVE',
+              daysUntilCooldownEnds: remState.daysUntilCooldownEnds,
+            },
+            { status: 409 }
+          )
+        }
       }
 
       const blockedEmails = getDoNotContactEmailSet()
-      const beforeFilter = membersToNotify.length
-      membersToNotify = membersToNotify.filter((m) => {
-        if (!m || m.doNotContact) return false
+      const filteredList: any[] = []
+
+      for (const m of membersToNotify) {
+        if (!m) {
+          skippedIneligibleCount++
+          continue
+        }
         const emailLower = String(m.email || '').trim().toLowerCase()
-        if (emailLower && blockedEmails.has(emailLower)) return false
-        return true
-      })
-      skippedDoNotContactCount = beforeFilter - membersToNotify.length
+        if (m.doNotContact || (emailLower && blockedEmails.has(emailLower))) {
+          skippedDoNotContactCount++
+          continue
+        }
+        const remState = getMemberPaymentReminderState(m, cooldownDays)
+        if (!remState.isUnpaid) {
+          skippedIneligibleCount++
+          continue
+        }
+        if (reminderStage === 2 && !ignoreCooldown && remState.isInCooldown) {
+          skippedCooldownCount++
+          continue
+        }
+        filteredList.push(m)
+      }
+
+      membersToNotify = filteredList
 
       if (membersToNotify.length === 0) {
+        if (skippedDoNotContactCount > 0 && skippedCooldownCount === 0 && skippedIneligibleCount === 0) {
+          return NextResponse.json(
+            {
+              error:
+                'Nema dopuštenih primatelja — svi odabrani članovi na izričitu su napomenu zatražili da ih se ne kontaktira.',
+            },
+            { status: 403 }
+          )
+        }
+        if (skippedCooldownCount > 0 && skippedIneligibleCount === 0) {
+          return NextResponse.json(
+            {
+              error: `Svi odabrani članovi (${skippedCooldownCount}) još su unutar razdoblja hlađenja od ${cooldownDays} dana od zadnjeg podsjetnika.`,
+              code: 'COOLDOWN_ACTIVE',
+            },
+            { status: 409 }
+          )
+        }
         return NextResponse.json(
           {
             error:
-              'Nema dopuštenih primatelja — svi odabrani članovi na izričitu su napomenu zatražili da ih se ne kontaktira.',
+              'Niti jedan odabrani član ne ispunjava uvjete za ovaj podsjetnik (članarina je podmirena, nedostaje e-mail ili traje razdoblje hlađenja).',
           },
-          { status: 403 }
+          { status: 400 }
         )
       }
     }
@@ -165,10 +266,18 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const defaultSubject = settings.paymentEmailSubject || 'Obavijest o članarini — HRD „Pavao Ritter Vitezović”'
+    const defaultSubject =
+      reminderStage === 2
+        ? String((settings as any).secondPaymentEmailSubject || '').trim() ||
+          DEFAULT_SECOND_PAYMENT_REMINDER_SUBJECT
+        : settings.paymentEmailSubject || 'Obavijest o članarini — HRD „Pavao Ritter Vitezović”'
+
     const defaultBody =
-      settings.paymentEmailBody ||
-      'Poštovani/a {{name}},\n\nPrema evidenciji Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”, molimo Vas za podmirenje godišnje članarine za tekuće razdoblje.'
+      reminderStage === 2
+        ? String((settings as any).secondPaymentEmailBody || '').trim() ||
+          DEFAULT_SECOND_PAYMENT_REMINDER_BODY
+        : settings.paymentEmailBody ||
+          'Poštovani/a {{name}},\n\nPrema evidenciji Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”, molimo Vas za podmirenje godišnje članarine za tekuće razdoblje.'
 
     const rawSubject = customSubject?.trim() || defaultSubject
     const rawBody = customBody?.trim() || defaultBody
@@ -207,6 +316,20 @@ export async function POST(request: NextRequest) {
       return extra
     }
 
+    const buildInfoBoxHtml = (m: any) => {
+      const prevDate =
+        reminderStage === 2 && m?.lastPaymentReminderAt
+          ? formatDateDMY(m.lastPaymentReminderAt)
+          : ''
+      return `<div>Član: <strong>${escapeHtml(m.name)}</strong>${
+        m.registryNumber ? ` • Broj matice: <strong>${escapeHtml(m.registryNumber)}</strong>` : ''
+      }<br/>Status članarine: <strong style="color: #7C2D12;">Podmirenje članarine za tekuće razdoblje</strong>${
+        prevDate && prevDate !== '—'
+          ? `<br/>Prethodna obavijest poslana: <strong>${escapeHtml(prevDate)}</strong>`
+          : ''
+      }</div>`
+    }
+
     if (testOnly) {
       const sampleMember =
         membersToNotify.find((m) => !m?.doNotContact) ||
@@ -215,26 +338,21 @@ export async function POST(request: NextRequest) {
           email: settings.smtpFrom,
           registryNumber: '001',
           membershipNumber: '001',
+          lastPaymentReminderAt: new Date(Date.now() - cooldownDays * 86400000).toISOString(),
         }
-      const memberSubject = rawSubject
-        .replace(/{{name}}/gi, sampleMember.name)
-        .replace(/{{ime}}/gi, sampleMember.name)
-      const memberBody = rawBody
-        .replace(/{{name}}/gi, sampleMember.name)
-        .replace(/{{ime}}/gi, sampleMember.name)
-        .replace(/{{email}}/gi, sampleMember.email || '')
-        .replace(/{{registryNumber}}/gi, sampleMember.registryNumber || '—')
-        .replace(/{{membershipNumber}}/gi, sampleMember.membershipNumber || '—')
+      const memberSubject = renderMemberPaymentTemplate(rawSubject, sampleMember)
+      const memberBody = renderMemberPaymentTemplate(rawBody, sampleMember)
 
       const built = buildHrdMasterEmail({
         templateType: 'obavijest_clanovima',
         title: memberSubject,
-        subtitle: 'Službena obavijest o članarini',
+        subtitle:
+          reminderStage === 2
+            ? 'Drugi podsjetnik za članarinu — podrška radu Društva'
+            : 'Službena obavijest o članarini',
         bodyTextOrHtml: memberBody,
         infoBoxTitle: 'Evidencija primatelja',
-        infoBoxHtml: `<div>Član: <strong>${escapeHtml(sampleMember.name)}</strong>${
-          sampleMember.registryNumber ? ` • Broj matice: <strong>${escapeHtml(sampleMember.registryNumber)}</strong>` : ''
-        }<br/>Status članarine: <strong style="color: #7C2D12;">Podmirenje članarine za tekuće razdoblje</strong></div>`,
+        infoBoxHtml: buildInfoBoxHtml(sampleMember),
         extraContentHtml: buildEmbedHtml(),
         settings,
         sender,
@@ -256,10 +374,12 @@ export async function POST(request: NextRequest) {
         count: 1,
         errors: 0,
         sentAt: now,
-        message: `Testna obavijest o članarini poslana je na ${targetRecipient}.`,
+        message: `Testni ${reminderStage === 2 ? '2. ' : ''}podsjetnik za članarinu poslan je na ${targetRecipient}.`,
         warnings: built.warnings,
       })
     }
+
+    const totalSkipped = skippedDoNotContactCount + skippedIneligibleCount + skippedCooldownCount
 
     const runSending = async (emit?: (obj: Record<string, any>) => void) => {
       let sentCount = 0
@@ -268,13 +388,21 @@ export async function POST(request: NextRequest) {
       let cancelled = false
       const errorsList: string[] = []
       const sentMemberIds: number[] = []
+      const updatedReminders: Record<
+        number,
+        {
+          lastPaymentReminderAt: string
+          paymentReminderCount: number
+          paymentReminderHistory: MemberPaymentReminderHistoryItem[]
+        }
+      > = {}
       const total = membersToNotify.length
       const delayMs = computeSafePacingMs(total)
 
       emit?.({
         type: 'start',
         total,
-        skipped: skippedDoNotContactCount,
+        skipped: totalSkipped,
         delayMs,
         startedAt: new Date().toISOString(),
       })
@@ -292,7 +420,7 @@ export async function POST(request: NextRequest) {
           processed: processedCount,
           sent: sentCount,
           failed: errorCount,
-          skipped: skippedDoNotContactCount,
+          skipped: totalSkipped,
           currentName: member.name,
           currentEmail: member.email || '',
           delayMs,
@@ -309,7 +437,7 @@ export async function POST(request: NextRequest) {
             processed: processedCount,
             sent: sentCount,
             failed: errorCount,
-            skipped: skippedDoNotContactCount,
+            skipped: totalSkipped,
             currentName: member.name,
             currentEmail: member.email || '',
             lastError: msg,
@@ -318,26 +446,21 @@ export async function POST(request: NextRequest) {
         }
 
         try {
-          const memberSubject = rawSubject
-            .replace(/{{name}}/gi, member.name)
-            .replace(/{{ime}}/gi, member.name)
-
-          const memberBody = rawBody
-            .replace(/{{name}}/gi, member.name)
-            .replace(/{{ime}}/gi, member.name)
-            .replace(/{{email}}/gi, member.email)
-            .replace(/{{registryNumber}}/gi, member.registryNumber || '—')
-            .replace(/{{membershipNumber}}/gi, member.membershipNumber || '—')
+          const remState = getMemberPaymentReminderState(member, cooldownDays)
+          const effectiveStage = reminderStage === 2 ? Math.max(2, remState.activeCycleCount + 1) : remState.hasActiveReminder ? remState.activeCycleCount + 1 : 1
+          const memberSubject = renderMemberPaymentTemplate(rawSubject, member)
+          const memberBody = renderMemberPaymentTemplate(rawBody, member)
 
           const built = buildHrdMasterEmail({
             templateType: 'obavijest_clanovima',
             title: memberSubject,
-            subtitle: 'Službena obavijest o članarini',
+            subtitle:
+              reminderStage === 2
+                ? 'Drugi podsjetnik za članarinu — podrška radu Društva'
+                : 'Službena obavijest o članarini',
             bodyTextOrHtml: memberBody,
             infoBoxTitle: 'Evidencija primatelja',
-            infoBoxHtml: `<div>Član: <strong>${escapeHtml(member.name)}</strong>${
-              member.registryNumber ? ` • Broj matice: <strong>${escapeHtml(member.registryNumber)}</strong>` : ''
-            }<br/>Status članarine: <strong style="color: #7C2D12;">Podmirenje članarine za tekuće razdoblje</strong></div>`,
+            infoBoxHtml: buildInfoBoxHtml(member),
             extraContentHtml: buildEmbedHtml(),
             settings,
             sender,
@@ -352,12 +475,30 @@ export async function POST(request: NextRequest) {
             attachments: [...built.inlineAttachments, ...baseAttachments],
           })
 
+          const nextCount = reminderStage === 2 ? Math.max(2, effectiveStage) : Math.max(1, effectiveStage)
+          const existingHistory: MemberPaymentReminderHistoryItem[] = Array.isArray(member.paymentReminderHistory)
+            ? [...member.paymentReminderHistory]
+            : []
+          existingHistory.push({
+            sentAt: now,
+            stage: nextCount,
+            subject: memberSubject,
+            sentBy: sender?.userName || 'Administrator',
+          })
+
           try {
             await memberService.updateMember(member.id, {
               lastPaymentReminderAt: now,
+              paymentReminderCount: nextCount,
+              paymentReminderHistory: existingHistory,
             })
+            updatedReminders[member.id] = {
+              lastPaymentReminderAt: now,
+              paymentReminderCount: nextCount,
+              paymentReminderHistory: existingHistory,
+            }
           } catch (dbErr) {
-            console.error(`Greška pri ažuriranju datuma opomene za člana ${member.id}:`, dbErr)
+            console.error(`Greška pri ažuriranju evidencije opomene za člana ${member.id}:`, dbErr)
           }
 
           try {
@@ -365,8 +506,11 @@ export async function POST(request: NextRequest) {
               userId: sender?.userId || 'system',
               userName: sender?.userName || 'Administrator',
               userRole: sender?.userRole || 'admin',
-              action: 'Slanje podsjetnika za članarinu',
-              details: `Poslan podsjetnik za članarinu članu: ${member.name} (${member.email}). Predmet: "${memberSubject}"`,
+              action:
+                reminderStage === 2
+                  ? 'Slanje 2. podsjetnika za članarinu'
+                  : 'Slanje podsjetnika za članarinu',
+              details: `Poslan ${nextCount}. podsjetnik za članarinu članu: ${member.name} (${member.email}). Predmet: "${memberSubject}"`,
               timestamp: now,
             })
           } catch (logErr) {
@@ -382,7 +526,7 @@ export async function POST(request: NextRequest) {
             processed: processedCount,
             sent: sentCount,
             failed: errorCount,
-            skipped: skippedDoNotContactCount,
+            skipped: totalSkipped,
             currentName: member.name,
             currentEmail: member.email,
           })
@@ -398,7 +542,7 @@ export async function POST(request: NextRequest) {
             processed: processedCount,
             sent: sentCount,
             failed: errorCount,
-            skipped: skippedDoNotContactCount,
+            skipped: totalSkipped,
             currentName: member.name,
             currentEmail: member.email,
             lastError: errMsg,
@@ -428,6 +572,12 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      const skipNotes: string[] = []
+      if (skippedCooldownCount > 0) skipNotes.push(`u razdoblju hlađenja: ${skippedCooldownCount}`)
+      if (skippedIneligibleCount > 0) skipNotes.push(`podmireni/nepodobni: ${skippedIneligibleCount}`)
+      if (skippedDoNotContactCount > 0) skipNotes.push(`zabrana kontakta: ${skippedDoNotContactCount}`)
+      const skipText = skipNotes.length > 0 ? ` Preskočeno (${skipNotes.join(', ')}).` : ''
+
       return {
         status: 200,
         cancelled,
@@ -437,11 +587,14 @@ export async function POST(request: NextRequest) {
           count: sentCount,
           errors: errorCount,
           skippedDoNotContactCount,
+          skippedCooldownCount,
+          skippedIneligibleCount,
           sentMemberIds,
+          updatedReminders,
           sentAt: now,
           message: cancelled
             ? `Slanje je zaustavljeno. Poslano ${sentCount} od ${total} obavijesti.${errorCount > 0 ? ` Neuspjelo: ${errorCount}.` : ''}`
-            : `Uspješno poslano ${sentCount} obavijest(i). ${errorCount > 0 ? `Neuspjelo: ${errorCount}.` : ''}${skippedDoNotContactCount > 0 ? ` Preskočeno zbog zabrane kontakta: ${skippedDoNotContactCount}.` : ''}`,
+            : `Uspješno poslano ${sentCount} ${reminderStage === 2 ? 'drugih podsjetnika' : 'obavijesti'}.${errorCount > 0 ? ` Neuspjelo: ${errorCount}.` : ''}${skipText}`,
           details: errorsList,
         },
       }
@@ -459,7 +612,7 @@ export async function POST(request: NextRequest) {
           cancelled: Boolean(outcome.cancelled),
           sent: outcome.payload.count,
           failed: outcome.payload.errors,
-          skipped: outcome.payload.skippedDoNotContactCount || 0,
+          skipped: totalSkipped,
           processed: (outcome.payload.count || 0) + (outcome.payload.errors || 0),
           total: membersToNotify.length,
           finishedAt: new Date().toISOString(),

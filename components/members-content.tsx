@@ -31,7 +31,12 @@ import { useActivityLog } from "@/contexts/activity-log-context"
 import { AddMemberDialog } from "@/components/add-member-dialog"
 import { MembersImportDialog } from "@/components/members-import-dialog"
 import { formatInvitationDateTime } from "@/components/invitation-preview-dialog"
-import { PaymentReminderDialog } from "@/components/payment-reminder-dialog"
+import { PaymentReminderDialog, type BulkDebtorFilter } from "@/components/payment-reminder-dialog"
+import {
+  DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS,
+  getMemberPaymentReminderState,
+  isMemberUnpaidForReminder,
+} from "@/lib/member-payment-reminders"
 import { BirthdayEmailDialog } from "@/components/birthday-email-dialog"
 import { MissingDataEmailDialog } from "@/components/missing-data-email-dialog"
 import { BulkInvitationDialog, getMemberAccessState } from "@/components/bulk-invitation-dialog"
@@ -223,7 +228,15 @@ export function MembersContent() {
     [singleMissingDataMember?.id]
   )
   const [paymentReminderMember, setPaymentReminderMember] = React.useState<Member | null>(null)
-  const [bulkPaymentDialogOpen, setBulkPaymentDialogOpen] = React.useState(false)
+  const [bulkPaymentDialogConfig, setBulkPaymentDialogConfig] = React.useState<{
+    open: boolean
+    initialStage: 1 | 2
+    initialDebtorFilter: BulkDebtorFilter
+    customDebtors?: Member[]
+  }>({ open: false, initialStage: 1, initialDebtorFilter: "all" })
+  const [reminderFilter, setReminderFilter] = React.useState<
+    "all" | "unpaid_no_reminder" | "unpaid_first_sent" | "unpaid_ready_second" | "unpaid_second_sent"
+  >("all")
   const [cleanupDialogOpen, setCleanupDialogOpen] = React.useState(false)
   const [numberingAuditOpen, setNumberingAuditOpen] = React.useState(false)
   const [invalidDateFilter, setInvalidDateFilter] = React.useState(false)
@@ -272,30 +285,45 @@ export function MembersContent() {
   }, [activeTab, canViewBoardHistory, loadBoardHistory])
 
   const isAdmin = user?.role === 'admin'
+  const cooldownDays =
+    typeof settings?.paymentReminderCooldownDays === 'number' && settings.paymentReminderCooldownDays >= 0
+      ? settings.paymentReminderCooldownDays
+      : DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS
+
   const shouldShowPaymentReminderInOverview = (member: Member): boolean => {
-    if (!member.lastPaymentReminderAt) return false
-    const isExpelledOrExpired = Boolean(member.expelled || member.status === 'expired')
-    if (member.paymentStatus === 'paid' && !isExpelledOrExpired) return false
-
-    const reminderDt = new Date(member.lastPaymentReminderAt)
-    if (Number.isNaN(reminderDt.getTime())) return false
-    const reminderIso = `${reminderDt.getFullYear()}-${String(reminderDt.getMonth() + 1).padStart(2, '0')}-${String(reminderDt.getDate()).padStart(2, '0')}`
-
-    const paymentDates: string[] = []
-    if (member.datum_zadnje_uplate) {
-      const iso = inspectMemberDate(member.datum_zadnje_uplate).isoDate
-      if (iso) paymentDates.push(iso)
-    }
-    for (const p of member.payments || []) {
-      const iso = inspectMemberDate(p.date).isoDate
-      if (iso) paymentDates.push(iso)
-    }
-
-    if (paymentDates.some((d) => d >= reminderIso)) {
-      return false
-    }
-    return true
+    return getMemberPaymentReminderState(member, cooldownDays).hasActiveReminder
   }
+
+  const handleReminderFilterChange = (
+    nextFilter: "all" | "unpaid_no_reminder" | "unpaid_first_sent" | "unpaid_ready_second" | "unpaid_second_sent"
+  ) => {
+    setReminderFilter(nextFilter)
+    if (nextFilter !== "all") {
+      // Automatski uključi i neaktivne/ispisane i aktivne dužnike
+      setStatusFilter("all")
+    }
+    setCurrentPage(1)
+  }
+
+  const allUnpaidReminderTargets = React.useMemo(
+    () => members.filter((m) => isMemberUnpaidForReminder(m) && !m.doNotContact),
+    [members]
+  )
+  const firstRemindedUnpaidMembers = React.useMemo(
+    () =>
+      allUnpaidReminderTargets.filter((m) => {
+        const st = getMemberPaymentReminderState(m, cooldownDays)
+        return st.hasActiveReminder && st.activeCycleCount >= 1
+      }),
+    [allUnpaidReminderTargets, cooldownDays]
+  )
+  const readyForSecondReminderMembers = React.useMemo(
+    () =>
+      allUnpaidReminderTargets.filter(
+        (m) => getMemberPaymentReminderState(m, cooldownDays).isReadyForSecond
+      ),
+    [allUnpaidReminderTargets, cooldownDays]
+  )
 
   const canSendMemberPaymentReminder = (member: Member) => {
     if (!memberActions.obavijesti_za_placanje) return false
@@ -366,6 +394,17 @@ export function MembersContent() {
       if (memberActions.duplikati && duplicateFilter) {
         sortableItems = sortableItems.filter((m) => duplicateMemberIds.has(m.id))
       }
+      if (reminderFilter !== 'all') {
+        sortableItems = sortableItems.filter((m) => {
+          const st = getMemberPaymentReminderState(m, cooldownDays)
+          if (!st.isUnpaid) return false
+          if (reminderFilter === 'unpaid_no_reminder') return !st.hasActiveReminder
+          if (reminderFilter === 'unpaid_first_sent') return st.hasActiveReminder && st.activeCycleCount === 1
+          if (reminderFilter === 'unpaid_ready_second') return st.isReadyForSecond
+          if (reminderFilter === 'unpaid_second_sent') return st.hasSecondSent
+          return true
+        })
+      }
     }
     if (sortConfig !== null) {
       sortableItems.sort((a: any, b: any) => {
@@ -409,7 +448,7 @@ export function MembersContent() {
       })
     }
     return sortableItems
-  }, [filteredMembers, members, hasActiveSearch, sortConfig, memberActions.krivi_datumi, memberActions.duplikati, invalidDateFilter, duplicateFilter, duplicateMemberIds, birthdayWindowFilter, birthdayWindowIds])
+  }, [filteredMembers, members, hasActiveSearch, sortConfig, memberActions.krivi_datumi, memberActions.duplikati, invalidDateFilter, duplicateFilter, duplicateMemberIds, birthdayWindowFilter, birthdayWindowIds, reminderFilter, cooldownDays])
 
   const requestSort = (key: string) => {
     let direction: 'asc' | 'desc' = 'asc'
@@ -606,18 +645,46 @@ export function MembersContent() {
                       </DropdownMenuItem>
                     )}
                     {memberActions.obavijesti_za_placanje && (
-                      <DropdownMenuItem
-                        onClick={() => setBulkPaymentDialogOpen(true)}
-                        className="flex items-center justify-between gap-2 cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Mail className="h-4 w-4 text-amber-600" />
-                          Obavijesti za plaćanje
-                        </span>
-                        <Badge variant="secondary" className="text-[10px]">
-                          {members.filter(m => !m.doNotContact && !m.deceased && (m.status_clana === 'DUG' || m.paymentStatus === 'overdue')).length}
-                        </Badge>
-                      </DropdownMenuItem>
+                      <>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            setBulkPaymentDialogConfig({
+                              open: true,
+                              initialStage: 1,
+                              initialDebtorFilter: "all",
+                              customDebtors: allUnpaidReminderTargets,
+                            })
+                          }
+                          className="flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Mail className="h-4 w-4 text-amber-600" />
+                            1. obavijest za plaćanje
+                          </span>
+                          <Badge variant="secondary" className="text-[10px]">
+                            {allUnpaidReminderTargets.length}
+                          </Badge>
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            setBulkPaymentDialogConfig({
+                              open: true,
+                              initialStage: 2,
+                              initialDebtorFilter: "first_sent",
+                              customDebtors: allUnpaidReminderTargets,
+                            })
+                          }
+                          className="flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Mail className="h-4 w-4 text-[#7C2D12]" />
+                            2. ljudski podsjetnik
+                          </span>
+                          <Badge variant="secondary" className="text-[10px] bg-amber-100 text-[#7C2D12]">
+                            {firstRemindedUnpaidMembers.length}
+                          </Badge>
+                        </DropdownMenuItem>
+                      </>
                     )}
                     {memberActions.dopuna_podataka && (
                       <DropdownMenuItem
@@ -818,6 +885,32 @@ export function MembersContent() {
                     </Select>
                   </div>
 
+                  {/* Reminder Status Filter */}
+                  <div>
+                    <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                      PODSJETNIK ČLANARINE
+                    </label>
+                    <Select
+                      value={reminderFilter}
+                      onValueChange={(v) => handleReminderFilterChange(v as any)}
+                    >
+                      <SelectTrigger className="w-full md:w-56 border-border bg-background">
+                        <SelectValue placeholder="Svi podsjetnici" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Svi članovi</SelectItem>
+                        <SelectItem value="unpaid_no_reminder">Nepodmireni — bez podsjetnika</SelectItem>
+                        <SelectItem value="unpaid_first_sent">
+                          Poslan 1. podsjetnik (bez uplate) ({firstRemindedUnpaidMembers.length})
+                        </SelectItem>
+                        <SelectItem value="unpaid_ready_second">
+                          Spremni za 2. (≥ {cooldownDays} d.) ({readyForSecondReminderMembers.length})
+                        </SelectItem>
+                        <SelectItem value="unpaid_second_sent">Poslan 2. podsjetnik (bez uplate)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
                   {/* Access / Invitation Status Filter */}
                   <div>
                     <label className="mb-1.5 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -980,12 +1073,44 @@ export function MembersContent() {
                 <button
                   type="button"
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-100/90 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 shadow-2xs transition-all hover:bg-slate-200/80 hover:border-slate-400 hover:text-slate-900 shrink-0 self-start md:self-end min-h-[38px]"
-                  onClick={() => { setInvalidDateFilter(false); setDuplicateFilter(false); setBirthdayWindowFilter(false); clearFilters() }}
+                  onClick={() => { setInvalidDateFilter(false); setDuplicateFilter(false); setBirthdayWindowFilter(false); setReminderFilter('all'); clearFilters() }}
                 >
                   <Filter className="h-3.5 w-3.5 text-slate-600" />
                   Očisti filtere
                 </button>
               </div>
+
+              {(reminderFilter === 'unpaid_first_sent' || reminderFilter === 'unpaid_ready_second') &&
+                memberActions.obavijesti_za_placanje && (
+                  <div className="rounded-xl border border-[#D97706]/50 bg-[#FEFCE8] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-[#7C2D12]">
+                      <strong>Filter aktiviran (DUG + neaktivni/ispisani):</strong>{" "}
+                      Prikazano je <strong>{sortedMembers.length}</strong> nepodmirenih članova koji već imaju evidentiran podsjetnik bez uplate.
+                      {reminderFilter === 'unpaid_first_sent' && readyForSecondReminderMembers.length < firstRemindedUnpaidMembers.length && (
+                        <span className="ml-1 text-muted-foreground">
+                          (Pravilo hlađenja: {cooldownDays} dana od zadnje obavijesti.)
+                        </span>
+                      )}
+                    </div>
+                    <Button
+                      size="sm"
+                      className="h-9 rounded-full px-4 bg-[#1E3A5F] hover:bg-[#1E3A5F]/90 text-white border border-[#D97706] font-semibold shrink-0"
+                      disabled={sortedMembers.filter((m) => !m.doNotContact && Boolean(m.email && m.email.includes('@'))).length === 0}
+                      onClick={() =>
+                        setBulkPaymentDialogConfig({
+                          open: true,
+                          initialStage: 2,
+                          initialDebtorFilter:
+                            reminderFilter === 'unpaid_ready_second' ? 'ready_for_second' : 'first_sent',
+                          customDebtors: sortedMembers.filter((m) => !m.doNotContact),
+                        })
+                      }
+                    >
+                      <Mail className="h-3.5 w-3.5 mr-1.5 text-[#D97706]" />
+                      Pošalji 2. ljudski podsjetnik filtriranim ({sortedMembers.filter((m) => !m.doNotContact && Boolean(m.email && m.email.includes('@'))).length})
+                    </Button>
+                  </div>
+                )}
             </div>
 
             {/* Members – mobilne kartice */}
@@ -1152,6 +1277,18 @@ export function MembersContent() {
                   <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
                     <MembershipBadge member={member} />
                     <FinancialBadge member={member} />
+                    {shouldShowPaymentReminderInOverview(member) && member.lastPaymentReminderAt && (() => {
+                      const remSt = getMemberPaymentReminderState(member, cooldownDays)
+                      return (
+                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                          remSt.activeCycleCount >= 2
+                            ? 'bg-orange-50 text-orange-800 border-orange-300'
+                            : 'bg-amber-50 text-amber-800 border-amber-300'
+                        }`}>
+                          {remSt.activeCycleCount}. podsjetnik: {formatInvitationDateTime(member.lastPaymentReminderAt)}
+                        </span>
+                      )
+                    })()}
                     <span className="ml-auto text-xs text-muted-foreground">
                       Zadnja uplata: <span className="font-medium text-foreground">{formatDate(member.datum_zadnje_uplate)}</span>
                     </span>
@@ -1446,15 +1583,24 @@ export function MembersContent() {
                       </td>
                       <td className="p-4">
                         <FinancialBadge member={member} />
-                        {shouldShowPaymentReminderInOverview(member) && member.lastPaymentReminderAt && (
-                          <div
-                            className="text-[10px] text-amber-700 font-semibold flex items-center gap-1 mt-1 cursor-help whitespace-nowrap"
-                            title={`Podsjetnik za članarinu poslan: ${formatInvitationDateTime(member.lastPaymentReminderAt)}`}
-                          >
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
-                            Podsjetnik: {formatInvitationDateTime(member.lastPaymentReminderAt)}
-                          </div>
-                        )}
+                        {shouldShowPaymentReminderInOverview(member) && member.lastPaymentReminderAt && (() => {
+                          const remSt = getMemberPaymentReminderState(member, cooldownDays)
+                          return (
+                            <div
+                              className={`text-[10px] font-semibold flex items-center gap-1 mt-1 cursor-help whitespace-nowrap ${
+                                remSt.activeCycleCount >= 2 ? 'text-orange-700' : 'text-amber-700'
+                              }`}
+                              title={`${remSt.activeCycleCount}. podsjetnik za članarinu poslan: ${formatInvitationDateTime(member.lastPaymentReminderAt)}`}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  remSt.activeCycleCount >= 2 ? 'bg-orange-600' : 'bg-amber-600'
+                                }`}
+                              />
+                              {remSt.activeCycleCount}. podsjetnik: {formatInvitationDateTime(member.lastPaymentReminderAt)}
+                            </div>
+                          )
+                        })()}
                         {member.lastBirthdayEmailAt && (
                           <div
                             className="text-[10px] text-pink-700 font-semibold flex items-center gap-1 mt-1 cursor-help whitespace-nowrap"
@@ -1834,10 +1980,12 @@ export function MembersContent() {
       {/* Modal za pregled i slanje skupnih obavijesti o plaćanju */}
       {memberActions.obavijesti_za_placanje && (
         <PaymentReminderDialog
-          open={bulkPaymentDialogOpen}
-          onOpenChange={setBulkPaymentDialogOpen}
+          open={bulkPaymentDialogConfig.open}
+          onOpenChange={(open) => setBulkPaymentDialogConfig((prev) => ({ ...prev, open }))}
           mode="bulk"
-          debtorsList={members.filter(m => !m.doNotContact && !m.deceased && (m.status_clana === 'DUG' || m.paymentStatus === 'overdue'))}
+          initialStage={bulkPaymentDialogConfig.initialStage}
+          initialDebtorFilter={bulkPaymentDialogConfig.initialDebtorFilter}
+          debtorsList={bulkPaymentDialogConfig.customDebtors ?? allUnpaidReminderTargets}
         />
       )}
 

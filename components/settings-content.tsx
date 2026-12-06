@@ -29,6 +29,7 @@ import { useMembers } from "@/contexts/members-context"
 import Link from "next/link"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { PaymentReminderDialog } from "@/components/payment-reminder-dialog"
+import { DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS, isMemberUnpaidForReminder } from "@/lib/member-payment-reminders"
 import { MissingDataEmailDialog } from "@/components/missing-data-email-dialog"
 import { HrdOfficialEmailComposerDialog } from "@/components/hrd-official-email-composer-dialog"
 import { BackupSimulationDialog } from "@/components/backup-simulation-dialog"
@@ -96,7 +97,7 @@ export function SettingsContent() {
   const [newMeetingType, setNewMeetingType] = useState("")
   const [newMeetingLocation, setNewMeetingLocation] = useState("")
   const { members, updateMember, exportMembers } = useMembers()
-  const debtorsList = members.filter(m => !m.doNotContact && !m.deceased && (m.status_clana === 'DUG' || m.paymentStatus === 'overdue'))
+  const debtorsList = members.filter(m => isMemberUnpaidForReminder(m) && !m.doNotContact)
 
   const { updatePassword, updateUserName, isLoading, user } = useAuth()
   const { addLog } = useActivityLog()
@@ -307,6 +308,9 @@ export function SettingsContent() {
   const [emailConfig, setEmailConfig] = useState({
     subject: settings.paymentEmailSubject || "",
     body: settings.paymentEmailBody || "",
+    secondSubject: settings.secondPaymentEmailSubject || "",
+    secondBody: settings.secondPaymentEmailBody || "",
+    paymentReminderCooldownDays: settings.paymentReminderCooldownDays ?? DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS,
     invitationSubject: settings.invitationEmailSubject || "",
     invitationBody: settings.invitationEmailBody || "",
     pollSubject: settings.pollEmailSubject || "",
@@ -537,6 +541,9 @@ export function SettingsContent() {
       smtpSecure: settings.smtpSecure,
       paymentEmailSubject: settings.paymentEmailSubject,
       paymentEmailBody: settings.paymentEmailBody,
+      secondPaymentEmailSubject: settings.secondPaymentEmailSubject,
+      secondPaymentEmailBody: settings.secondPaymentEmailBody,
+      paymentReminderCooldownDays: settings.paymentReminderCooldownDays,
       invitationEmailSubject: settings.invitationEmailSubject,
       invitationEmailBody: settings.invitationEmailBody,
       pollEmailSubject: settings.pollEmailSubject,
@@ -591,6 +598,9 @@ export function SettingsContent() {
     setEmailConfig({
       subject: settings.paymentEmailSubject || "",
       body: settings.paymentEmailBody || "",
+      secondSubject: settings.secondPaymentEmailSubject || "",
+      secondBody: settings.secondPaymentEmailBody || "",
+      paymentReminderCooldownDays: settings.paymentReminderCooldownDays ?? DEFAULT_PAYMENT_REMINDER_COOLDOWN_DAYS,
       invitationSubject: settings.invitationEmailSubject || "",
       invitationBody: settings.invitationEmailBody || "",
       pollSubject: settings.pollEmailSubject || "",
@@ -937,6 +947,9 @@ export function SettingsContent() {
     setPaymentEmailSettings({
       paymentEmailSubject: emailConfig.subject,
       paymentEmailBody: emailConfig.body,
+      secondPaymentEmailSubject: emailConfig.secondSubject,
+      secondPaymentEmailBody: emailConfig.secondBody,
+      paymentReminderCooldownDays: Number(emailConfig.paymentReminderCooldownDays) || 0,
       invitationEmailSubject: emailConfig.invitationSubject,
       invitationEmailBody: emailConfig.invitationBody,
       pollEmailSubject: emailConfig.pollSubject,
@@ -1965,6 +1978,58 @@ export function SettingsContent() {
                     <textarea id="emailSignature" rows={3} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm" 
                       value={emailConfig.signature} onChange={e => setEmailConfig(p => ({ ...p, signature: e.target.value }))} />
                   </div>
+                  <hr className="my-4 border-border" />
+                  <div className="space-y-3 rounded-xl border border-[#CEA369]/40 bg-[#FBF9F6] p-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[#1E3A5F]">2. ljudski podsjetnik za članarinu (podrška Društvu)</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Šalje se nepodmirenim članovima nakon 1. obavijesti i isteka razdoblja hlađenja.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Label htmlFor="paymentReminderCooldownDays" className="text-xs whitespace-nowrap">
+                          Hlađenje (dani):
+                        </Label>
+                        <Input
+                          id="paymentReminderCooldownDays"
+                          type="number"
+                          min={0}
+                          max={365}
+                          className="w-20 h-8 text-xs bg-white"
+                          value={emailConfig.paymentReminderCooldownDays}
+                          onChange={e =>
+                            setEmailConfig(p => ({
+                              ...p,
+                              paymentReminderCooldownDays: Math.max(0, Number(e.target.value) || 0),
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="secondPaymentSubject" className="text-xs">Naslov 2. podsjetnika</Label>
+                      <Input
+                        id="secondPaymentSubject"
+                        className="bg-white"
+                        value={emailConfig.secondSubject}
+                        onChange={e => setEmailConfig(p => ({ ...p, secondSubject: e.target.value }))}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="secondPaymentBody" className="text-xs">Tekst 2. ljudskog podsjetnika</Label>
+                      <textarea
+                        id="secondPaymentBody"
+                        rows={7}
+                        className="w-full rounded-md border border-input bg-white px-3 py-2 text-sm"
+                        value={emailConfig.secondBody}
+                        onChange={e => setEmailConfig(p => ({ ...p, secondBody: e.target.value }))}
+                      />
+                      <p className="text-[10px] text-muted-foreground">
+                        Dostupne varijable: {"{{name}}"}, {"{{lastReminderDate}}"}, {"{{registryNumber}}"}, {"{{year}}"}.
+                      </p>
+                    </div>
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border">
                     <Button size="sm" variant="outline" className="rounded-full h-8 px-3.5 gap-2 border-[#D97706] text-[#1E3A5F] hover:bg-[#FEFCE8]" onClick={() => openTemplatePreview("payment", "Predložak obavijesti o članarini")}>
                       <Eye className="h-3.5 w-3.5 text-[#D97706]" /> Pregledaj predložak i pošalji test
@@ -2260,15 +2325,15 @@ export function SettingsContent() {
                   <div className="rounded-xl bg-accent/5 border border-accent/20 p-6">
                     <div className="flex items-center justify-between gap-4">
                       <div>
-                        <h4 className="font-bold">Slanje obavijesti svim dužnicima</h4>
-                        <p className="text-sm text-muted-foreground mt-1">Svi članovi sa statusom <span className="font-bold text-red-600 uppercase">DUG</span> će primiti ovaj e-mail.</p>
+                        <h4 className="font-bold">Slanje obavijesti svim nepodmirenim članovima</h4>
+                        <p className="text-sm text-muted-foreground mt-1">Uključuje članove sa statusom <span className="font-bold text-red-600 uppercase">DUG</span> i neaktivne/ispisane (1. obavijest ili 2. ljudski podsjetnik).</p>
                       </div>
                       <Button 
                         size="lg" 
                         className="gap-2 bg-red-600 hover:bg-red-700" 
                         onClick={() => setShowBulkPaymentDialog(true)}
                       >
-                        <Mail className="h-5 w-5" /> Pregledaj i pošalji obavijesti (DUG)
+                        <Mail className="h-5 w-5" /> Pregledaj i pošalji podsjetnike ({debtorsList.length})
                       </Button>
                     </div>
                   </div>

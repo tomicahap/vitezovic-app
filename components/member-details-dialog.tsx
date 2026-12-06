@@ -1246,13 +1246,32 @@ export function MemberDetailsDialog({ member, children }: MemberDetailsDialogPro
                         </div>
                       </div>
                       <div className="space-y-1.5">
-                        <Label className="text-xs">Zadnja poslana obavijest</Label>
-                        <div className="h-10 flex items-center text-sm font-medium">
+                        <Label className="text-xs">Podsjetnici za članarinu (evidencija)</Label>
+                        <div className="min-h-10 flex flex-col justify-center text-sm font-medium space-y-1">
                           {(member as any).lastPaymentReminderAt ? (
-                            formatInvitationDateTime((member as any).lastPaymentReminderAt)
+                            <span>
+                              {(member as any).paymentReminderCount && (member as any).paymentReminderCount >= 2
+                                ? `${(member as any).paymentReminderCount}. podsjetnik: `
+                                : "Zadnji: "}
+                              {formatInvitationDateTime((member as any).lastPaymentReminderAt)}
+                            </span>
                           ) : (
                             <span className="text-muted-foreground">—</span>
                           )}
+                          {Array.isArray((member as any).paymentReminderHistory) &&
+                            (member as any).paymentReminderHistory.length > 0 && (
+                              <div className="text-[11px] text-muted-foreground space-y-0.5">
+                                {(member as any).paymentReminderHistory
+                                  .slice()
+                                  .reverse()
+                                  .slice(0, 4)
+                                  .map((h: any, idx: number) => (
+                                    <div key={idx}>
+                                      • {h.stage || 1}. podsjetnik: {formatInvitationDateTime(h.sentAt)}
+                                    </div>
+                                  ))}
+                              </div>
+                            )}
                         </div>
                       </div>
                       <div className="space-y-1.5 sm:col-span-3 pt-2 border-t border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">

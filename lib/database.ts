@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 34
+const DB_SCHEMA_VERSION = 35
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -1560,6 +1560,17 @@ try { db.exec('ALTER TABLE members ADD COLUMN invitation_sent_at TEXT') } catch 
 try { db.exec('ALTER TABLE members ADD COLUMN invitation_token TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE members ADD COLUMN invitation_token_expires_at TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE members ADD COLUMN last_payment_reminder_at TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE members ADD COLUMN payment_reminder_count INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec("ALTER TABLE members ADD COLUMN payment_reminder_history TEXT DEFAULT '[]'") } catch (e) {}
+try {
+  db.exec(`
+    UPDATE members
+    SET payment_reminder_count = 1
+    WHERE last_payment_reminder_at IS NOT NULL
+      AND TRIM(last_payment_reminder_at) != ''
+      AND COALESCE(payment_reminder_count, 0) = 0
+  `)
+} catch (e) {}
 try { db.exec('ALTER TABLE members ADD COLUMN last_birthday_email_at TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE members ADD COLUMN last_missing_data_email_at TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE members ADD COLUMN data_form_token TEXT') } catch (e) {}
@@ -1595,6 +1606,9 @@ try { db.exec('ALTER TABLE settings ADD COLUMN birthdayEmailSubject TEXT') } cat
 try { db.exec('ALTER TABLE settings ADD COLUMN birthdayEmailBody TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN missingDataEmailSubject TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN missingDataEmailBody TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE settings ADD COLUMN secondPaymentEmailSubject TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE settings ADD COLUMN secondPaymentEmailBody TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE settings ADD COLUMN paymentReminderCooldownDays INTEGER DEFAULT 21') } catch (e) {}
 try { db.exec('ALTER TABLE meetings ADD COLUMN chairperson TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE meetings ADD COLUMN minute_taker TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE meetings ADD COLUMN notification_sent_at TEXT') } catch (e) {}
@@ -2371,6 +2385,8 @@ export class DatabaseService {
         'ALTER TABLE members ADD COLUMN invitation_token TEXT',
         'ALTER TABLE members ADD COLUMN invitation_token_expires_at TEXT',
         'ALTER TABLE members ADD COLUMN last_payment_reminder_at TEXT',
+        'ALTER TABLE members ADD COLUMN payment_reminder_count INTEGER DEFAULT 0',
+        "ALTER TABLE members ADD COLUMN payment_reminder_history TEXT DEFAULT '[]'",
         'ALTER TABLE members ADD COLUMN last_birthday_email_at TEXT',
         'ALTER TABLE members ADD COLUMN last_missing_data_email_at TEXT',
         'ALTER TABLE members ADD COLUMN data_form_token TEXT',
@@ -2451,6 +2467,9 @@ export class DatabaseService {
         'ALTER TABLE settings ADD COLUMN lectureSummaryBody TEXT',
         'ALTER TABLE settings ADD COLUMN paymentEmailSubject TEXT DEFAULT "Obavijest o članarini"',
         'ALTER TABLE settings ADD COLUMN paymentEmailBody TEXT',
+        'ALTER TABLE settings ADD COLUMN secondPaymentEmailSubject TEXT',
+        'ALTER TABLE settings ADD COLUMN secondPaymentEmailBody TEXT',
+        'ALTER TABLE settings ADD COLUMN paymentReminderCooldownDays INTEGER DEFAULT 21',
         'ALTER TABLE settings ADD COLUMN paymentSlipUrl TEXT',
         'ALTER TABLE settings ADD COLUMN paymentQrUrl TEXT',
         'ALTER TABLE settings ADD COLUMN paymentEmailSignature TEXT',

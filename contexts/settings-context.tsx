@@ -48,6 +48,9 @@ export interface AppSettings {
   smtpFrom: string | null
   paymentEmailSubject: string
   paymentEmailBody: string
+  secondPaymentEmailSubject: string
+  secondPaymentEmailBody: string
+  paymentReminderCooldownDays: number
   paymentSlipUrl: string | null
   paymentQrUrl: string | null
   paymentEmailSignature: string
@@ -163,6 +166,9 @@ const defaultSettings: AppSettings = {
   smtpFrom: null,
   paymentEmailSubject: 'Obavijest o članarini',
   paymentEmailBody: 'Poštovani,\n\nmolimo Vas da podmirite Vašu članarinu za tekuću godinu.\n\nU privitku se nalazi uplatnica i QR kod za plaćanje.',
+  secondPaymentEmailSubject: 'Kratko i srdačno podsjećanje na članarinu — HRD „Pavao Ritter Vitezović”',
+  secondPaymentEmailBody: 'Poštovani/a {{name}},\n\nnadamo se da ste dobro. Ljubazno i kratko Vam se javljamo kao nastavak na našu prethodnu obavijest o članarini{{lastReminderDatePhrase}}, jer se u svakodnevnoj pošti takve poruke lako zagube.\n\nKao neprofitna udruga, Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” u svom svakodnevnom radu — organizaciji predavanja, održavanju knjižnice i arhive, izdavaštvu te očuvanju hrvatske rodoslovne baštine — izravno ovisi upravo o članarinama naših članova. Svaka podmirena članarina za nas znači konkretan doprinos opstanku i nastavku rada Društva.\n\nAko ste u mogućnosti podmiriti godišnju članarinu, u nastavku Vam radi lakše uplate ponovno dostavljamo podatke, uplatnicu i 2D barkod za brzo plaćanje mobilnim bankarstvom.\n\nUkoliko ste uplatu u međuvremenu već izvršili, od srca Vam zahvaljujemo i molimo da zanemarite ovaj podsjetnik. Ako pak imate bilo kakvih pitanja ili poteškoća, slobodno nam odgovorite izravno na ovaj e-mail.\n\nHvala Vam što ste dio naše zajednice i što podržavate rad Društva.',
+  paymentReminderCooldownDays: 21,
   invitationEmailSubject: 'Pozivnica za pristup sustavu HRD',
   invitationEmailBody: 'Poštovani/a,\n\nHrvatsko rodoslovno društvo "Pavao Ritter Vitezović" Vas poziva da se prijavite u naš novi sustav.\n\nVaši podaci za prijavu:\nKorisničko ime (Username): {email}\nPrivremena lozinka: {tempPassword}\n\nLink za prijavu: {link}',
   pollEmailSubject: 'Obavezno glasovanje: {pollTitle}',
@@ -245,6 +251,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             smtpFrom: data.smtpFrom ?? null,
             paymentEmailSubject: data.paymentEmailSubject ?? defaultSettings.paymentEmailSubject,
             paymentEmailBody: data.paymentEmailBody ?? defaultSettings.paymentEmailBody,
+            secondPaymentEmailSubject: data.secondPaymentEmailSubject || defaultSettings.secondPaymentEmailSubject,
+            secondPaymentEmailBody: data.secondPaymentEmailBody || defaultSettings.secondPaymentEmailBody,
+            paymentReminderCooldownDays:
+              typeof data.paymentReminderCooldownDays === 'number' && data.paymentReminderCooldownDays >= 0
+                ? data.paymentReminderCooldownDays
+                : defaultSettings.paymentReminderCooldownDays,
             invitationEmailSubject: data.invitationEmailSubject ?? defaultSettings.invitationEmailSubject,
             invitationEmailBody: data.invitationEmailBody ?? defaultSettings.invitationEmailBody,
             pollEmailSubject: data.pollEmailSubject ?? defaultSettings.pollEmailSubject,

@@ -133,6 +133,13 @@ export interface Member {
   datum_zadnje_uplate?: string | null
   status_clana?: 'AKTIVAN' | 'DUG' | 'ISPISAN'
   lastPaymentReminderAt?: string | null
+  paymentReminderCount?: number
+  paymentReminderHistory?: Array<{
+    sentAt: string
+    stage: number
+    subject?: string
+    sentBy?: string
+  }>
   lastBirthdayEmailAt?: string | null
   lastMissingDataEmailAt?: string | null
   dataFormToken?: string | null

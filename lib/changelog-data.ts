@@ -41,6 +41,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "novo",
         text: "Cjeloviti sustav pravila, Split-View Studija i osobnih AI podsjetnika za ne-donatore (lib/mailcrawl/followup-rules.ts, lib/mailcrawl/followup-rules-server.ts, lib/mailcrawl/ai.ts, components/donations/donations-followup-modal.tsx, components/donations/donations-sent-panel.tsx): uvedena su tvrda poslužiteljska pravila za sve podsjetnike (trajna zabrana slanja donatorima, bounce i odjavljenim adresama te kontaktima s oznakom Ne kontaktirati; automatsko preskakanje primatelja koji su odgovorili, kontrola hlađenja, faznog limita i dnevnog limita), fazno-prilagođeno Gemini AI generiranje osobnih ljudskih podsjetnika (1. ljubazno javljanje i 2. završni podsjetnik bez pritiska) pojedinačno i skupno (6× po pozivu bez slanja e-mailova), Split-View Studio podsjetnika s HTML pretpregledom uživo (HUB-3A/SEPA QR), navigacijom Prethodni/Sljedeći i opcijom slanja [TEST] podsjetnika."
+      },
+      {
+        type: "novo",
+        text: "Drugi ljudski podsjetnik za plaćanje članarine, pravilo hlađenja (21 dan) i filter neplaćenih članova (lib/member-payment-reminders.ts, components/payment-reminder-dialog.tsx, components/members-content.tsx, app/api/admin/notifications/payment-reminders/route.ts, components/settings-content.tsx): uveden je novi namjenski filter „PODSJETNIK ČLANARINE” u Registru članova (obuhvaća sve nepodmirene članove — aktivne dužnike DUG i neaktivne/ispisane bez uplate) s jednim klikom za slanje 2. ljudskog podsjetnika svim filtriranim članovima, uređivim predloškom koji ističe oslonac rada Društva na članarinama i ugrađuje datum prethodne opomene ({{lastReminderDate}}), podesivim razdobljem hlađenja (zadano 21 dan), strogim isključivanjem preminulih, počasnih, oslobođenih, Ne kontaktirati te članova s novijom uplatom, kao i kronološkom evidencijom faza podsjetnika (payment_reminder_count, payment_reminder_history — shema v35 uz ažurirani backup Dry-Run audit)."
       }
     ]
   },

@@ -23,6 +23,10 @@ export class SettingsService {
       maintenanceMode: data.maintenanceMode === 1,
       adminInactivityEnabled: data.adminInactivityEnabled === 1,
       adminInactivityDays: typeof data.adminInactivityDays === 'number' && data.adminInactivityDays > 0 ? data.adminInactivityDays : 30,
+      paymentReminderCooldownDays:
+        typeof data.paymentReminderCooldownDays === 'number' && data.paymentReminderCooldownDays >= 0
+          ? data.paymentReminderCooldownDays
+          : 21,
       lastAdminLoginAt: data.lastAdminLoginAt ?? null,
       adminInactivityAlertSentAt: data.adminInactivityAlertSentAt ?? null,
       projectContributorTemplates: data.projectContributorTemplates ? JSON.parse(data.projectContributorTemplates) : [],

@@ -602,6 +602,8 @@ export async function simulateBackupRestore(
         "status_clana",
         "datum_zadnje_uplate",
         "last_payment_reminder_at",
+        "payment_reminder_count",
+        "payment_reminder_history",
         "last_missing_data_email_at",
         "data_form_token",
         "data_form_single_use",
