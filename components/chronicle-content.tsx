@@ -27,7 +27,9 @@ import {
   ShieldCheck,
   Users,
   Archive,
+  Sparkles,
 } from "lucide-react"
+import { toast } from "sonner"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -106,6 +108,53 @@ export function ChronicleContent() {
   const [activeTab, setActiveTab] = React.useState("narrative")
   const [copied, setCopied] = React.useState(false)
   const [pdfDownloading, setPdfDownloading] = React.useState(false)
+  const [aiNarrative, setAiNarrative] = React.useState<{
+    title: string
+    intro: string
+    sections: Array<{ heading: string; body: string }>
+    closing: string
+    usedFallback?: boolean
+  } | null>(null)
+  const [aiTone, setAiTone] = React.useState<"formal" | "newsletter">("formal")
+  const [generatingAiDraft, setGeneratingAiDraft] = React.useState(false)
+
+  const handleGenerateAiDraft = async (forceRefresh = false) => {
+    if (!report || !plainManuscript) return
+    setGeneratingAiDraft(true)
+    try {
+      const res = await fetch("/api/ai/chronicle-draft", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          periodLabel: report.period.label,
+          summaryText: plainManuscript,
+          tone: aiTone,
+          forceRefresh,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Greška pri izradi prijedloga teksta.")
+        return
+      }
+      setAiNarrative({
+        title: data.draft?.title || "",
+        intro: data.draft?.intro || "",
+        sections: data.draft?.sections || [],
+        closing: data.draft?.closing || "",
+        usedFallback: Boolean(data.usedFallback),
+      })
+      toast.success(
+        data.usedFallback
+          ? "Pripremljen strukturirani predložak Ljetopisa."
+          : "AI narativni tekst Ljetopisa je pripremljen za uređivanje."
+      )
+    } catch {
+      toast.error("Mrežna greška pri izradi prijedloga za Ljetopis.")
+    } finally {
+      setGeneratingAiDraft(false)
+    }
+  }
 
   const fetchReport = React.useCallback(
     async (opts?: {
@@ -442,6 +491,20 @@ export function ChronicleContent() {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => handleGenerateAiDraft(Boolean(aiNarrative))}
+            disabled={loading || generatingAiDraft || !report}
+            className="gap-1.5 border-[#CEA369] bg-[#FBF9F6] text-[#1B2B36] hover:bg-[#FEFCE8]"
+          >
+            {generatingAiDraft ? (
+              <Loader2 className="h-4 w-4 animate-spin text-[#D97706]" />
+            ) : (
+              <Sparkles className="h-4 w-4 text-[#D97706]" />
+            )}
+            AI Prijedlog teksta za Ljetopis
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={handleCopyText}
             disabled={loading || !report}
             className="gap-1.5"
@@ -637,6 +700,84 @@ export function ChronicleContent() {
           )}
         </CardContent>
       </Card>
+
+      {aiNarrative && (
+        <Card className="border-[#CEA369] bg-[#FBF9F6] shadow-xs">
+          <CardContent className="p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-[#D97706]" />
+                <h3 className="font-serif text-base font-bold text-[#1B2B36]">
+                  AI Prijedlog narativnog teksta za Ljetopis
+                </h3>
+                {aiNarrative.usedFallback && (
+                  <Badge variant="outline" className="text-[10px]">Standardni predložak</Badge>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={aiTone}
+                  onChange={(e) => setAiTone(e.target.value as "formal" | "newsletter")}
+                  className="h-8 rounded-md border border-border bg-white px-2 text-xs"
+                >
+                  <option value="formal">Svečani kroničarski ton</option>
+                  <option value="newsletter">Čitki bilten / vijest</option>
+                </select>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={generatingAiDraft}
+                  onClick={() => handleGenerateAiDraft(true)}
+                  className="h-8 text-xs"
+                >
+                  Osvježi
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-xs gap-1"
+                  onClick={() => {
+                    const txt = [
+                      aiNarrative.title,
+                      "",
+                      aiNarrative.intro,
+                      "",
+                      ...aiNarrative.sections.flatMap((s) => [s.heading, s.body, ""]),
+                      aiNarrative.closing,
+                    ].join("\n")
+                    navigator.clipboard?.writeText(txt)
+                    toast.success("AI narativni tekst Ljetopisa kopiran u međuspremnik.")
+                  }}
+                >
+                  <Clipboard className="h-3.5 w-3.5" /> Kopiraj AI tekst
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 text-xs"
+                  onClick={() => setAiNarrative(null)}
+                >
+                  Sakrij
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-3 rounded-lg border border-border bg-white p-4 text-sm leading-relaxed text-slate-800">
+              <p className="font-serif text-base font-bold text-[#1B2B36]">{aiNarrative.title}</p>
+              <p className="whitespace-pre-wrap">{aiNarrative.intro}</p>
+              {aiNarrative.sections.map((sec, i) => (
+                <div key={i} className="space-y-1 pt-1">
+                  {sec.heading && <h4 className="font-semibold text-[#7C2D12]">{sec.heading}</h4>}
+                  <p className="whitespace-pre-wrap">{sec.body}</p>
+                </div>
+              ))}
+              {aiNarrative.closing && <p className="whitespace-pre-wrap italic text-slate-700 pt-1">{aiNarrative.closing}</p>}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {errorMsg && (
         <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-800 flex items-center justify-between gap-3">

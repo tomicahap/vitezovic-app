@@ -771,6 +771,41 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v07.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
       }
     ]
+  },
+  {
+    id: "ai-automatizacija",
+    number: 18,
+    title: "AI asistenti, automatizacija i uvoz bankovnog izvoda",
+    subtitle: "Pametni nacrti, prepoznavanje slika, trijaža pošte i knjiženje uplata uz ljudsku potvrdu",
+    category: "uprava_sustav",
+    icon: Sparkles,
+    route: "/dashboard",
+    badge: "AI & Automatizacija",
+    audience: "Svi članovi",
+    summary:
+      "Sustav koristi AI predmemoriju (ai_cache) i rezerviranih 40 dnevnih kredita od ukupno 250 besplatnih Gemini upita kako bi operativni alati uvijek radili bez zastoja. AI nikada ne šalje e-mailove, ne briše podatke i ne knjiži uplate bez izričitog odobrenja korisnika.",
+    steps: [
+      {
+        title: "1. Gmail AI trijaža i AI podrška u Istraživanjima",
+        description:
+          "U modulu Gmail gumb „AI Trijaža” lokalno filtrira neželjenu poštu i već poznate upite, prepoznaje rodoslovne upite te jednim klikom otvara predmet u modulu Istraživanja s predloženim istraživačem. Unutar predmeta dostupni su gumbi za keširani AI sažetak, nacrt odgovora i filter predmeta u zastoju duljem od 30 dana."
+      },
+      {
+        title: "2. Knjižnica (Gemini Vision) i dopisi za autorska prava",
+        description:
+          "Pri unosu nove knjige možete skenirati fotografiju korica ili impresuma kako bi AI automatski popunio bibliografske podatke za provjeru. Na kartici „Prava korištenja” možete jednim klikom pripremiti nacrt zamolbe autoru ili nakladniku za suglasnost."
+      },
+      {
+        title: "3. Uvoz bankovnog izvoda (CSV / CAMT.053 XML / Excel)",
+        description:
+          "Ovlašteni članovi s pravom „Financije (Uredi)” ili pojedinačnim pravom „Uvoz bankovnog izvoda” u Članovima mogu učitati bankovni izvod, pregledati automatsko uparivanje članarina (OIB, matični broj, ime) i donacija uz zaštitu od duplikata te jednim klikom proknjižiti isključivo potvrđene stavke."
+      },
+      {
+        title: "4. Zapisnici sjednica, Ljetopis i Čuvar kvalitete baze",
+        description:
+          "U Sjednicama i Ljetopisu dostupni su gumbi za generiranje formalnih nacrta zapisnika i kroničarskog teksta, dok na Nadzornoj ploči „Čuvar kvalitete baze” besplatno (0 AI kredita) nadzire duplikate, datume, mandate, zastoje i dnevnu Gemini kvotu (210 za kampanje + 40 rezerva za operativu)."
+      }
+    ]
   }
 ]
 
@@ -881,7 +916,7 @@ export function ManualContent() {
                   Sustav „Rodoslovac” • v07.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
-                  Cjeloviti edukacijski priručnik (17 poglavlja + FAQ)
+                  Cjeloviti edukacijski priručnik (18 poglavlja + FAQ)
                 </Badge>
               </div>
               <h1 className="font-serif text-3xl md:text-4xl font-bold tracking-tight text-slate-900">

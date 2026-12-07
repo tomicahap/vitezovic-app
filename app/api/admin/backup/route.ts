@@ -94,6 +94,7 @@ export async function GET(request: NextRequest) {
       board_announcements: safeAll('board_announcements'),
       archive_member_contacts: safeAll('archive_member_contacts'),
       external_users: safeAll('external_users'),
+      ai_cache: safeAll('ai_cache'),
       settings: DatabaseService.getSettings(),
       activity_logs: DatabaseService.getLogs(10000),
       donations: donationsData,

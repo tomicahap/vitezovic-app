@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { db, getCampaignSettings, updateLead } from '@/lib/mailcrawl/db'
 import { buildSmartFallbackEmail, generatePersonalizedEmailsBatch } from '@/lib/mailcrawl/ai'
 import { GEMINI_MIN_INTERVAL_MS } from '@/lib/mailcrawl/gemini-rate-limiter'
+import { getGeminiQuotaGuard } from '@/lib/mailcrawl/usage'
 import { createNdjsonStreamResponse } from '@/lib/ndjson-stream'
 import { requireMailcrawlAdmin } from '@/lib/mailcrawl/auth'
 import type { Lead } from '@/lib/mailcrawl/types'
@@ -82,6 +83,33 @@ export async function POST(req: NextRequest) {
           }
           const chunk = leadsToProcess.slice(i, i + BATCH_SIZE)
           const firstLead = chunk[0]
+          const bulkQuota = getGeminiQuotaGuard('bulk')
+          if (!bulkQuota.allowed) {
+            for (const lead of chunk) {
+              const fallback = buildSmartFallbackEmail(lead, settings)
+              updateLead(lead.id!, {
+                email_subject: fallback.subject,
+                email_body: fallback.body,
+                ai_personalization_note: `${fallback.personalization_note} (${bulkQuota.reason || 'Zaštićena operativna kvota'})`,
+                status: 'draft_ready',
+              })
+              generated++
+              processed++
+              emit?.({
+                type: 'progress',
+                total,
+                processed,
+                prepared: generated,
+                sent: generated,
+                failed,
+                skipped: 0,
+                currentName: lead.name,
+                currentEmail: lead.email || '',
+                pausedReason: bulkQuota.reason || null,
+              })
+            }
+            continue
+          }
           try {
             const batchResults = await generatePersonalizedEmailsBatch(chunk, settings, {
               signal: req.signal,

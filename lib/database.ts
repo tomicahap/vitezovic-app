@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 35
+const DB_SCHEMA_VERSION = 36
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -1218,6 +1218,16 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_archive_member_contacts_member_id ON archive_member_contacts(member_id);
   CREATE INDEX IF NOT EXISTS idx_archive_member_contacts_contacted ON archive_member_contacts(contacted);
 
+  CREATE TABLE IF NOT EXISTS ai_cache (
+    cache_key TEXT PRIMARY KEY,
+    namespace TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    model TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
+
   -- Initialize default settings
   INSERT OR IGNORE INTO settings (id, overdueAfterDays, inactiveAfterDays) 
   VALUES (1, 365, 730);
@@ -1341,6 +1351,15 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_external_users_email ON external_users(email);
     CREATE INDEX IF NOT EXISTS idx_external_users_invitation_token ON external_users(invitation_token);
+    CREATE TABLE IF NOT EXISTS ai_cache (
+      cache_key TEXT PRIMARY KEY,
+      namespace TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      model TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
   `);
 } catch (e) {}
 
@@ -1671,6 +1690,15 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_external_users_email ON external_users(email);
     CREATE INDEX IF NOT EXISTS idx_external_users_invitation_token ON external_users(invitation_token);
+    CREATE TABLE IF NOT EXISTS ai_cache (
+      cache_key TEXT PRIMARY KEY,
+      namespace TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      model TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
   `)
 } catch (e) {}
 try { db.pragma(`user_version = ${DB_SCHEMA_VERSION}`) } catch (e) {}
@@ -2643,6 +2671,15 @@ export class DatabaseService {
           );
           CREATE INDEX IF NOT EXISTS idx_external_users_email ON external_users(email);
           CREATE INDEX IF NOT EXISTS idx_external_users_invitation_token ON external_users(invitation_token);
+          CREATE TABLE IF NOT EXISTS ai_cache (
+            cache_key TEXT PRIMARY KEY,
+            namespace TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            model TEXT DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
         `)
       } catch {}
       try {

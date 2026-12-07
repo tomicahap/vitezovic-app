@@ -30,6 +30,7 @@ import { useAuth } from "@/contexts/auth-context"
 import { useActivityLog } from "@/contexts/activity-log-context"
 import { AddMemberDialog } from "@/components/add-member-dialog"
 import { MembersImportDialog } from "@/components/members-import-dialog"
+import { BankStatementImportDialog } from "@/components/bank-statement-import-dialog"
 import { formatInvitationDateTime } from "@/components/invitation-preview-dialog"
 import { PaymentReminderDialog, type BulkDebtorFilter } from "@/components/payment-reminder-dialog"
 import {
@@ -161,7 +162,8 @@ export function MembersContent() {
     setActiveFunctionsOnlyFilter,
     clearFilters, 
     updateMember,
-    deleteMember, 
+    deleteMember,
+    reloadMembers,
     exportMembers 
   } = useMembers()
   const { settings } = useSettings()
@@ -170,6 +172,7 @@ export function MembersContent() {
   const [birthdayMember, setBirthdayMember] = React.useState<Member | null>(null)
   const [missingDataDialogOpen, setMissingDataDialogOpen] = React.useState(false)
   const [bulkInvitationDialogOpen, setBulkInvitationDialogOpen] = React.useState(false)
+  const [bankImportOpen, setBankImportOpen] = React.useState(false)
   const hasLoggedRef = React.useRef(false)
 
   React.useEffect(() => {
@@ -195,6 +198,7 @@ export function MembersContent() {
 
   const canEdit = user?.role === 'admin' || user?.accessRights?.members?.edit === true
   const memberActions = React.useMemo(() => getMemberActionPermissions(user), [user])
+  const canImportBankStatement = user?.role === 'admin' || user?.accessRights?.finances?.edit === true || memberActions.uvoz_bankovnog_izvoda
   const searchParams = useSearchParams()
   const [activeTab, setActiveTab] = React.useState<'members' | 'organization'>(() => {
     if (searchParams?.get('tab') === 'organization') return 'organization'
@@ -793,6 +797,13 @@ export function MembersContent() {
                 <span className="hidden sm:inline">Izvezi u Excel</span>
                 <span className="sm:hidden">Excel</span>
               </Button>
+              {canImportBankStatement && (
+                <Button variant="outline" className="gap-2 border-[#CEA369]/60" onClick={() => setBankImportOpen(true)}>
+                  <Landmark className="h-4 w-4 text-[#b58442]" />
+                  <span className="hidden sm:inline">Bankovni izvod</span>
+                  <span className="sm:hidden">Izvod</span>
+                </Button>
+              )}
               {memberActions.uvezi_clanove && <MembersImportDialog />}
               {canEdit && <AddMemberDialog />}
             </div>
@@ -2038,6 +2049,16 @@ export function MembersContent() {
           onOpenChange={setBoardAnnouncementOpen}
           initialTab={boardAnnouncementInitialTab}
           onSent={loadBoardHistory}
+        />
+      )}
+
+      {/* Uvoz bankovnog izvoda (CSV / XML / Excel) uz potvrdu */}
+      {canImportBankStatement && (
+        <BankStatementImportDialog
+          open={bankImportOpen}
+          onOpenChange={setBankImportOpen}
+          members={members}
+          onImported={reloadMembers}
         />
       )}
 

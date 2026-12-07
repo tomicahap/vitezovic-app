@@ -55,6 +55,8 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { InquiryDetailModal, ResearchInquiry } from "@/components/research-inquiries-tab"
 import { GmailInquiryLinkModal, type InquiryLinkCandidate } from "@/components/gmail-inquiry-link-modal"
+import { GmailAiTriageDialog } from "@/components/gmail-ai-triage-dialog"
+import type { GmailTriageResult } from "@/app/api/ai/gmail-triage/route"
 import { getInquiryCaseCapabilities, getInquiryPermissions } from "@/lib/inquiry-permissions"
 import { CloseActionButton, SaveActionButton } from "@/components/ui/action-bar"
 import { publishGmailUnreadCount, adjustGmailUnreadCount } from "@/lib/gmail-unread-client"
@@ -2593,6 +2595,55 @@ export function GmailContent() {
     }
   }, [canSend, fetchTemplates])
 
+  const [triageOpen, setTriageOpen] = useState(false)
+  const [triageLoading, setTriageLoading] = useState(false)
+  const [triageMap, setTriageMap] = useState<Record<string, GmailTriageResult>>({})
+  const [triageStats, setTriageStats] = useState<{
+    usedAiCalls: number
+    cachedCount: number
+    deterministicCount: number
+    remainingOps?: number
+    dailyLimit?: number
+  } | null>(null)
+
+  const runAiTriage = async (forceRefresh = false) => {
+    if (!messages || messages.length === 0) {
+      toast.info("Nema učitanih poruka za trijažu.")
+      return
+    }
+    setTriageOpen(true)
+    setTriageLoading(true)
+    try {
+      const targetMsgs = messages.slice(0, 25).map((m) => ({
+        id: m.id,
+        threadId: m.threadId,
+        from: m.from,
+        subject: m.subject,
+        snippet: m.snippet,
+        date: m.date,
+      }))
+      const res = await fetch("/api/ai/gmail-triage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: targetMsgs, forceRefresh }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "Greška pri AI trijaži.")
+      setTriageMap((prev) => ({ ...prev, ...(data.results || {}) }))
+      setTriageStats({
+        usedAiCalls: Number(data.usedAiCalls || 0),
+        cachedCount: Number(data.cachedCount || 0),
+        deterministicCount: Number(data.deterministicCount || 0),
+        remainingOps: data.quota?.remainingForPriority,
+        dailyLimit: data.quota?.dailyLimit,
+      })
+    } catch (e: any) {
+      toast.error(e?.message || "AI trijaža nije uspjela.")
+    } finally {
+      setTriageLoading(false)
+    }
+  }
+
   const sortMessagesUnreadFirst = (list: EmailMessage[]): EmailMessage[] => {
     return [...list].sort((a, b) => {
       if (a.unread !== b.unread) {
@@ -2850,6 +2901,23 @@ export function GmailContent() {
             </span>
           )
         })()}
+        {!msg.inquiryInfo && triageMap[msg.id] && triageMap[msg.id].category !== "general_correspondence" && (
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border shrink-0 ${
+              triageMap[msg.id].category === "new_research_inquiry"
+                ? "bg-indigo-50 text-indigo-800 border-indigo-200"
+                : triageMap[msg.id].category === "membership_payment"
+                ? "bg-amber-50 text-amber-800 border-amber-200"
+                : triageMap[msg.id].category === "donation_reply"
+                ? "bg-purple-50 text-purple-800 border-purple-200"
+                : "bg-slate-100 text-slate-500 border-slate-200"
+            }`}
+            title={triageMap[msg.id].shortSummary}
+          >
+            <Sparkles className="h-2.5 w-2.5" />
+            {triageMap[msg.id].categoryLabel}
+          </span>
+        )}
         <span
           className={`text-sm truncate shrink-0 max-w-md lg:max-w-xl ${
             msg.unread ? "font-bold text-slate-900" : "text-slate-800"
@@ -2992,6 +3060,17 @@ export function GmailContent() {
             )}
           </div>
           <Button
+            variant="outline"
+            size="sm"
+            onClick={() => runAiTriage(false)}
+            disabled={loading || messages.length === 0 || folder === "SENT"}
+            className="gap-1.5 rounded-full border-amber-300 bg-amber-50/70 text-[#1B2B36] hover:bg-amber-100/70"
+            title="AI razvrstavanje pošte i brzi prijenos rodoslovnih upita u Istraživanja"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[#CEA369]" />
+            <span className="hidden sm:inline text-xs font-semibold">AI Trijaža</span>
+          </Button>
+          <Button
             variant="ghost"
             size="sm"
             onClick={() => fetchMessages()}
@@ -3107,6 +3186,18 @@ export function GmailContent() {
           onSent={() => fetchMessages()}
         />
       )}
+
+      <GmailAiTriageDialog
+        open={triageOpen}
+        onOpenChange={setTriageOpen}
+        mailbox={statusInfo.emailAddress || mailbox}
+        messages={messages.slice(0, 25)}
+        triageMap={triageMap}
+        loading={triageLoading}
+        stats={triageStats}
+        onReanalyze={(force) => runAiTriage(force)}
+        onInquiryCreated={() => fetchMessages(undefined, true)}
+      />
     </div>
   )
 }

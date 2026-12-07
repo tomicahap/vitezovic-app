@@ -252,7 +252,8 @@ export type MemberActionPermissionKey =
   | 'member_action_dopuna_podataka'
   | 'member_action_uvezi_clanove'
   | 'member_action_obavijesti_za_placanje'
-  | 'member_action_obavijest_tijelima';
+  | 'member_action_obavijest_tijelima'
+  | 'member_action_uvoz_bankovnog_izvoda';
 
 export interface MemberActionPermissionItem {
   key: MemberActionPermissionKey;
@@ -266,7 +267,8 @@ export interface MemberActionPermissionItem {
     | 'dopuna_podataka'
     | 'uvezi_clanove'
     | 'obavijesti_za_placanje'
-    | 'obavijest_tijelima';
+    | 'obavijest_tijelima'
+    | 'uvoz_bankovnog_izvoda';
   label: string;
   description: string;
 }
@@ -332,6 +334,12 @@ export const MEMBER_ACTION_PERMISSIONS_LIST: MemberActionPermissionItem[] = [
     label: 'Obavijest članovima tijela',
     description: 'Slanje unificiranih službenih e-mail obavijesti trenutnom sastavu tijela društva (uklj. testni mail)',
   },
+  {
+    key: 'member_action_uvoz_bankovnog_izvoda',
+    prop: 'uvoz_bankovnog_izvoda',
+    label: 'Uvoz bankovnog izvoda',
+    description: 'Učitavanje bankovnog izvoda (CSV/XML/Excel) i potvrda uparenih uplata članarina i donacija',
+  },
 ];
 
 export interface MemberActionPermissions {
@@ -345,6 +353,7 @@ export interface MemberActionPermissions {
   uvezi_clanove: boolean;
   obavijesti_za_placanje: boolean;
   obavijest_tijelima: boolean;
+  uvoz_bankovnog_izvoda: boolean;
   hasAnyMemberAction: boolean;
 }
 
@@ -366,6 +375,7 @@ export function getMemberActionPermissions(user?: any): MemberActionPermissions 
       uvezi_clanove: false,
       obavijesti_za_placanje: false,
       obavijest_tijelima: false,
+      uvoz_bankovnog_izvoda: false,
       hasAnyMemberAction: false,
     };
   }
@@ -382,6 +392,7 @@ export function getMemberActionPermissions(user?: any): MemberActionPermissions 
       uvezi_clanove: true,
       obavijesti_za_placanje: true,
       obavijest_tijelima: true,
+      uvoz_bankovnog_izvoda: true,
       hasAnyMemberAction: true,
     };
   }
@@ -404,6 +415,7 @@ export function getMemberActionPermissions(user?: any): MemberActionPermissions 
     uvezi_clanove: hasKey('member_action_uvezi_clanove'),
     obavijesti_za_placanje: hasKey('member_action_obavijesti_za_placanje'),
     obavijest_tijelima: hasKey('member_action_obavijest_tijelima'),
+    uvoz_bankovnog_izvoda: hasKey('member_action_uvoz_bankovnog_izvoda'),
   };
 
   return {

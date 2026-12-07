@@ -282,6 +282,7 @@ export function ResearchInquiriesTab({
   const [statusFilter, setStatusFilter] = useState<"all" | "unassigned" | "active" | "completed" | "rejected">("all")
   const [priorityFilter, setPriorityFilter] = useState("all")
   const [onlyMineFilter, setOnlyMineFilter] = useState(false)
+  const [stalledOnlyFilter, setStalledOnlyFilter] = useState(false)
   const [sortOrder, setSortOrder] = useState<"fifo" | "newest">("fifo")
   const [viewMode, setViewMode] = useState<"grid" | "board">("board")
   const [selectedInquiry, setSelectedInquiry] = useState<ResearchInquiry | null>(null)
@@ -478,6 +479,11 @@ export function ResearchInquiriesTab({
       const isMine = isInquiryAssignedToUser(inq, user)
       if (!inqPerms[cat]?.view && !isMine) return false
       if (onlyMineFilter && !isMine) return false
+      if (stalledOnlyFilter) {
+        if (cat === "zavrseno") return false
+        const stalledDays = getInquiryWaitingDays(inq.updated_at || inq.inquiry_date || inq.created_at)
+        if ((stalledDays ?? 0) <= 30) return false
+      }
 
       const matchesStatus =
         statusFilter === "all" ||
@@ -495,7 +501,7 @@ export function ResearchInquiriesTab({
       const cmp = compareInquiriesFifo(a, b)
       return sortOrder === "fifo" ? cmp : -cmp
     })
-  }, [inquiries, search, statusFilter, priorityFilter, onlyMineFilter, sortOrder, members, inqPerms, user])
+  }, [inquiries, search, statusFilter, priorityFilter, onlyMineFilter, stalledOnlyFilter, sortOrder, members, inqPerms, user])
 
   const fifoQueueRankMap = useMemo(() => {
     const map = new Map<number, number>()
@@ -1050,6 +1056,32 @@ export function ResearchInquiriesTab({
               Moji predmeti ({myAssignedCount})
             </Button>
           )}
+
+          {(() => {
+            const stalledCount = visibleInquiries.filter((inq) => {
+              const cat = getInquiryStatusCategory(inq.status)
+              if (cat === "zavrseno") return false
+              return (getInquiryWaitingDays(inq.updated_at || inq.inquiry_date || inq.created_at) ?? 0) > 30
+            }).length
+            if (stalledCount === 0 && !stalledOnlyFilter) return null
+            return (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setStalledOnlyFilter((prev) => !prev)}
+                className={`h-9 rounded-full text-xs font-semibold gap-1.5 ${
+                  stalledOnlyFilter
+                    ? "bg-amber-700 text-white border-amber-700 hover:bg-amber-800 hover:text-white"
+                    : "border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100"
+                }`}
+                title="Prikaži aktivne predmete bez izmjene dulje od 30 dana"
+              >
+                <Clock className="h-3.5 w-3.5" />
+                U zastoju &gt;30 d. ({stalledCount})
+              </Button>
+            )
+          })()}
 
           <Select value={statusFilter} onValueChange={(v: any) => setStatusFilter(v)}>
             <SelectTrigger className="w-52 h-9 rounded-full bg-background border-border text-xs">
@@ -2686,6 +2718,52 @@ export function InquiryDetailModal({
 
   const caps = useMemo(() => getInquiryCaseCapabilities(form, user), [form, user])
   const effectiveCanEdit = Boolean(canEdit || caps.canEdit)
+
+  // AI pomoćnik istraživača (sažetak predmeta i nacrt odgovora)
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiSummary, setAiSummary] = useState<{
+    whatIsRequested: string
+    findingsSoFar: string
+    nextRecommendedStep: string
+    fromCache?: boolean
+    fromFallback?: boolean
+  } | null>(null)
+  const [aiDraft, setAiDraft] = useState<{ subject: string; body: string } | null>(null)
+
+  const handleRunInquiryAi = async (
+    action: "summarize" | "draft_reply",
+    draftType?: "status_check" | "research_update" | "request_more_info"
+  ) => {
+    setAiLoading(true)
+    try {
+      const res = await fetch("/api/ai/inquiry-assist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          inquiryId: form.id,
+          action,
+          draftType,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "AI pomoćnik nije uspio.")
+      if (action === "summarize") {
+        setAiSummary({
+          whatIsRequested: data.whatIsRequested,
+          findingsSoFar: data.findingsSoFar,
+          nextRecommendedStep: data.nextRecommendedStep,
+          fromCache: data.fromCache,
+          fromFallback: data.fromFallback,
+        })
+      } else {
+        setAiDraft({ subject: data.subject || "", body: data.body || "" })
+      }
+    } catch (e: any) {
+      toast.error(e?.message || "Greška pri pozivu AI pomoćnika.")
+    } finally {
+      setAiLoading(false)
+    }
+  }
 
   useEffect(() => {
     const normalizedStatus = inquiry.status === "pending" ? "unassigned" : inquiry.status
@@ -5062,9 +5140,124 @@ export function InquiryDetailModal({
           {/* Section 3: Istraživački rad i nalazi */}
           {activeTab === "work" && (
           <div className="bg-emerald-50/20 border border-emerald-200/50 rounded-2xl p-4 space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-950">
-              3. Istraživački rad, zabilješke i konačni rezultat
-            </h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-950">
+                3. Istraživački rad, zabilješke i konačni rezultat
+              </h4>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={aiLoading}
+                  onClick={() => handleRunInquiryAi("summarize")}
+                  className="h-7 text-[11px] rounded-full gap-1 border-amber-300 bg-amber-50/70 text-[#1B2B36] hover:bg-amber-100"
+                >
+                  {aiLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3 text-[#CEA369]" />}
+                  Sažmi predmet
+                </Button>
+                {!caps.isClosedLocked && (
+                  <>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={aiLoading}
+                      onClick={() => handleRunInquiryAi("draft_reply", "research_update")}
+                      className="h-7 text-[11px] rounded-full gap-1"
+                    >
+                      Nacrt odgovora
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={aiLoading}
+                      onClick={() => handleRunInquiryAi("draft_reply", "status_check")}
+                      className="h-7 text-[11px] rounded-full gap-1"
+                    >
+                      Nacrt provjere statusa
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {aiSummary && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2 font-semibold text-[#1B2B36]">
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-[#CEA369]" />
+                    Sažetak predmeta {aiSummary.fromCache ? "(iz predmemorije — 0 kr.)" : ""}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-[11px] text-muted-foreground hover:text-foreground"
+                    onClick={() => setAiSummary(null)}
+                  >
+                    Sakrij
+                  </button>
+                </div>
+                <p><strong>Što se traži:</strong> {aiSummary.whatIsRequested}</p>
+                <p><strong>Dosadašnji nalazi:</strong> {aiSummary.findingsSoFar}</p>
+                <p className="text-emerald-800"><strong>Preporučeni sljedeći korak:</strong> {aiSummary.nextRecommendedStep}</p>
+              </div>
+            )}
+
+            {aiDraft && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2 font-semibold text-blue-950">
+                  <span>Prijedlog nacrta poruke (ljudski pregled prije slanja)</span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-6 text-[11px] px-2 bg-white"
+                      onClick={() => {
+                        navigator.clipboard.writeText(`${aiDraft.subject}\n\n${aiDraft.body}`)
+                        toast.success("Nacrt poruke kopiran.")
+                      }}
+                    >
+                      Kopiraj
+                    </Button>
+                    {effectiveCanEdit && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 text-[11px] px-2 bg-white"
+                        onClick={() => {
+                          setForm((prev) => ({
+                            ...prev,
+                            researcher_response: [prev.researcher_response, aiDraft.body]
+                              .filter(Boolean)
+                              .join("\n\n---\n\n"),
+                          }))
+                          toast.success("Nacrt umetnut u zabilješke istraživača.")
+                        }}
+                      >
+                        Umetni u zabilješke
+                      </Button>
+                    )}
+                    <button
+                      type="button"
+                      className="text-[11px] text-muted-foreground hover:text-foreground ml-1"
+                      onClick={() => setAiDraft(null)}
+                    >
+                      Zatvori
+                    </button>
+                  </div>
+                </div>
+                <div className="font-semibold text-slate-900">Predmet: {aiDraft.subject}</div>
+                <textarea
+                  rows={5}
+                  value={aiDraft.body}
+                  onChange={(e) => setAiDraft({ ...aiDraft, body: e.target.value })}
+                  className="w-full rounded-lg border border-blue-200 bg-white p-2 text-xs"
+                />
+              </div>
+            )}
 
             <div>
               <label className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block mb-1">

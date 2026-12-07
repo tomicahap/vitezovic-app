@@ -40,6 +40,7 @@ import { useSettings } from "@/contexts/settings-context"
 import { useActivityLog } from "@/contexts/activity-log-context"
 import { DesktopHeaderNav, HeaderUserLogout } from "@/components/desktop-header-nav"
 import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
+import { DashboardHealthGuardian } from "@/components/dashboard-health-guardian"
 import { getUserAccessRights, getInquiryPermissions, getMemberActionPermissions } from "@/lib/inquiry-permissions"
 import { fetchPendingPollsForMember } from "@/lib/polls-client"
 import { confirmAction } from "@/components/ui/confirm-dialog"
@@ -609,6 +610,8 @@ export function DashboardContent() {
               )}
             </div>
           </div>
+
+          {user && (user.role as string) !== 'external' && <DashboardHealthGuardian />}
 
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 md:gap-4">

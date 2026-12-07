@@ -14,7 +14,7 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
     version: "v07.12.2026",
     dateLabel: "07/12/2026",
-    title: "Sveobuhvatna nadogradnja modula Izvješća (Faze 1–3: potpuna pokrivenost, trendovi, Excel, AI sažetak i slanje tijelima)",
+    title: "Sveobuhvatna nadogradnja modula Izvješća + Cjeloviti AI asistenti i automatizacija rada Društva (shema v36)",
     badge: "Najnovije izdanje",
     isLatest: true,
     changes: [
@@ -29,6 +29,30 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "novo",
         text: "Predlošci, birač sekcija, usporedba razdoblja, grafikoni, Excel (.xlsx), AI sažetak i slanje tijelima (lib/report-config.ts, components/reports-charts.tsx, lib/report-excel.ts, app/api/reports/narrative/route.ts, app/api/reports/send-board/route.ts, components/report-send-board-dialog.tsx): dodani su 1-klik predlošci (Za Skupštinu, Financije i donacije, Upravni odbor, Istraživanja i matica), pojedinačni birač sekcija, usporedba s prethodnim ili lanjskim razdobljem uz dinamičke Recharts mjesečne grafikone, višelisti Excel (.xlsx) izvoz, gumb za generiranje AI uvodnog sažetka za zapisnik i izravno slanje PDF izvješća tijelima društva putem službenog HRD e-mail predloška (s testnim [TEST] načinom)."
+      },
+      {
+        type: "novo",
+        text: "AI predmemorija u SQLite bazi (shema v36) i 40-kreditna operativna rezerva za besplatnu Gemini kvotu (lib/database.ts, src/db/client.ts, lib/backup.ts, app/api/admin/backup/route.ts, lib/ai-assistant-server.ts, lib/mailcrawl/usage.ts): uvedena je trajna tablica ai_cache (pokrivena u ZIP/JSON backupu i Dry-Run sandboxu) kako se već izrađeni AI sažeci, prijevodi i dopisi ne ponavljaju na teret kvote. Uvedena je zaštita getGeminiQuotaGuard('bulk' | 'operational') s granicom od 210/250 upita za masovne kampanje donacija (uz automatski prijelaz na pametne predloške), čime je stalno osigurano 40 dnevnih kredita za operativni rad tajništva."
+      },
+      {
+        type: "novo",
+        text: "Gmail AI trijaža i otvaranje predmeta u Istraživanjima jednim klikom (app/api/ai/gmail-triage/route.ts, components/gmail-ai-triage-dialog.tsx, components/gmail-content.tsx): poruke iz sandučića najprije se besplatno filtriraju lokalno (0 kredita) radi odbacivanja odbijenih mailova i već postojećih upita/kampanja, a potom Gemini prepoznaje rodoslovne upite, ponude knjiga/suradnje i račune te predlaže najprikladnijeg istraživača iz baze. Otvaranje predmeta u Istraživanjima izvršava se jednim klikom bez automatskog slanja odgovora."
+      },
+      {
+        type: "novo",
+        text: "AI asistent u Istraživanjima i filter zastoja >30 dana (app/api/ai/inquiry-assist/route.ts, components/research-inquiries-tab.tsx): unutar kartice rada istraživača dodani su gumbi za keširani AI sažetak cijelog predmeta i pripremu nacrta odgovora ili provjere statusa za uređivanje prije slanja, kao i brzi filter „U zastoju >30 d.” za nezavršene predmete."
+      },
+      {
+        type: "novo",
+        text: "Knjižnica — Gemini Vision katalogizacija s fotografije i AI dopis za autorska prava (app/api/ai/library-assist/route.ts, components/library-content.tsx): pri dodavanju nove knjige moguće je učitati fotografiju naslovnice ili impresuma kako bi Gemini Vision automatski izvukao naslov, podnaslov, autora, izdavača, mjesto, godinu, ISBN, stranice i jezik na provjeru; na kartici „Prava korištenja” dodan je generator nacrta zamolbe za nekomercijalnu digitalizaciju i pohranu."
+      },
+      {
+        type: "novo",
+        text: "Uvoz bankovnog izvoda (CSV / CAMT.053 XML / Excel) uz strogu ljudsku potvrdu i pravo pristupa (app/api/ai/bank-statement/route.ts, components/bank-statement-import-dialog.tsx, components/members-content.tsx, lib/inquiry-permissions.ts): uvedeno je automatsko prepoznavanje članarina po OIB-u, matičnom broju i imenu te donacija (s opcionalnim Gemini uparivanjem za nejasne retke) uz otkrivanje duplikata i obavezni pregled/potvrdu prije knjiženja u app.db i mailcrawl.db. Dodano je zasebno pravo pristupa „Uvoz bankovnog izvoda (CSV / XML / Excel)” (member_action_uvoz_bankovnog_izvoda)."
+      },
+      {
+        type: "novo",
+        text: "AI nacrti zapisnika sjednica, narativa Ljetopisa i Čuvar kvalitete baze na Nadzornoj ploči (app/api/ai/meeting-minutes/route.ts, app/api/ai/chronicle-draft/route.ts, app/api/dashboard/health-guardian/route.ts, components/meeting-detail-dialog.tsx, components/chronicle-content.tsx, components/dashboard-health-guardian.tsx, components/dashboard-content.tsx): dodana je izrada formalnih nacrta zapisnika iz dnevnog reda i prisutnosti, literarni AI prijedlog za Ljetopis te panel „Čuvar kvalitete baze i AI operativna kvota” koji s 0 AI kredita prati duplikate, krive datume, nedostajuće OIB-e/e-mailove, mandate pred istekom (<60 dana), zastoje u istraživanjima (>30 dana), kandidate za 2. podsjetnik i stanje dnevne Gemini kvote."
       }
     ]
   },

@@ -567,3 +567,76 @@ export function calibrateApiQuota(params: {
 
   updateCampaignSettings(updates as any)
 }
+
+export const GEMINI_OPERATIONAL_RESERVE = 40
+
+export interface GeminiQuotaGuardResult {
+  allowed: boolean
+  priority: 'operational' | 'bulk'
+  usedToday: number
+  dailyLimit: number
+  reservedForOperational: number
+  bulkCap: number
+  remainingTotal: number
+  remainingBulk: number
+  remainingForPriority: number
+  reason?: string
+}
+
+/**
+ * Štiti dnevnu besplatnu Gemini kvotu (250 RPD):
+ * - Masovne kampanje (bulk) automatski staju na 210/250 kako bi zadnjih 40 kredita
+ *   uvijek bilo rezervirano za operativni rad Društva (Gmail trijaža, Istraživanja,
+ *   Knjižnica Vision, Zapisnici sjednica, Ljetopis i Izvješća).
+ */
+export function getGeminiQuotaGuard(
+  priority: 'operational' | 'bulk' = 'operational'
+): GeminiQuotaGuardResult {
+  const settings = getCampaignSettings()
+  const dailyLimit = safePositiveInt(settings.quota_gemini_daily_limit, 250)
+  const reservedForOperational = Math.min(
+    GEMINI_OPERATIONAL_RESERVE,
+    Math.floor(dailyLimit * 0.25)
+  )
+  const bulkCap = Math.max(10, dailyLimit - reservedForOperational)
+  const windowStart = getGeminiDayWindowStartIso(new Date())
+
+  let usedToday = 0
+  try {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) as reqs
+         FROM api_usage_logs
+         WHERE provider = 'gemini' AND created_at_iso >= ? AND (success = 1 OR status_code = 200)`
+      )
+      .get(windowStart) as { reqs?: number } | undefined
+    usedToday = Number(row?.reqs || 0)
+  } catch {}
+
+  const remainingTotal = Math.max(0, dailyLimit - usedToday)
+  const remainingBulk = Math.max(0, bulkCap - usedToday)
+  const remainingForPriority = priority === 'bulk' ? remainingBulk : remainingTotal
+  const allowed = remainingForPriority > 0
+
+  let reason: string | undefined
+  if (!allowed) {
+    if (priority === 'bulk' && remainingTotal > 0) {
+      reason = `Dosegnut dnevni prag za masovne kampanje (${usedToday}/${bulkCap}) — preostalih ${remainingTotal} kredita rezervirano je za operativni rad Društva (Gmail trijaža, Istraživanja, Knjižnica, Zapisnici).`
+    } else {
+      reason = `Iscrpljena dnevna Gemini kvota (${usedToday}/${dailyLimit}). Automatski predlošci nastavljaju raditi bez AI poziva do ponoćnog reseta kvote.`
+    }
+  }
+
+  return {
+    allowed,
+    priority,
+    usedToday,
+    dailyLimit,
+    reservedForOperational,
+    bulkCap,
+    remainingTotal,
+    remainingBulk,
+    remainingForPriority,
+    reason,
+  }
+}

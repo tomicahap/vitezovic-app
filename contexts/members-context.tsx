@@ -74,6 +74,7 @@ export type AccessCategory =
   | 'member_action_uvezi_clanove'
   | 'member_action_obavijesti_za_placanje'
   | 'member_action_obavijest_tijelima'
+  | 'member_action_uvoz_bankovnog_izvoda'
 
 export interface MemberAccessRight {
   view: boolean

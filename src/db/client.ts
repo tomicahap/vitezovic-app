@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 35
+const DRIZZLE_SCHEMA_VERSION = 36
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -372,6 +372,15 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_external_users_email ON external_users(email);
     CREATE INDEX IF NOT EXISTS idx_external_users_invitation_token ON external_users(invitation_token);
+    CREATE TABLE IF NOT EXISTS ai_cache (
+      cache_key TEXT PRIMARY KEY,
+      namespace TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      model TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
   `);
     ensureColumn('board_announcements', 'attachments', "TEXT NOT NULL DEFAULT '[]'");
     ensureColumn('inquiry_feedback', 'payment_info_sent_at', 'TEXT');

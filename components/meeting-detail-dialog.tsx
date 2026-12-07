@@ -7,7 +7,7 @@ import {
   X, Calendar, Clock, MapPin, Users, FileText, Paperclip,
   Plus, Trash2, Check, CheckCircle, Image, File, FileType2, Download,
   Printer, Save, Edit3, Search, ChevronRight, ZoomIn, BarChart3, Mail,
-  Pencil, ChevronUp, ChevronDown, FolderOpen, ExternalLink, Loader2
+  Pencil, ChevronUp, ChevronDown, FolderOpen, ExternalLink, Loader2, Sparkles
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -170,7 +170,59 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
   const [showAddMeetingPoll, setShowAddMeetingPoll] = useState(false)
   const [showPdfPreview, setShowPdfPreview] = useState(false)
   const [recipientSearch, setRecipientSearch] = useState("")
+  const [generatingAiMinutes, setGeneratingAiMinutes] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+
+  async function handleGenerateAiMinutes() {
+    if (meeting.minutes && meeting.minutes.trim().length > 20) {
+      const ok = await confirmAction("Polje zapisnika već sadrži tekst. Želite li ga zamijeniti novim AI nacrtom zapisnika?")
+      if (!ok) return
+    }
+    setGeneratingAiMinutes(true)
+    try {
+      const attendeeNames = (meeting.attendee_ids || [])
+        .map((id: number) => members.find((m) => m.id === id)?.name || `Član #${id}`)
+        .concat(
+          (meeting.external_attendees || []).map((ext: any) =>
+            typeof ext === "string" ? ext : String(ext?.name || "").trim()
+          )
+        )
+        .filter(Boolean)
+
+      const res = await fetch("/api/ai/meeting-minutes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          meetingId: meeting.id,
+          title: meeting.title,
+          date: meeting.date,
+          location: meeting.location,
+          agenda: meeting.agenda || [],
+          attendees: attendeeNames,
+          polls: meetingPolls,
+          roughNotes: meeting.minutes || "",
+          forceRefresh: Boolean(meeting.minutes && meeting.minutes.trim().length > 0),
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Greška pri izradi nacrta zapisnika.")
+        return
+      }
+      if (data.minutes) {
+        patch({ minutes: data.minutes })
+        toast.success(
+          data.usedFallback
+            ? "Pripremljen standardni nacrt zapisnika. Provjerite i spremite izmjene."
+            : "AI nacrt zapisnika je umetnut u polje! Provjerite sadržaj i kliknite Spremi."
+        )
+      }
+    } catch {
+      toast.error("Mrežna greška pri generiranju zapisnika.")
+    } finally {
+      setGeneratingAiMinutes(false)
+    }
+  }
 
   useEffect(() => {
     if (loadedIdRef.current !== initialMeeting.id) {
@@ -865,8 +917,23 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
 
               {/* Minutes */}
               <div>
-                <div className="mb-2 flex items-center justify-between">
+                <div className="mb-2 flex items-center justify-between gap-2">
                   <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Zapisnik</label>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      disabled={generatingAiMinutes}
+                      onClick={handleGenerateAiMinutes}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#CEA369] bg-[#FBF9F6] px-3 py-1 text-[11px] font-semibold text-[#1B2B36] hover:bg-[#FEFCE8] disabled:opacity-60 transition-colors"
+                    >
+                      {generatingAiMinutes ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3 text-[#D97706]" />
+                      )}
+                      {generatingAiMinutes ? "Pripremam nacrt..." : "AI Nacrt zapisnika"}
+                    </button>
+                  )}
                 </div>
                 {isAdmin ? (
                   <textarea value={meeting.minutes ?? ""} onChange={e => patch({ minutes: e.target.value })}

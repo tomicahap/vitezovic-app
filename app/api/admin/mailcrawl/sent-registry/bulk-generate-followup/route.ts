@@ -13,6 +13,7 @@ import {
   generatePersonalizedFollowUpsBatch,
 } from '@/lib/mailcrawl/ai'
 import { GEMINI_MIN_INTERVAL_MS } from '@/lib/mailcrawl/gemini-rate-limiter'
+import { getGeminiQuotaGuard } from '@/lib/mailcrawl/usage'
 import { createNdjsonStreamResponse } from '@/lib/ndjson-stream'
 import type { Lead, SentRegistryItem } from '@/lib/mailcrawl/types'
 
@@ -134,6 +135,33 @@ export async function POST(req: NextRequest) {
           }
           const chunk = entries.slice(i, i + BATCH_SIZE)
           const first = chunk[0].item
+          const bulkQuota = getGeminiQuotaGuard('bulk')
+          if (!bulkQuota.allowed) {
+            for (const entry of chunk) {
+              const fb = buildSmartFollowUpEmail(entry.item, settings, stats, entry.lead, entry.stage)
+              updateSentFollowUpDraft(entry.item.id!, {
+                followup_subject: fb.subject,
+                followup_body: fb.body,
+                followup_ai_note: `${fb.personalization_note} (${bulkQuota.reason || 'Zaštićena operativna kvota'})`,
+                followup_status: 'draft_ready',
+              })
+              generated++
+              processed++
+              emit?.({
+                type: 'progress',
+                total,
+                processed,
+                prepared: generated,
+                sent: generated,
+                failed,
+                skipped: skippedBlocked + skippedExistingDraft,
+                currentName: entry.item.company_name || entry.item.email_norm,
+                currentEmail: entry.item.recipient_email || entry.item.email_norm,
+                pausedReason: bulkQuota.reason || null,
+              })
+            }
+            continue
+          }
 
           try {
             const batchResults = await generatePersonalizedFollowUpsBatch(chunk, settings, {

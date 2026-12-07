@@ -10,7 +10,7 @@ import {
   User, BookCopy, ArrowLeftRight, Check, Filter, Download, 
   Paperclip, Image, File, FileType2, ZoomIn, Lock, 
   Mail, MessageSquare, ScanLine, HardDrive, Landmark,
-  FileSpreadsheet, FileText, ChevronDown
+  FileSpreadsheet, FileText, ChevronDown, Sparkles, Camera, Copy
 } from "lucide-react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -108,7 +108,44 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
   const [tab, setTab] = useState<"info" | "loan" | "rights" | "attachments">("info")
   const [uploading, setUploading] = useState(false)
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null)
+  const [aiLetter, setAiLetter] = useState<{ subject: string; body: string; usedFallback?: boolean } | null>(null)
+  const [generatingLetter, setGeneratingLetter] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  async function handleGenerateCopyrightLetter(forceRefresh = false) {
+    setGeneratingLetter(true)
+    try {
+      const res = await fetch("/api/ai/library-assist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "copyright_letter",
+          bookId: book.id,
+          title: book.naslov,
+          author: book.autor,
+          publisher: book.izdavac,
+          year: book.godina,
+          isbn: book.isbn,
+          forceRefresh,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Greška pri pripremi dopisa.")
+        return
+      }
+      setAiLetter({
+        subject: data.draft?.subject || "",
+        body: data.draft?.body || "",
+        usedFallback: Boolean(data.usedFallback),
+      })
+      toast.success(data.usedFallback ? "Pripremljen standardni predložak dopisa." : "AI dopis za autorska prava je pripremljen.")
+    } catch {
+      toast.error("Mrežna greška pri generiranju dopisa.")
+    } finally {
+      setGeneratingLetter(false)
+    }
+  }
 
   function patch(u: Partial<Book>) { setBook(prev => ({ ...prev, ...u })); setIsDirty(true) }
 
@@ -335,10 +372,79 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
 
           {tab === "rights" && (
             <div className="space-y-6">
-              <div className="rounded-xl bg-accent/5 p-4 border border-accent/10">
-                <h3 className="text-sm font-semibold mb-1">Evidencija autorskih prava</h3>
-                <p className="text-xs text-muted-foreground">Pratite komunikaciju s autorima i izdavačima za potrebe posudbe unutar društva.</p>
+              <div className="rounded-xl bg-accent/5 p-4 border border-accent/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold mb-1">Evidencija autorskih prava</h3>
+                  <p className="text-xs text-muted-foreground">Pratite komunikaciju s autorima i izdavačima za potrebe posudbe unutar društva.</p>
+                </div>
+                {canEdit && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={generatingLetter}
+                    onClick={() => handleGenerateCopyrightLetter(Boolean(aiLetter))}
+                    className="shrink-0 gap-1.5 rounded-full border-[#CEA369] bg-white text-[#1B2B36] hover:bg-[#FBF9F6]"
+                  >
+                    {generatingLetter ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#D97706]" />}
+                    {aiLetter ? "Osvježi AI dopis" : "Pripremi dopis za suglasnost (AI)"}
+                  </Button>
+                )}
               </div>
+
+              {aiLetter && (
+                <div className="rounded-xl border border-[#CEA369]/60 bg-[#FBF9F6] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-[#D97706]" />
+                      <span className="text-xs font-semibold text-[#1B2B36]">Nacrt dopisa za suglasnost nositelja prava</span>
+                      {aiLetter.usedFallback && (
+                        <Badge variant="outline" className="text-[10px]">Standardni predložak</Badge>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs gap-1"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(`${aiLetter.subject}\n\n${aiLetter.body}`)
+                          toast.success("Predmet i tekst dopisa kopirani u međuspremnik.")
+                        }}
+                      >
+                        <Copy className="h-3 w-3" /> Kopiraj sve
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-xs"
+                        onClick={() => setAiLetter(null)}
+                      >
+                        Sakrij
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Predmet poruke</Label>
+                    <Input
+                      value={aiLetter.subject}
+                      onChange={(e) => setAiLetter(prev => prev ? { ...prev, subject: e.target.value } : prev)}
+                      className="bg-white text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Tekst zamolbe</Label>
+                    <textarea
+                      rows={9}
+                      value={aiLetter.body}
+                      onChange={(e) => setAiLetter(prev => prev ? { ...prev, body: e.target.value } : prev)}
+                      className="w-full rounded-lg border border-border bg-white p-2.5 text-xs leading-relaxed focus:outline-none focus:ring-1 focus:ring-accent"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2 space-y-3 p-4 rounded-lg border border-border bg-card/40">
@@ -767,43 +873,164 @@ function JournalDetailDialog({ journal: initial, onClose }: { journal: Journal; 
 
 function AddBookDialog({ onClose }: { onClose: () => void }) {
   const { addBook, books } = useLibrary()
-  const [form, setForm] = useState({ broj: (Math.max(0, ...books.map(b => b.broj ?? 0)) + 1).toString(), naslov: "", autor: "", izdavac: "", godina: "", isbn: "" })
+  const [form, setForm] = useState({
+    broj: (Math.max(0, ...books.map(b => b.broj ?? 0)) + 1).toString(),
+    naslov: "",
+    podnaslov: "",
+    autor: "",
+    izdavac: "",
+    mjesto: "",
+    godina: "",
+    isbn: "",
+    stranice: "",
+    jezik: "",
+    napomena: "",
+  })
   const [submitting, setSubmitting] = useState(false)
+  const [scanningImage, setScanningImage] = useState(false)
+  const scanInputRef = useRef<HTMLInputElement>(null)
   function patch(u: any) { setForm(prev => ({ ...prev, ...u })) }
+
+  async function handleImageScan(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setScanningImage(true)
+    try {
+      const dataUrl: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result || ""))
+        reader.onerror = () => reject(new Error("Neuspješno čitanje slike"))
+        reader.readAsDataURL(file)
+      })
+      const res = await fetch("/api/ai/library-assist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "catalog_image",
+          imageBase64: dataUrl,
+          mimeType: file.type || "image/jpeg",
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "AI nije uspio očitati fotografiju.")
+        return
+      }
+      const m = data.metadata || {}
+      setForm(prev => ({
+        ...prev,
+        naslov: m.naslov || prev.naslov,
+        podnaslov: m.podnaslov || prev.podnaslov,
+        autor: m.autor || prev.autor,
+        izdavac: m.izdavac || prev.izdavac,
+        mjesto: m.mjesto || prev.mjesto,
+        godina: m.godina || prev.godina,
+        isbn: m.isbn || prev.isbn,
+        stranice: m.stranice ? String(m.stranice).replace(/\D+/g, "") : prev.stranice,
+        jezik: m.jezik || prev.jezik,
+        napomena: m.napomena || prev.napomena,
+      }))
+      toast.success("AI je očitao podatke s korica! Provjerite ih prije spremanja.")
+    } catch {
+      toast.error("Greška pri učitavanju ili analizi fotografije.")
+    } finally {
+      setScanningImage(false)
+      if (scanInputRef.current) scanInputRef.current.value = ""
+    }
+  }
+
   return (
     <>
       <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-background shadow-2xl">
-        <div className="flex items-center justify-between border-b border-border px-6 py-5">
-          <div><h2 className="font-serif text-xl font-bold">Dodaj novu knjigu</h2><p className="text-sm text-muted-foreground">Unesi bibliografske podatke</p></div>
+      <div className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg max-h-[90vh] flex flex-col -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-border px-6 py-4 bg-card shrink-0">
+          <div><h2 className="font-serif text-xl font-bold">Dodaj novu knjigu</h2><p className="text-sm text-muted-foreground">Ručni unos ili skeniranje korica / impresuma</p></div>
           <button onClick={onClose} className="rounded-lg p-2 text-muted-foreground hover:bg-secondary"><X className="h-4 w-4" /></button>
         </div>
-        <div className="space-y-4 p-6">
+        <div className="space-y-3 p-6 overflow-y-auto flex-1">
+          <div className="rounded-xl border border-[#CEA369]/60 bg-[#FBF9F6] p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#1B2B36] flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-[#D97706]" />
+                AI Katalogizator iz fotografije (Gemini Vision)
+              </p>
+              <p className="text-[11px] text-muted-foreground">Učitajte sliku korica ili impresuma — polja se popune za provjeru.</p>
+            </div>
+            <input ref={scanInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageScan} />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={scanningImage}
+              onClick={() => scanInputRef.current?.click()}
+              className="shrink-0 gap-1.5 rounded-full border-[#CEA369] bg-white text-[#1B2B36]"
+            >
+              {scanningImage ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5 text-[#D97706]" />}
+              {scanningImage ? "Analiza..." : "Skeniraj sliku"}
+            </Button>
+          </div>
           <div className="grid grid-cols-3 gap-3">
             <div><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Br. *</label>
               <input type="number" value={form.broj} onChange={e => patch({ broj: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
-            <div className="col-span-2"><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">ISBN</label>
+            <div className="col-span-2"><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">ISBN / ISSN</label>
               <input value={form.isbn} onChange={e => patch({ isbn: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
           </div>
-          {[{ label: "Naslov *", key: "naslov" }, { label: "Autor(i)", key: "autor" }, { label: "Izdavač / Mjesto i godina", key: "izdavac" }].map(({ label, key }) => (
+          {[
+            { label: "Naslov *", key: "naslov" },
+            { label: "Podnaslov", key: "podnaslov" },
+            { label: "Autor(i)", key: "autor" },
+            { label: "Izdavač", key: "izdavac" },
+          ].map(({ label, key }) => (
             <div key={key}><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{label}</label>
               <input autoFocus={key === "naslov"} value={(form as any)[key]} onChange={e => patch({ [key]: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
           ))}
-          <ModalActionFooter
-            className="-mx-6 -mb-6 mt-4 rounded-b-2xl"
-            right={
-              <>
-                <CloseActionButton label="Odustani" onClick={onClose} />
-                <SaveActionButton
-                  label="Dodaj knjigu"
-                  loading={submitting}
-                  disabled={submitting || !form.naslov.trim()}
-                  onClick={async () => { if (!form.naslov.trim()) return; setSubmitting(true); await addBook({ broj: parseInt(form.broj) || undefined, naslov: form.naslov.trim(), autor: form.autor || undefined, izdavac: form.izdavac || undefined, isbn: form.isbn || undefined }); setSubmitting(false); onClose() }}
-                />
-              </>
-            }
-          />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Mjesto</label>
+              <input value={form.mjesto} onChange={e => patch({ mjesto: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
+            <div><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Godina</label>
+              <input value={form.godina} onChange={e => patch({ godina: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
+            <div><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Stranice</label>
+              <input type="number" value={form.stranice} onChange={e => patch({ stranice: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
+            <div><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Jezik</label>
+              <input value={form.jezik} onChange={e => patch({ jezik: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Napomena</label>
+            <textarea rows={2} value={form.napomena} onChange={e => patch({ napomena: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
+          </div>
         </div>
+        <ModalActionFooter
+          className="rounded-b-2xl shrink-0"
+          right={
+            <>
+              <CloseActionButton label="Odustani" onClick={onClose} />
+              <SaveActionButton
+                label="Dodaj knjigu"
+                loading={submitting}
+                disabled={submitting || !form.naslov.trim()}
+                onClick={async () => {
+                  if (!form.naslov.trim()) return
+                  setSubmitting(true)
+                  await addBook({
+                    broj: parseInt(form.broj) || undefined,
+                    naslov: form.naslov.trim(),
+                    podnaslov: form.podnaslov.trim() || undefined,
+                    autor: form.autor.trim() || undefined,
+                    izdavac: form.izdavac.trim() || undefined,
+                    mjesto: form.mjesto.trim() || undefined,
+                    godina: form.godina.trim() || undefined,
+                    isbn: form.isbn.trim() || undefined,
+                    stranice: form.stranice ? parseInt(form.stranice, 10) || undefined : undefined,
+                    jezik: form.jezik.trim() || undefined,
+                    napomena: form.napomena.trim() || undefined,
+                  })
+                  setSubmitting(false)
+                  onClose()
+                }}
+              />
+            </>
+          }
+        />
       </div>
     </>
   )

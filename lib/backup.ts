@@ -518,6 +518,7 @@ export async function simulateBackupRestore(
       { name: "board_announcements", label: "Poslane obavijesti tijelima društva" },
       { name: "archive_member_contacts", label: "Arhiv (Evidencija kontaktiranja članova)" },
       { name: "external_users", label: "Vanjski suradnici (nisu članovi)" },
+      { name: "ai_cache", label: "AI predmemorija (trijaža i sažeci)" },
       { name: "settings", label: "Postavke sustava (uklj. Ime Administratora)" }
     ]
 
