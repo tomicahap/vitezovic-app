@@ -11,7 +11,7 @@ import {
   Paperclip, Image, File, FileType2, ZoomIn, Lock, 
   Mail, MessageSquare, ScanLine, HardDrive, Landmark,
   FileSpreadsheet, FileText, ChevronDown, Sparkles, Camera, Copy,
-  Globe, CheckCircle2, ExternalLink
+  Globe, CheckCircle2, ExternalLink, AlertTriangle
 } from "lucide-react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -423,6 +423,14 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
           <div className="flex-1 min-w-0">
             <div className="mb-1 flex flex-wrap items-center gap-2">
               {book.broj && <span className="text-xs font-mono text-muted-foreground">#{book.broj}</span>}
+              {book.missing_from_collection === 1 && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-800"
+                  title={book.missing_location_note ? `Lokacija: ${book.missing_location_note}` : "Knjige više nema u fondu Društva"}
+                >
+                  <AlertTriangle className="h-2.5 w-2.5" /> NIJE U FONDU
+                </span>
+              )}
               {isLoaned && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700">POSUDBA</span>}
               {aiFieldsList.length > 0 && (
                 <span
@@ -777,6 +785,79 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                   </p>
                 )}
               </div>
+
+              {/* Status knjige u fondu Društva */}
+              {canEdit ? (
+                <div
+                  className={`rounded-xl border p-3.5 space-y-3 transition-colors ${
+                    book.missing_from_collection === 1
+                      ? "border-red-200 bg-red-50/50"
+                      : "border-border bg-card/50"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={book.missing_from_collection === 1}
+                        onChange={(e) => {
+                          const checked = e.target.checked
+                          patch({
+                            missing_from_collection: checked ? 1 : 0,
+                            ...(!checked ? { missing_location_note: "" } : {}),
+                          })
+                        }}
+                        className="mt-0.5 h-4 w-4 accent-red-600 rounded shrink-0"
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-[#1B2B36] flex items-center gap-1.5">
+                          <AlertTriangle
+                            className={`h-3.5 w-3.5 ${
+                              book.missing_from_collection === 1 ? "text-red-600" : "text-muted-foreground"
+                            }`}
+                          />
+                          Knjige više nema u fondu Društva
+                        </span>
+                        <p className="text-[11px] text-muted-foreground mt-0.5">
+                          Označite ako je knjiga trajno nestala, otpisana ili predana drugamo.
+                        </p>
+                      </div>
+                    </label>
+                  </div>
+
+                  {book.missing_from_collection === 1 && (
+                    <div className="space-y-1.5 pt-2 border-t border-red-200/70">
+                      <label className="block text-[10px] font-semibold uppercase tracking-wider text-red-900">
+                        Gdje se knjiga nalazi (opcionalno)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={book.missing_location_note ?? ""}
+                        onChange={(e) => patch({ missing_location_note: e.target.value })}
+                        placeholder="Npr. predano drugom fondu, kod člana, izgubljeno — ostavite prazno ako nije poznato"
+                        className="w-full resize-none rounded-lg border border-red-200 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-red-400"
+                      />
+                      <p className="text-[11px] text-red-800/80">
+                        Ako znate gdje se knjiga nalazi, upišite napomenu; ako ne znate, ostavite polje prazno.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                book.missing_from_collection === 1 && (
+                  <div className="rounded-xl border border-red-200 bg-red-50/60 p-3.5 space-y-1">
+                    <p className="text-xs font-bold text-red-800 flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Ove knjige više nema u fondu Društva.
+                    </p>
+                    <p className="text-xs text-red-900/90">
+                      {book.missing_location_note?.trim()
+                        ? `Gdje se nalazi: ${book.missing_location_note}`
+                        : "Lokacija nije poznata."}
+                    </p>
+                  </div>
+                )
+              )}
             </div>
           )}
 
@@ -800,6 +881,16 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                       <Check className="h-3.5 w-3.5" /> Označi kao vraćeno
                     </Button>
                   )}
+                </div>
+              ) : book.missing_from_collection === 1 ? (
+                <div className="rounded-xl border border-red-200 bg-red-50/70 p-4 text-center space-y-1">
+                  <AlertTriangle className="mx-auto mb-1 h-7 w-7 text-red-600" />
+                  <p className="text-sm font-semibold text-red-800">Ove knjige više nema u fondu Društva</p>
+                  <p className="text-xs text-red-900/80">
+                    {book.missing_location_note?.trim()
+                      ? `Gdje se nalazi: ${book.missing_location_note}`
+                      : "Lokacija nije poznata."}
+                  </p>
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-border p-4 text-center">
@@ -1598,7 +1689,7 @@ export function LibraryContent() {
   const [selectedJournal, setSelectedJournal] = useState<Journal | null>(null)
   const [showAddBook, setShowAddBook] = useState(false)
   const [showAddJournal, setShowAddJournal] = useState(false)
-  const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized'>('all')
+  const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized' | 'missing'>('all')
   const [exportingFormat, setExportingFormat] = useState<null | "xlsx" | "csv" | "pdf">(null)
 
   const filteredBooks = useMemo(() => books.filter(b => {
@@ -1606,12 +1697,14 @@ export function LibraryContent() {
     const s = !q || b.naslov.toLowerCase().includes(q) ||
       (b.autor ?? "").toLowerCase().includes(q) ||
       (b.isbn ?? "").toLowerCase().includes(q) ||
+      (b.missing_location_note ?? "").toLowerCase().includes(q) ||
       (b.broj?.toString() ?? "").includes(q)
     const l = !loanedOnly || !!b.loan_member_name
     const r = rightsFilter === 'all' ? true : 
               rightsFilter === 'with' ? b.rights_consent === 1 : 
               rightsFilter === 'scanned' ? b.is_scanned === 1 :
               rightsFilter === 'digitized' ? b.is_digitized === 1 :
+              rightsFilter === 'missing' ? b.missing_from_collection === 1 :
               b.rights_consent !== 1
     return s && l && r
   }), [books, deferredSearch, loanedOnly, rightsFilter])
@@ -1635,6 +1728,7 @@ export function LibraryContent() {
   const totalJournalPages = Math.ceil(filteredJournals.length / PAGE_SIZE)
 
   const loanedCount = books.filter(b => !!b.loan_member_name).length
+  const missingCount = books.filter(b => b.missing_from_collection === 1).length
   const hasActiveBookFilter = filteredBooks.length !== books.length
 
   const handleExportBooks = async (format: "xlsx" | "csv" | "pdf", scope: "filtered" | "all") => {
@@ -1845,15 +1939,16 @@ export function LibraryContent() {
             <h2 className="font-serif text-2xl font-bold md:text-4xl">Knjižnica društva</h2>
             <p className="mt-2 text-muted-foreground">Katalog knjiga i periodike u vlasništvu društva.</p>
           </div>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
             {[
               { value: books.length, label: "Knjiga" },
               { value: books.filter(b => b.is_scanned === 1).length, label: "Skenirano" },
               { value: books.filter(b => b.is_digitized === 1).length, label: "Digitalizirano" },
               { value: loanedCount, label: "Posuđeno" },
+              { value: missingCount, label: "Nije u fondu" },
             ].map(s => (
               <div key={s.label} className="rounded-lg border border-border bg-card p-4 text-center">
-                <p className="text-2xl font-bold text-accent">{s.value}</p>
+                <p className={`text-2xl font-bold ${s.label === "Nije u fondu" && s.value > 0 ? "text-red-600" : "text-accent"}`}>{s.value}</p>
                 <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{s.label}</p>
               </div>
             ))}
@@ -1890,7 +1985,8 @@ export function LibraryContent() {
                   { id: 'all', label: 'Sva prava' },
                   { id: 'with', label: 'S pravima', icon: Check },
                   { id: 'scanned', label: 'Skenirano', icon: ScanLine },
-                  { id: 'digitized', label: 'Digitalizirano', icon: HardDrive }
+                  { id: 'digitized', label: 'Digitalizirano', icon: HardDrive },
+                  { id: 'missing', label: 'Nije u fondu', icon: AlertTriangle }
                 ].map(f => (
                   <button key={f.id} onClick={() => { setRightsFilter(f.id as any); setPage(1) }}
                     className={`flex items-center gap-1.5 rounded px-2.5 sm:px-3 py-1 text-xs font-medium transition-all ${rightsFilter === f.id ? "bg-accent text-accent-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
@@ -1924,7 +2020,9 @@ export function LibraryContent() {
                     <div
                       key={`mb-${book.id}`}
                       onClick={() => setSelectedBook(book)}
-                      className="rounded-xl border border-border bg-card p-3.5 shadow-2xs active:bg-secondary/40 cursor-pointer space-y-2"
+                      className={`rounded-xl border p-3.5 shadow-2xs active:bg-secondary/40 cursor-pointer space-y-2 ${
+                        book.missing_from_collection === 1 ? "border-red-200 bg-red-50/40" : "border-border bg-card"
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -1934,10 +2032,22 @@ export function LibraryContent() {
                           </div>
                           <p className="font-semibold text-sm text-foreground leading-snug">{book.naslov}</p>
                           {book.autor && <p className="text-xs text-muted-foreground mt-0.5 truncate">{book.autor}</p>}
+                          {book.missing_from_collection === 1 && book.missing_location_note?.trim() && (
+                            <p className="text-[11px] text-red-800 mt-0.5 line-clamp-1">
+                              Gdje je: {book.missing_location_note}
+                            </p>
+                          )}
                         </div>
                         {book.loan_member_name ? (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 shrink-0">
                             <ArrowLeftRight className="h-2.5 w-2.5" /> {book.loan_member_name.split(" ")[0]}
+                          </span>
+                        ) : book.missing_from_collection === 1 ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800 shrink-0"
+                            title={book.missing_location_note || "Knjige više nema u fondu Društva"}
+                          >
+                            <AlertTriangle className="h-2.5 w-2.5" /> Nije u fondu
                           </span>
                         ) : (
                           <span className="text-[10px] font-medium text-green-600 shrink-0">Dostupno</span>
@@ -1990,8 +2100,15 @@ export function LibraryContent() {
                           <p>Nema rezultata</p>
                         </td></tr>
                       ) : pagedBooks.map(book => (
-                        <tr key={book.id} onClick={() => setSelectedBook(book)}
-                          className="cursor-pointer transition-colors hover:bg-secondary/30">
+                        <tr
+                          key={book.id}
+                          onClick={() => setSelectedBook(book)}
+                          className={`cursor-pointer transition-colors ${
+                            book.missing_from_collection === 1
+                              ? "bg-red-50/40 hover:bg-red-50/70"
+                              : "hover:bg-secondary/30"
+                          }`}
+                        >
                           <td className="px-4 py-3 text-xs font-mono text-muted-foreground">{book.broj ?? "—"}</td>
                           <td className="px-4 py-3">
                             <div className="flex items-center justify-between gap-2">
@@ -2008,6 +2125,11 @@ export function LibraryContent() {
                                   )}
                                 </p>
                                 {book.isbn && <p className="text-xs text-muted-foreground/70">ISBN: {book.isbn}</p>}
+                                {book.missing_from_collection === 1 && book.missing_location_note?.trim() && (
+                                  <p className="text-[11px] text-red-800/90 mt-0.5 line-clamp-1">
+                                    Gdje je: {book.missing_location_note}
+                                  </p>
+                                )}
                               </div>
                               
                               {/* Attachments Indicators */}
@@ -2066,6 +2188,13 @@ export function LibraryContent() {
                             {book.loan_member_name ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700">
                                 <ArrowLeftRight className="h-2.5 w-2.5" /> {book.loan_member_name.split(" ")[0]}
+                              </span>
+                            ) : book.missing_from_collection === 1 ? (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800 whitespace-nowrap"
+                                title={book.missing_location_note || "Knjige više nema u fondu Društva"}
+                              >
+                                <AlertTriangle className="h-2.5 w-2.5" /> Nije u fondu
                               </span>
                             ) : (
                               <span className="text-[10px] text-green-600">Dostupno</span>

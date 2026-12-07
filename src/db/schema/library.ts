@@ -35,6 +35,8 @@ export const libraryBooks = sqliteTable('library_books', {
   rightsAttachment: text('rights_attachment'),
   isScanned: integer('is_scanned').default(0),
   isDigitized: integer('is_digitized').default(0),
+  missingFromCollection: integer('missing_from_collection').default(0),
+  missingLocationNote: text('missing_location_note'),
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
 });

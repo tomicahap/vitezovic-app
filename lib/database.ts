@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 37
+const DB_SCHEMA_VERSION = 38
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -989,6 +989,8 @@ db.exec(`
       rights_attachment TEXT,
       is_scanned INTEGER DEFAULT 0,
       is_digitized INTEGER DEFAULT 0,
+      missing_from_collection INTEGER DEFAULT 0,
+      missing_location_note TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
@@ -1648,6 +1650,8 @@ try { db.exec('ALTER TABLE library_books ADD COLUMN cover_url TEXT') } catch (e)
 try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_fields TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_at TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_source TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN missing_from_collection INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN missing_location_note TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE projects ADD COLUMN contributors TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE projects ADD COLUMN contributor_template_id TEXT') } catch (e) {}
 try { db.exec("ALTER TABLE board_announcements ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'") } catch (e) {}
@@ -2471,6 +2475,8 @@ export class DatabaseService {
         'ALTER TABLE library_books ADD COLUMN ai_enriched_fields TEXT',
         'ALTER TABLE library_books ADD COLUMN ai_enriched_at TEXT',
         'ALTER TABLE library_books ADD COLUMN ai_enriched_source TEXT',
+        'ALTER TABLE library_books ADD COLUMN missing_from_collection INTEGER DEFAULT 0',
+        'ALTER TABLE library_books ADD COLUMN missing_location_note TEXT',
         'ALTER TABLE projects ADD COLUMN contributors TEXT',
         'ALTER TABLE projects ADD COLUMN contributor_template_id TEXT',
         'ALTER TABLE research_inquiries ADD COLUMN project_id TEXT',

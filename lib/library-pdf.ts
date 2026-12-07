@@ -62,6 +62,8 @@ export interface LibraryBookPdfRow {
   rights_consent?: number | null
   is_scanned?: number | null
   is_digitized?: number | null
+  missing_from_collection?: number | null
+  missing_location_note?: string | null
 }
 
 export interface LibraryBooksPdfInput {
@@ -281,6 +283,7 @@ export function generateLibraryBooksPdfBuffer(input: LibraryBooksPdfInput): Buff
     if (b.is_digitized === 1) rightsTags.push("Digitalizirano")
     if (b.rights_contacted === 1) rightsTags.push("Kontaktiran")
     if (b.rights_responded === 1) rightsTags.push("Odgovoreno")
+    if (b.missing_from_collection === 1) rightsTags.push("Nije u fondu")
     const statusPart = rightsTags.length > 0 ? rightsTags.join(", ") : "—"
 
     let loanPart = "Dostupno"
@@ -292,6 +295,9 @@ export function generateLibraryBooksPdfBuffer(input: LibraryBooksPdfInput): Buff
         .filter(Boolean)
         .join(" / ")
       loanPart = [String(b.loan_member_name).trim(), loanDates].filter(Boolean).join("\n")
+    } else if (b.missing_from_collection === 1) {
+      const locNote = b.missing_location_note ? String(b.missing_location_note).trim() : ""
+      loanPart = locNote ? `Nije u fondu\n${locNote}` : "Nije u fondu"
     }
 
     return [numLabel, titlePart, authorPart, publisherPart, metaPart, statusPart, loanPart]

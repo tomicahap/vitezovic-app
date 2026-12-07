@@ -436,6 +436,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Izvoz knjiga (Excel, CSV, PDF): u zaglavlju Knjižnice gumb „Izvezi knjige” omogućuje preuzimanje trenutno filtriranih knjiga ili cijelog kataloga u Excel (.xlsx), CSV (.csv) ili službeni A4 PDF katalog.",
           "Časopisi i periodika: evidencija izdanja glasila „Rodoslovlje” i drugih stručnih časopisa.",
           "Oznake „Skenirano” i „Digitalizirano”: svaka publikacija može imati oznaku je li skenirana i/ili digitalizirana (OCR), uz mogućnost prilaganja digitalnih datoteka (PDF).",
+          "Knjige izvan fonda („Nije u fondu”): ako određene knjige više nema u fondu Društva, u njezinim podacima možete je označiti te po želji upisati napomenu gdje se nalazi (ili ostaviti prazno ako nije poznato) uz poseban filter „Nije u fondu”.",
           "Vanjske knjižnice: popis povezanih kataloga drugih ustanova."
         ]
       },

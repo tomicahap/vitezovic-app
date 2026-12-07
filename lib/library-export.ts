@@ -23,6 +23,9 @@ export function buildLibraryFilterDescription(params: {
     case "digitized":
       parts.push("Digitalizirano")
       break
+    case "missing":
+      parts.push("Nije u fondu Društva")
+      break
   }
   const cleanSearch = String(params.search || "").trim()
   if (cleanSearch) {
@@ -59,7 +62,14 @@ export function buildLibraryBooksExportRows(books: Book[]): Record<string, strin
       "Jezik": b.jezik || "",
       "Signatura": b.signatura || "",
       "Polica": b.polica || "",
-      "Status posudbe": isLoaned ? "Posuđeno" : "Dostupno",
+      "Status posudbe": isLoaned
+        ? "Posuđeno"
+        : b.missing_from_collection === 1
+        ? "Nije u fondu"
+        : "Dostupno",
+      "U fondu Društva": b.missing_from_collection === 1 ? "Ne" : "Da",
+      "Gdje se nalazi (ako nije u fondu)":
+        b.missing_from_collection === 1 ? (b.missing_location_note || "") : "",
       "Posuditelj": b.loan_member_name || "",
       "Datum posudbe": b.loan_date ? formatDateDMY(b.loan_date, "") : "",
       "Rok povrata": b.loan_return_date ? formatDateDMY(b.loan_return_date, "") : "",
@@ -102,6 +112,8 @@ export async function exportLibraryBooksToExcel(books: Book[], isFiltered: boole
     { wch: 14 }, // Signatura
     { wch: 12 }, // Polica
     { wch: 14 }, // Status posudbe
+    { wch: 15 }, // U fondu Društva
+    { wch: 30 }, // Gdje se nalazi (ako nije u fondu)
     { wch: 22 }, // Posuditelj
     { wch: 14 }, // Datum posudbe
     { wch: 14 }, // Rok povrata

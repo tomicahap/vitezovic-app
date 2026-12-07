@@ -14,7 +14,7 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
     version: "v07.12.2026",
     dateLabel: "07/12/2026",
-    title: "Sveobuhvatna nadogradnja Izvješća, AI asistenata, modula Financije (/finances) i stroge vidljivosti uloga (shema v37)",
+    title: "Sveobuhvatna nadogradnja Izvješća, AI asistenata, modula Financije (/finances) i stroge vidljivosti uloga (shema v38)",
     badge: "Najnovije izdanje",
     isLatest: true,
     changes: [
@@ -81,6 +81,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "ispravak",
         text: "Poboljšano pronalaženje, pregled i lokalno preuzimanje slika naslovnica knjiga putem AI asistenta u Knjižnici (lib/ai-assistant-server.ts, app/api/ai/library-assist/route.ts, components/library-content.tsx): dodano je Gemini Google Search uzemljenje (useGoogleSearch), pretraga slika putem Serper Images i Tavily include_images, automatsko izvlačenje naslovnice iz og:image / twitter:image / JSON-LD metapodataka pronađenih knjižara i kataloga te Open Library ISBN fallback, provjera stvarnog formata slike (magic bytes) uz inline serverski pregled, podrška za odabir između više pronađenih kandidata naslovnice i robusno preuzimanje s browser zaglavljima u lokalnu mapu privitaka."
+      },
+      {
+        type: "novo",
+        text: "Knjižnica — evidencija knjiga koje više nisu u fondu Društva s opcionalnom napomenom lokacije (shema v38: lib/database.ts, src/db/schema/library.ts, src/db/client.ts, lib/backup.ts, contexts/library-context.tsx, components/library-content.tsx, lib/library-export.ts, lib/library-pdf.ts): u kartonu knjige dodana je opcija „Knjige više nema u fondu Društva” (`missing_from_collection`) s opcionalnim poljem za upis gdje se knjiga nalazi (`missing_location_note`, prazno ako nije poznato), uz crvenu oznaku „Nije u fondu”, posebnu karticu i filter „Nije u fondu” u pregledu knjižnice, pretragu po napomeni lokacije te prikaz u Excel, CSV i PDF izvozima i provjeru u Dry-Run backupu."
       }
     ]
   },
