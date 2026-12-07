@@ -53,6 +53,14 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "novo",
         text: "AI nacrti zapisnika sjednica, narativa Ljetopisa i Čuvar kvalitete baze na Nadzornoj ploči (app/api/ai/meeting-minutes/route.ts, app/api/ai/chronicle-draft/route.ts, app/api/dashboard/health-guardian/route.ts, components/meeting-detail-dialog.tsx, components/chronicle-content.tsx, components/dashboard-health-guardian.tsx, components/dashboard-content.tsx): dodana je izrada formalnih nacrta zapisnika iz dnevnog reda i prisutnosti, literarni AI prijedlog za Ljetopis te panel „Čuvar kvalitete baze i AI operativna kvota” koji s 0 AI kredita prati duplikate, krive datume, nedostajuće OIB-e/e-mailove, mandate pred istekom (<60 dana), zastoje u istraživanjima (>30 dana), kandidate za 2. podsjetnik i stanje dnevne Gemini kvote."
+      },
+      {
+        type: "novo",
+        text: "Zasebni modul Financije i članarine (/finances) i rasterećenje modula Članovi (app/finances/page.tsx, components/finances-content.tsx, components/members-content.tsx): izdvojen je posvećeni ekran za blagajnu i naplatu koji spaja evidenciju članarina i dugovanja, brzi unos uplata s trenutnim izračunom statusa, 1. opomenu i 2. ljudski podsjetnik, uvoz bankovnog izvoda (CSV / CAMT.053 XML / Excel) te sažetak donacija, dok je alatna traka u Članovima rasterećena čistim prečacem na Financije."
+      },
+      {
+        type: "poboljsanje",
+        text: "Grupirana navigacija u 6 logičkih cjelina, očišćena gornja traka, uloge i 1-klik predlošci prava pristupa (components/app-sidebar.tsx, components/desktop-header-nav.tsx, components/global-quick-search.tsx, lib/inquiry-permissions.ts, components/access-rights-editor.tsx, components/settings-access-tab.tsx, app/members/[id]/page.tsx, components/settings-content.tsx, components/projects-content.tsx, components/meeting-detail-dialog.tsx): bočni izbornik presložen je u 6 jasnih skupina (Početak, Članstvo i tijela, Financije i donacije, Stručni rad i baština, Komunikacija i dokumenti, Izvještaji i sustav), preimenovani su Arhiv građe, E-pošta (Inbox) i Dnevnik rada, uklonjeni su duplicirani gumbi iz gornje trake i duplikat kartice Donacija iz Postavki (/settings -> /admin/donations?tab=settings) te suvišna kartica Istraživanja iz dijaloga Projekta. Uvedeno je 6 brzih 1-klik predložaka uloga (Tajnik, Blagajnik, Istraživač, Knjižničar, Član odbora, Obični član), uklonjeno mrtvo pravo notifications, spojena preklapajuća akcijska prava (uz punu unatrag kompatibilnost) te omogućeno uređivanje zapisnika i AI nacrta svim korisnicima s pravom Sjednice → Uredi."
       }
     ]
   },

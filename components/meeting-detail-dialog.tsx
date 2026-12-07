@@ -919,7 +919,7 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
               <div>
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Zapisnik</label>
-                  {isAdmin && (
+                  {canEdit && (
                     <button
                       type="button"
                       disabled={generatingAiMinutes}
@@ -935,7 +935,7 @@ export function MeetingDetailDialog({ meeting: initialMeeting, onClose }: Meetin
                     </button>
                   )}
                 </div>
-                {isAdmin ? (
+                {canEdit ? (
                   <textarea value={meeting.minutes ?? ""} onChange={e => patch({ minutes: e.target.value })}
                     rows={10} placeholder="Upiši tekst zapisnika ovdje..."
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm leading-relaxed focus:outline-none focus:ring-1 focus:ring-accent resize-none" />

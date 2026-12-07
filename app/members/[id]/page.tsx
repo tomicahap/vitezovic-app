@@ -12,7 +12,16 @@ import { inspectMemberDate, normalizeMemberDateToIso } from "@/lib/date-validati
 import { auditMemberNumbering, validateMemberNumberChange } from "@/lib/member-numbering"
 import { DateOrYearInput } from "@/components/ui/date-or-year-input"
 import { useSettings } from "@/contexts/settings-context"
-import { getFunctionsPermissions, getMemberActionPermissions, APP_MODULE_PERMISSIONS_LIST, MEMBER_ACTION_PERMISSIONS_LIST, parseAccessRights, type AppModulePermissionKey, type MemberActionPermissionKey } from "@/lib/inquiry-permissions"
+import {
+  getFunctionsPermissions,
+  getMemberActionPermissions,
+  buildRightsFromPreset,
+  APP_MODULE_PERMISSIONS_LIST,
+  MEMBER_ACTION_PERMISSIONS_LIST,
+  parseAccessRights,
+  type AppModulePermissionKey,
+  type MemberActionPermissionKey,
+} from "@/lib/inquiry-permissions"
 import { ModuleAccessCardsSection, MemberActionsCardsSection } from "@/components/access-rights-editor"
 import { AppSidebar } from "@/components/app-sidebar"
 import { DesktopHeaderNav } from "@/components/desktop-header-nav"
@@ -317,6 +326,12 @@ export default function MemberDetailsPage() {
         ...current,
         [key]: { view: enabled, edit: enabled },
       }
+      if (key === 'member_action_dopuna_podataka') {
+        updated['member_action_zatrazi_dopunu'] = { view: enabled, edit: enabled }
+      }
+      if (key === 'member_action_duplikati') {
+        updated['member_action_krivi_datumi'] = { view: enabled, edit: enabled }
+      }
       if (!isEditing && member) {
         updateMember(member.id, { accessRights: updated, access_rights: updated } as any)
         setSaveNotice('✓ Ovlasti nad alatima i akcijama su spremljene.')
@@ -333,6 +348,8 @@ export default function MemberDetailsPage() {
       for (const item of MEMBER_ACTION_PERMISSIONS_LIST) {
         updated[item.key] = { view: enabled, edit: enabled }
       }
+      updated['member_action_zatrazi_dopunu'] = { view: enabled, edit: enabled }
+      updated['member_action_krivi_datumi'] = { view: enabled, edit: enabled }
       if (!isEditing && member) {
         updateMember(member.id, { accessRights: updated, access_rights: updated } as any)
         setSaveNotice(
@@ -340,6 +357,18 @@ export default function MemberDetailsPage() {
             ? '✓ Odobrene su sve ovlasti za alate i akcije.'
             : '✓ Uklonjene su sve ovlasti za alate i akcije.'
         )
+      }
+      return { ...prev, accessRights: updated, access_rights: updated } as unknown as Member
+    })
+  }
+
+  const handleApplyPreset = (presetId: string) => {
+    setFormState((prev) => {
+      if (!prev) return prev
+      const updated = buildRightsFromPreset(presetId)
+      if (!isEditing && member) {
+        updateMember(member.id, { accessRights: updated, access_rights: updated } as any)
+        setSaveNotice('✓ Primijenjen je predložak uloge i spremljene su sve ovlasti.')
       }
       return { ...prev, accessRights: updated, access_rights: updated } as unknown as Member
     })
@@ -1499,6 +1528,7 @@ export default function MemberDetailsPage() {
                       rights={parsedAccessRights}
                       onChangeModuleRight={(key, field, value) => handleAccessChange(key, field, value)}
                       onSetAllModules={handleSetAllModules}
+                      onApplyPreset={handleApplyPreset}
                       disabled={!isAdmin}
                     />
 

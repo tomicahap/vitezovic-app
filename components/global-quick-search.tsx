@@ -25,6 +25,7 @@ import {
   Settings,
   ArrowRight,
   X,
+  Euro,
 } from "lucide-react"
 import {
   Dialog,
@@ -40,7 +41,7 @@ import { useMeetings } from "@/contexts/meetings-context"
 import { useLectures } from "@/contexts/lectures-context"
 import { useLibrary } from "@/contexts/library-context"
 import { useProjects } from "@/contexts/projects-context"
-import { getInquiryPermissions, getFunctionsPermissions, getUserAccessRights } from "@/lib/inquiry-permissions"
+import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
 import { formatDateDMY, cn } from "@/lib/utils"
 import { formatLectureDateDisplay, formatLectureDateShort, isLectureAnnouncement } from "@/lib/lecture-schedule"
 
@@ -65,20 +66,21 @@ const MODULE_ITEMS: Array<{
 }> = [
   { id: "dashboard", label: "Nadzorna ploča", href: "/", keywords: "početna pregled statistika rođendani", icon: LayoutDashboard },
   { id: "personal", label: "Moj kutak", href: "/personal", keywords: "bilješke todo zadaci osobno", icon: StickyNote },
-  { id: "members", label: "Članovi (Registar i funkcije)", href: "/members", keywords: "imenik registar članarina uplate odbor funkcije", icon: Users },
+  { id: "members", label: "Članovi i tijela", href: "/members", keywords: "imenik registar odbor funkcije dopune", icon: Users },
+  { id: "finances", label: "Financije i članarine", href: "/finances", keywords: "financije članarine uplate dugovanja bankovni izvod podsjetnici blagajna", icon: Euro },
   { id: "contacts", label: "Adresar", href: "/contacts", keywords: "kontakti ustanove partneri telefoni", icon: Contact },
   { id: "meetings", label: "Sjednice i glasovanje", href: "/meetings", keywords: "zapisnici dnevni red ankete", icon: Calendar },
   { id: "lectures", label: "Predavanja i druženja", href: "/lectures", keywords: "događaji gosti radionice", icon: Mic },
   { id: "library", label: "Knjižnica", href: "/library", keywords: "knjige časopisi posudba katalog", icon: Library },
   { id: "projects", label: "Projekti", href: "/projects", keywords: "projekti ciljevi tim doprinositelji", icon: FolderKanban },
   { id: "research", label: "Istraživanja", href: "/research", keywords: "upiti istraživanja rodoslovni građani", icon: FileSearch },
-  { id: "archive", label: "Arhiv", href: "/archive", keywords: "dokumenti arhiva građa kontakti članovi preuzimanje", icon: Archive },
-  { id: "gmail", label: "Inbox (E-pošta)", href: "/gmail", keywords: "gmail email pošta poruke", icon: Mail },
+  { id: "archive", label: "Arhiv građe", href: "/archive", keywords: "dokumenti arhiva građa kontakti članovi preuzimanje", icon: Archive },
+  { id: "gmail", label: "E-pošta (Inbox)", href: "/gmail", keywords: "gmail email pošta poruke inbox", icon: Mail },
   { id: "links", label: "Korisni linkovi", href: "/links", keywords: "poveznice linkovi web", icon: LinkIcon },
   { id: "drive", label: "Google Drive", href: "/drive", keywords: "datoteke oblak pohrana", icon: Cloud },
   { id: "donations", label: "Donacije i kampanje", href: "/admin/donations", keywords: "donacije uplatnice mailcrawl ai", icon: Sparkles, adminOnly: true },
   { id: "reports", label: "Izvješća", href: "/reports", keywords: "statistika pdf godišnja izvješća", icon: FileBarChart },
-  { id: "logs", label: "Dnevnik rada (Logovi)", href: "/logs", keywords: "aktivnosti evidencija prijave", icon: Activity },
+  { id: "logs", label: "Dnevnik rada", href: "/logs", keywords: "logovi aktivnosti evidencija prijave", icon: Activity },
   { id: "chronicle", label: "Ljetopis društva", href: "/chronicle", keywords: "povijest događaji kronika", icon: BookOpen },
   { id: "trash", label: "Smeće (Povrat obrisanog)", href: "/trash", keywords: "smeće kanta undelete povrat obrisano", icon: Trash2, adminOnly: true },
   { id: "settings", label: "Postavke sustava", href: "/settings", keywords: "administracija korisnici prava e-mail backup trezor", icon: Settings, adminOnly: true },
@@ -198,6 +200,7 @@ function GlobalQuickSearchDialog({
     }
 
     const canViewMembers = isAdmin || isMod || ar.members?.view === true || ar.members?.edit === true
+    const canViewFinances = canAccessFinancesModule(user)
     const canViewLibrary = isAdmin || isMod || ar.library?.view === true || ar.library?.edit === true
     const canViewLectures = isAdmin || isMod || ar.lectures?.view === true || ar.lectures?.edit === true
     const canViewProjects = isAdmin || isMod || ar.projects?.view === true || ar.projects?.edit === true
@@ -208,6 +211,7 @@ function GlobalQuickSearchDialog({
       if (item.adminOnly) return false
       if (item.modOrAdmin && !isMod) return false
       if (item.id === "dashboard" || item.id === "personal" || item.id === "meetings") return true
+      if (item.id === "finances") return canViewFinances
       if (item.id === "members") return Boolean(canViewMembers || fn.view)
       if (item.id === "projects") return canViewProjects
       if (item.id === "research") return canViewResearch

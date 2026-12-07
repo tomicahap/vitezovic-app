@@ -6,7 +6,7 @@ import { useAuth } from "@/contexts/auth-context"
 import { useSettings } from "@/contexts/settings-context"
 import { LoginForm } from "@/components/login-form"
 import { BootSplash } from "@/components/boot-splash"
-import { getInquiryPermissions, getFunctionsPermissions, getUserAccessRights } from "@/lib/inquiry-permissions"
+import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
 import type { AccessCategory } from "@/contexts/members-context"
 
 interface ProtectedRouteProps {
@@ -75,6 +75,8 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
 
     if (permission === 'research') {
       hasAccess = getInquiryPermissions(user).canViewAny
+    } else if (permission === 'finances') {
+      hasAccess = canAccessFinancesModule(user)
     } else {
       const rights = ar[permission]
       hasAccess = Boolean(user?.role === 'moderator' || rights?.view || rights?.edit)
@@ -98,6 +100,8 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
     const permissionLabel =
       permission === 'research'
         ? 'ISTRAŽIVANJA'
+        : permission === 'finances'
+        ? 'FINANCIJE I ČLANARINE'
         : permission === 'projects'
         ? 'PROJEKTI'
         : permission

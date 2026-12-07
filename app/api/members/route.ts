@@ -28,9 +28,11 @@ function canRunMemberBulkAction(body: any, permKey: MemberActionPermissionKey): 
   if (row.role === 'admin') return true;
 
   const ar = parseAccessRights(row.access_rights);
-  const entry = ar[permKey];
-  if (entry === true) return true;
-  return Boolean(entry?.edit === true || entry?.view === true);
+  const isEntryOn = (entry: any) => entry === true || Boolean(entry?.edit === true || entry?.view === true);
+  if (isEntryOn(ar[permKey])) return true;
+  if (permKey === 'member_action_duplikati' && isEntryOn(ar['member_action_krivi_datumi'])) return true;
+  if (permKey === 'member_action_dopuna_podataka' && isEntryOn(ar['member_action_zatrazi_dopunu'])) return true;
+  return false;
 }
 
 export async function GET(request: NextRequest) {
@@ -265,8 +267,8 @@ export async function POST(request: NextRequest) {
       }
 
       case 'batch-update-dates': {
-        if (!canRunMemberBulkAction(body, 'member_action_krivi_datumi')) {
-          return NextResponse.json({ error: 'Nemate odobrenje za ispravak krivih datuma' }, { status: 403 })
+        if (!canRunMemberBulkAction(body, 'member_action_duplikati')) {
+          return NextResponse.json({ error: 'Nemate odobrenje za ispravak krivih datuma i kontrolu kvalitete baze' }, { status: 403 })
         }
         const actor = extractActor(request, body)
         const db = getAppDb()

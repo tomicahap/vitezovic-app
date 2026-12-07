@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
+import { useSearchParams } from "next/navigation"
 import * as XLSX from "xlsx"
 import { 
   Sparkles, 
@@ -126,10 +127,22 @@ function formatEntityTypeLabel(entityType?: string | null): string {
 }
 
 export function DonationsContent() {
+  const searchParams = useSearchParams()
+  const tabParam = searchParams?.get("tab")
+  const validTabs = ["overview", "search", "leads", "sent", "ledger", "settings"] as const
+  const resolvedInitialTab = validTabs.includes(tabParam as any)
+    ? (tabParam as "overview" | "search" | "leads" | "sent" | "ledger" | "settings")
+    : "overview"
   const { user } = useAuth()
   const { members } = useMembers()
   const { addLog } = useActivityLog()
-  const [activeTab, setActiveTab] = React.useState<"overview" | "search" | "leads" | "sent" | "ledger" | "settings">("overview")
+  const [activeTab, setActiveTab] = React.useState<"overview" | "search" | "leads" | "sent" | "ledger" | "settings">(resolvedInitialTab)
+
+  React.useEffect(() => {
+    if (tabParam && validTabs.includes(tabParam as any)) {
+      setActiveTab(tabParam as any)
+    }
+  }, [tabParam])
 
   const hasLoggedViewRef = React.useRef(false)
   React.useEffect(() => {

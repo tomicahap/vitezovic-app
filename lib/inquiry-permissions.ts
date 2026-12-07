@@ -243,13 +243,11 @@ export function getFunctionsPermissions(user?: any): { view: boolean; edit: bool
 }
 
 export type MemberActionPermissionKey =
-  | 'member_action_zatrazi_dopunu'
+  | 'member_action_dopuna_podataka'
   | 'member_action_posalji_pozivnicu'
   | 'member_action_rodjendanske_cestitke'
   | 'member_action_duplikati'
-  | 'member_action_krivi_datumi'
   | 'member_action_ciscenje_datuma_uplata'
-  | 'member_action_dopuna_podataka'
   | 'member_action_uvezi_clanove'
   | 'member_action_obavijesti_za_placanje'
   | 'member_action_obavijest_tijelima'
@@ -258,13 +256,11 @@ export type MemberActionPermissionKey =
 export interface MemberActionPermissionItem {
   key: MemberActionPermissionKey;
   prop:
-    | 'zatrazi_dopunu'
+    | 'dopuna_podataka'
     | 'posalji_pozivnicu'
     | 'rodjendanske_cestitke'
     | 'duplikati'
-    | 'krivi_datumi'
     | 'ciscenje_datuma_uplata'
-    | 'dopuna_podataka'
     | 'uvezi_clanove'
     | 'obavijesti_za_placanje'
     | 'obavijest_tijelima'
@@ -275,10 +271,10 @@ export interface MemberActionPermissionItem {
 
 export const MEMBER_ACTION_PERMISSIONS_LIST: MemberActionPermissionItem[] = [
   {
-    key: 'member_action_zatrazi_dopunu',
-    prop: 'zatrazi_dopunu',
-    label: 'Zatraži dopunu',
-    description: 'Slanje personalizirane zamolbe za dopunu podataka iz kartona pojedinog člana',
+    key: 'member_action_dopuna_podataka',
+    prop: 'dopuna_podataka',
+    label: 'Dopuna podataka članova (pojedinačno i skupno)',
+    description: 'Slanje pojedinačne i skupne poveznice + PDF obrasca za dopunu podataka člana',
   },
   {
     key: 'member_action_posalji_pozivnicu',
@@ -295,26 +291,14 @@ export const MEMBER_ACTION_PERMISSIONS_LIST: MemberActionPermissionItem[] = [
   {
     key: 'member_action_duplikati',
     prop: 'duplikati',
-    label: 'Duplikati',
-    description: 'Filter i provjera potencijalno duplih zapisa članova u registru',
-  },
-  {
-    key: 'member_action_krivi_datumi',
-    prop: 'krivi_datumi',
-    label: 'Krivi datumi',
-    description: 'Filter, oznake pogrešnog formata datuma i brzi ispravak datuma upisa',
+    label: 'Kontrola kvalitete baze (Duplikati, datumi i matični brojevi)',
+    description: 'Pregled i filtriranje duplikata, neispravnih datuma te kontrola matičnih brojeva',
   },
   {
     key: 'member_action_ciscenje_datuma_uplata',
     prop: 'ciscenje_datuma_uplata',
     label: 'Čišćenje datuma i uplata',
     description: 'Alat za skupno usklađivanje datuma rođenja, upisa i uplata članarina',
-  },
-  {
-    key: 'member_action_dopuna_podataka',
-    prop: 'dopuna_podataka',
-    label: 'Dopuna podataka (Link + PDF)',
-    description: 'Masovno slanje poveznice i PDF kartona za dopunu podataka na popisu članova',
   },
   {
     key: 'member_action_uvezi_clanove',
@@ -326,7 +310,7 @@ export const MEMBER_ACTION_PERMISSIONS_LIST: MemberActionPermissionItem[] = [
     key: 'member_action_obavijesti_za_placanje',
     prop: 'obavijesti_za_placanje',
     label: 'Obavijesti za plaćanje',
-    description: 'Skupno i pojedinačno slanje podsjetnika za plaćanje članarine',
+    description: 'Skupno i pojedinačno slanje 1. i 2. podsjetnika za plaćanje članarine',
   },
   {
     key: 'member_action_obavijest_tijelima',
@@ -337,8 +321,8 @@ export const MEMBER_ACTION_PERMISSIONS_LIST: MemberActionPermissionItem[] = [
   {
     key: 'member_action_uvoz_bankovnog_izvoda',
     prop: 'uvoz_bankovnog_izvoda',
-    label: 'Uvoz bankovnog izvoda',
-    description: 'Učitavanje bankovnog izvoda (CSV/XML/Excel) i potvrda uparenih uplata članarina i donacija',
+    label: 'Uvoz bankovnog izvoda (CSV / XML / Excel)',
+    description: 'Učitavanje bankovnog izvoda i potvrda uparenih uplata članarina i donacija',
   },
 ];
 
@@ -398,20 +382,24 @@ export function getMemberActionPermissions(user?: any): MemberActionPermissions 
   }
 
   const ar = getUserAccessRights(user);
-  const hasKey = (key: MemberActionPermissionKey): boolean => {
+  const hasKey = (key: string): boolean => {
     const entry = ar[key];
     if (entry === true) return true;
     return Boolean(entry?.edit === true || entry?.view === true);
   };
 
+  // Spojena kompatibilna prava (unatrag kompatibilno sa starim zapisima u bazi)
+  const dopuna = hasKey('member_action_dopuna_podataka') || hasKey('member_action_zatrazi_dopunu');
+  const kvaliteta = hasKey('member_action_duplikati') || hasKey('member_action_krivi_datumi');
+
   const perms = {
-    zatrazi_dopunu: hasKey('member_action_zatrazi_dopunu'),
+    zatrazi_dopunu: dopuna,
     posalji_pozivnicu: hasKey('member_action_posalji_pozivnicu'),
     rodjendanske_cestitke: hasKey('member_action_rodjendanske_cestitke'),
-    duplikati: hasKey('member_action_duplikati'),
-    krivi_datumi: hasKey('member_action_krivi_datumi'),
+    duplikati: kvaliteta,
+    krivi_datumi: kvaliteta,
     ciscenje_datuma_uplata: hasKey('member_action_ciscenje_datuma_uplata'),
-    dopuna_podataka: hasKey('member_action_dopuna_podataka'),
+    dopuna_podataka: dopuna,
     uvezi_clanove: hasKey('member_action_uvezi_clanove'),
     obavijesti_za_placanje: hasKey('member_action_obavijesti_za_placanje'),
     obavijest_tijelima: hasKey('member_action_obavijest_tijelima'),
@@ -437,7 +425,6 @@ export type AppModulePermissionKey =
   | 'lectures'
   | 'library'
   | 'gmail'
-  | 'notifications'
   | 'contacts'
   | 'archive'
   | 'drive'
@@ -448,8 +435,9 @@ export type AppModulePermissionKey =
 
 export type AppModuleGroupId =
   | 'clanstvo'
-  | 'projekti_istrazivanja'
-  | 'komunikacija_arhiv'
+  | 'financije'
+  | 'strucni_rad'
+  | 'komunikacija'
   | 'izvjesca_nadzor';
 
 export interface AppModulePermissionItem {
@@ -461,10 +449,11 @@ export interface AppModulePermissionItem {
 }
 
 export const APP_MODULE_GROUPS: Array<{ id: AppModuleGroupId; title: string }> = [
-  { id: 'clanstvo', title: 'Članstvo i upravljanje društvom' },
-  { id: 'projekti_istrazivanja', title: 'Projekti, istraživanja i program' },
-  { id: 'komunikacija_arhiv', title: 'Komunikacija, kontakti i arhiv' },
-  { id: 'izvjesca_nadzor', title: 'Izvješća, ljetopis i nadzor' },
+  { id: 'clanstvo', title: 'Članstvo i tijela' },
+  { id: 'financije', title: 'Financije i donacije' },
+  { id: 'strucni_rad', title: 'Stručni rad i baština' },
+  { id: 'komunikacija', title: 'Komunikacija i dokumenti' },
+  { id: 'izvjesca_nadzor', title: 'Izvještaji i nadzor' },
 ];
 
 export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
@@ -482,12 +471,6 @@ export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
     defaultView: true,
   },
   {
-    key: 'finances',
-    label: 'Financije i članarine',
-    description: 'Uvid u godišnje uplate članarina, dugovanja i blagajničke zapise',
-    group: 'clanstvo',
-  },
-  {
     key: 'meetings',
     label: 'Sjednice',
     description: 'Dnevni redovi, zapisnici, prisutnost i odluke sjednica odbora',
@@ -500,81 +483,81 @@ export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
     group: 'clanstvo',
   },
   {
-    key: 'projects',
-    label: 'Projekti',
-    description: 'Radni zadaci, projektni timovi, doprinositelji i tijek projekata',
-    group: 'projekti_istrazivanja',
+    key: 'lectures',
+    label: 'Predavanja i druženja',
+    description: 'Organizacija predavanja, tribina, najava i popratne dokumentacije',
+    group: 'clanstvo',
+  },
+  {
+    key: 'finances',
+    label: 'Financije i članarine',
+    description: 'Zasebni modul /finances: uplate članarina, dugovanja, podsjetnici i uvoz izvoda',
+    group: 'financije',
   },
   {
     key: 'research_inquiries_zaprimljeno',
     label: 'Istraživanja: Zaprimljeno',
     description: 'Novi i nedodijeljeni rodoslovni upiti građana na čekanju',
-    group: 'projekti_istrazivanja',
+    group: 'strucni_rad',
   },
   {
     key: 'research_inquiries_uradu',
     label: 'Istraživanja: U radu',
     description: 'Aktivna istraživanja, slanje provjera statusa i kronološki odgovori',
-    group: 'projekti_istrazivanja',
+    group: 'strucni_rad',
   },
   {
     key: 'research_inquiries_zavrseno',
     label: 'Istraživanja: Završeno',
     description: 'Dovršeni i arhivirani istraživački predmeti te rezultati obrade',
-    group: 'projekti_istrazivanja',
+    group: 'strucni_rad',
   },
   {
-    key: 'lectures',
-    label: 'Predavanja i druženja',
-    description: 'Organizacija predavanja, tribina, najava i popratne dokumentacije',
-    group: 'projekti_istrazivanja',
+    key: 'projects',
+    label: 'Projekti',
+    description: 'Radni zadaci, projektni timovi, doprinositelji i tijek projekata',
+    group: 'strucni_rad',
   },
   {
     key: 'library',
     label: 'Knjižnica',
     description: 'Katalog knjiga, časopisa, status digitalizacije i autorska prava',
-    group: 'projekti_istrazivanja',
-  },
-  {
-    key: 'gmail',
-    label: 'Inbox (Gmail)',
-    description: 'Čitanje i odgovaranje na službenu e-poštu društva iz Inboxa',
-    group: 'komunikacija_arhiv',
-  },
-  {
-    key: 'notifications',
-    label: 'Obavijesti (E-pošta)',
-    description: 'Slanje službenih obavijesti, poziva na sjednice i predavanja',
-    group: 'komunikacija_arhiv',
-  },
-  {
-    key: 'contacts',
-    label: 'Adresar',
-    description: 'Kontakti ustanova, arhiva, župa, suradnika i institucija',
-    group: 'komunikacija_arhiv',
+    group: 'strucni_rad',
   },
   {
     key: 'archive',
-    label: 'Arhiv',
-    description: 'Inline popis svih članova (uklj. preminule) s kontaktima i evidencijom prikupljanja arhivske građe',
-    group: 'komunikacija_arhiv',
-  },
-  {
-    key: 'drive',
-    label: 'Google Drive',
-    description: 'Pregled i preuzimanje povezanih dokumenata iz oblaka društva',
-    group: 'komunikacija_arhiv',
+    label: 'Arhiv građe',
+    description: 'Popis svih članova (uklj. preminule) s kontaktima i evidencijom prikupljanja arhivske građe',
+    group: 'strucni_rad',
   },
   {
     key: 'links',
     label: 'Korisni linkovi',
     description: 'Baza provjerenih rodoslovnih poveznica i istraživačkih izvora',
-    group: 'komunikacija_arhiv',
+    group: 'strucni_rad',
+  },
+  {
+    key: 'gmail',
+    label: 'E-pošta (Inbox)',
+    description: 'Čitanje i odgovaranje na službenu e-poštu društva iz Inboxa',
+    group: 'komunikacija',
+  },
+  {
+    key: 'contacts',
+    label: 'Adresar',
+    description: 'Kontakti ustanova, arhiva, župa, suradnika i institucija',
+    group: 'komunikacija',
+  },
+  {
+    key: 'drive',
+    label: 'Google Drive',
+    description: 'Pregled i preuzimanje povezanih dokumenata iz oblaka društva',
+    group: 'komunikacija',
   },
   {
     key: 'reports',
     label: 'Izvješća',
-    description: 'Statistike i generiranje PDF izvješća o radu za Skupštinu',
+    description: 'Statistike i generiranje PDF/Excel izvješća o radu za Skupštinu',
     group: 'izvjesca_nadzor',
   },
   {
@@ -585,11 +568,155 @@ export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
   },
   {
     key: 'logs',
-    label: 'Dnevnik rada (Logovi)',
+    label: 'Dnevnik rada',
     description: 'Pregled evidencije aktivnosti korisnika, prijava i poslanih mailova',
     group: 'izvjesca_nadzor',
   },
 ];
+
+export function canAccessFinancesModule(user?: any): boolean {
+  if (!user) return false;
+  if (user.role === 'external') return false;
+  if (user.role === 'admin' || user.role === 'moderator') return true;
+  const ar = getUserAccessRights(user);
+  if (ar.finances?.view === true || ar.finances?.edit === true) return true;
+  const actions = getMemberActionPermissions(user);
+  return Boolean(actions.obavijesti_za_placanje || actions.uvoz_bankovnog_izvoda);
+}
+
+export interface RolePermissionPreset {
+  id: string;
+  label: string;
+  description: string;
+  modules: Partial<Record<AppModulePermissionKey, { view: boolean; edit: boolean }>>;
+  actions: MemberActionPermissionKey[];
+}
+
+export const ROLE_PERMISSION_PRESETS: RolePermissionPreset[] = [
+  {
+    id: 'tajnik',
+    label: 'Tajnik',
+    description: 'Članstvo, funkcije, sjednice, predavanja, e-pošta, adresar, Drive, dopune, pozivnice i obavijesti tijelima',
+    modules: {
+      members: { view: true, edit: true },
+      functions: { view: true, edit: true },
+      meetings: { view: true, edit: true },
+      polls: { view: true, edit: true },
+      lectures: { view: true, edit: true },
+      gmail: { view: true, edit: true },
+      contacts: { view: true, edit: true },
+      drive: { view: true, edit: true },
+      reports: { view: true, edit: false },
+      chronicle: { view: true, edit: true },
+    },
+    actions: [
+      'member_action_dopuna_podataka',
+      'member_action_posalji_pozivnicu',
+      'member_action_rodjendanske_cestitke',
+      'member_action_duplikati',
+      'member_action_obavijest_tijelima',
+      'member_action_uvezi_clanove',
+    ],
+  },
+  {
+    id: 'blagajnik',
+    label: 'Blagajnik',
+    description: 'Zasebni modul Financije i članarine (uređivanje), uvoz bankovnog izvoda, podsjetnici za plaćanje, pregled članova i izvješća',
+    modules: {
+      finances: { view: true, edit: true },
+      members: { view: true, edit: false },
+      functions: { view: true, edit: false },
+      reports: { view: true, edit: false },
+    },
+    actions: [
+      'member_action_obavijesti_za_placanje',
+      'member_action_uvoz_bankovnog_izvoda',
+    ],
+  },
+  {
+    id: 'istrazivac',
+    label: 'Istraživač / Voditelj istraživanja',
+    description: 'Sve faze istraživanja (Zaprimljeno, U radu, Završeno), knjižnica, linkovi, arhiv i Drive (pregled)',
+    modules: {
+      research_inquiries_zaprimljeno: { view: true, edit: true },
+      research_inquiries_uradu: { view: true, edit: true },
+      research_inquiries_zavrseno: { view: true, edit: true },
+      library: { view: true, edit: false },
+      links: { view: true, edit: true },
+      archive: { view: true, edit: false },
+      drive: { view: true, edit: false },
+      functions: { view: true, edit: false },
+    },
+    actions: [],
+  },
+  {
+    id: 'knjiznicar',
+    label: 'Knjižničar / Arhivist',
+    description: 'Uređivanje knjižnice, arhiva građe i korisnih linkova te pregled adresara i Drivea',
+    modules: {
+      library: { view: true, edit: true },
+      archive: { view: true, edit: true },
+      links: { view: true, edit: true },
+      contacts: { view: true, edit: false },
+      drive: { view: true, edit: false },
+      functions: { view: true, edit: false },
+    },
+    actions: [],
+  },
+  {
+    id: 'odbor',
+    label: 'Član odbora (NO / UO)',
+    description: 'Široki uvid bez izmjena: članovi, financije, sjednice, projekti, izvješća i ljetopis (samo pogled)',
+    modules: {
+      members: { view: true, edit: false },
+      functions: { view: true, edit: false },
+      finances: { view: true, edit: false },
+      meetings: { view: true, edit: false },
+      polls: { view: true, edit: false },
+      lectures: { view: true, edit: false },
+      projects: { view: true, edit: false },
+      reports: { view: true, edit: false },
+      chronicle: { view: true, edit: false },
+    },
+    actions: [],
+  },
+  {
+    id: 'clan',
+    label: 'Obični član',
+    description: 'Osnovni pristup: Nadzorna ploča, Moj kutak, Sjednice/Glasovanje i Funkcije u društvu (pogled)',
+    modules: {
+      functions: { view: true, edit: false },
+    },
+    actions: [],
+  },
+];
+
+export function buildRightsFromPreset(presetId: string): Record<string, { view: boolean; edit: boolean }> {
+  const preset = ROLE_PERMISSION_PRESETS.find((p) => p.id === presetId);
+  const next: Record<string, { view: boolean; edit: boolean }> = {};
+
+  for (const item of APP_MODULE_PERMISSIONS_LIST) {
+    const target = preset?.modules[item.key];
+    next[item.key] = target
+      ? { view: Boolean(target.view || target.edit), edit: Boolean(target.edit) }
+      : item.key === 'functions'
+      ? { view: true, edit: false }
+      : { view: false, edit: false };
+  }
+
+  for (const act of MEMBER_ACTION_PERMISSIONS_LIST) {
+    const enabled = Boolean(preset?.actions.includes(act.key));
+    next[act.key] = { view: enabled, edit: enabled };
+  }
+
+  // Drži legacy spojene ključeve usklađenima
+  const dopunaOn = Boolean(next['member_action_dopuna_podataka']?.edit);
+  const dupOn = Boolean(next['member_action_duplikati']?.edit);
+  next['member_action_zatrazi_dopunu'] = { view: dopunaOn, edit: dopunaOn };
+  next['member_action_krivi_datumi'] = { view: dupOn, edit: dupOn };
+
+  return next;
+}
 
 export function getEffectiveModuleRight(
   rights: Record<string, any> | undefined,

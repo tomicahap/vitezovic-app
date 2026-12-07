@@ -30,7 +30,8 @@ import {
   Info,
   Trash2,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Euro
 } from "lucide-react"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
@@ -39,27 +40,56 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useAuth } from "@/contexts/auth-context"
 import { useSettings } from "@/contexts/settings-context"
-import { getInquiryPermissions, getFunctionsPermissions, getUserAccessRights } from "@/lib/inquiry-permissions"
+import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
 import { useGmailUnreadCount } from "@/lib/gmail-unread-client"
 
 interface SidebarProps {
   activeItem?: string
 }
 
-const baseNavItems = [
-  { id: "dashboard", label: "NADZORNA PLOČA", icon: LayoutDashboard, href: "/" },
-  { id: "personal", label: "MOJ KUTAK", icon: StickyNote, href: "/personal" },
-  { id: "members", label: "ČLANOVI", icon: Users, href: "/members" },
-  { id: "contacts", label: "ADRESAR", icon: Contact, href: "/contacts" },
-  { id: "meetings", label: "SJEDNICE I GLASOVANJE", icon: Calendar, href: "/meetings" },
-  { id: "lectures", label: "PREDAVANJA / DRUŽENJA", icon: Mic, href: "/lectures" },
-  { id: "library", label: "KNJIŽNICA", icon: Library, href: "/library" },
-  { id: "projects", label: "PROJEKTI", icon: FolderKanban, href: "/projects" },
-  { id: "research", label: "ISTRAŽIVANJA", icon: FileSearch, href: "/research" },
-  { id: "archive", label: "ARHIV", icon: Archive, href: "/archive" },
-  { id: "gmail", label: "INBOX", icon: Mail, href: "/gmail" },
-  { id: "links", label: "LINKOVI", icon: LinkIcon, href: "/links" },
-  { id: "drive", label: "GOOGLE DRIVE", icon: Cloud, href: "/drive" },
+interface NavItemEntry {
+  id: string
+  label: string
+  icon: React.ComponentType<{ className?: string }>
+  href: string
+  group: "pocetak" | "clanstvo" | "financije" | "strucni_rad" | "komunikacija" | "sustav"
+}
+
+const SIDEBAR_GROUPS: Array<{ id: NavItemEntry["group"]; label: string }> = [
+  { id: "pocetak", label: "Početak" },
+  { id: "clanstvo", label: "Članstvo i tijela" },
+  { id: "financije", label: "Financije i donacije" },
+  { id: "strucni_rad", label: "Stručni rad i baština" },
+  { id: "komunikacija", label: "Komunikacija i dokumenti" },
+  { id: "sustav", label: "Izvještaji i sustav" },
+]
+
+const ALL_SIDEBAR_ITEMS: NavItemEntry[] = [
+  { id: "dashboard", label: "NADZORNA PLOČA", icon: LayoutDashboard, href: "/", group: "pocetak" },
+  { id: "personal", label: "MOJ KUTAK", icon: StickyNote, href: "/personal", group: "pocetak" },
+
+  { id: "members", label: "ČLANOVI I TIJELA", icon: Users, href: "/members", group: "clanstvo" },
+  { id: "meetings", label: "SJEDNICE I GLASOVANJE", icon: Calendar, href: "/meetings", group: "clanstvo" },
+  { id: "lectures", label: "PREDAVANJA / DRUŽENJA", icon: Mic, href: "/lectures", group: "clanstvo" },
+
+  { id: "finances", label: "FINANCIJE I ČLANARINE", icon: Euro, href: "/finances", group: "financije" },
+  { id: "donations", label: "DONACIJE & KAMPANJE", icon: Sparkles, href: "/admin/donations", group: "financije" },
+
+  { id: "research", label: "ISTRAŽIVANJA", icon: FileSearch, href: "/research", group: "strucni_rad" },
+  { id: "projects", label: "PROJEKTI", icon: FolderKanban, href: "/projects", group: "strucni_rad" },
+  { id: "library", label: "KNJIŽNICA", icon: Library, href: "/library", group: "strucni_rad" },
+  { id: "archive", label: "ARHIV GRAĐE", icon: Archive, href: "/archive", group: "strucni_rad" },
+  { id: "links", label: "LINKOVI", icon: LinkIcon, href: "/links", group: "strucni_rad" },
+
+  { id: "gmail", label: "E-POŠTA (INBOX)", icon: Mail, href: "/gmail", group: "komunikacija" },
+  { id: "contacts", label: "ADRESAR", icon: Contact, href: "/contacts", group: "komunikacija" },
+  { id: "drive", label: "GOOGLE DRIVE", icon: Cloud, href: "/drive", group: "komunikacija" },
+
+  { id: "reports", label: "IZVJEŠĆA", icon: FileBarChart, href: "/reports", group: "sustav" },
+  { id: "chronicle", label: "LJETOPIS DRUŠTVA", icon: BookOpen, href: "/chronicle", group: "sustav" },
+  { id: "logs", label: "DNEVNIK RADA", icon: Activity, href: "/logs", group: "sustav" },
+  { id: "trash", label: "SMEĆE", icon: Trash2, href: "/trash", group: "sustav" },
+  { id: "settings", label: "POSTAVKE", icon: Settings, href: "/settings", group: "sustav" },
 ]
 
 // Kratki nazivi za donju mobilnu traku
@@ -192,71 +222,54 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
 
   const navItems = React.useMemo(() => {
     if (user?.role === 'external') {
-      return baseNavItems.filter(item => item.id === 'research')
+      return ALL_SIDEBAR_ITEMS.filter(item => item.id === 'research')
     }
     const inqPerms = getInquiryPermissions(user)
     const fnPerms = getFunctionsPermissions(user)
     const ar = getUserAccessRights(user)
+    const canFinances = canAccessFinancesModule(user)
 
-    return [
-      ...baseNavItems.filter(item => {
-        // Admin has full access
-        if (user?.role === 'admin') return true
-        
-        // Dashboard, Personal and Meetings are visible for logged in users
-        if (item.id === 'dashboard' || item.id === 'personal' || item.id === 'meetings') return true
-
-        // Odvojeni moduli: Projekti i Istraživanja
-        if (item.id === 'projects') {
-          const rights = ar.projects
-          return Boolean(user?.role === 'moderator' || rights?.view || rights?.edit)
-        }
-
-        if (item.id === 'research') {
-          return Boolean(inqPerms.canViewAny)
-        }
-
-        // Članovi su vidljivi i ako član ima uključen pregled Funkcija u društvu
-        if (item.id === 'members') {
-          const rights = ar.members
-          return Boolean(user?.role === 'moderator' || rights?.view || rights?.edit || fnPerms.view)
-        }
-
-        // Moderator ima puni pristup standardnim sekcijama
-        if (user?.role === 'moderator') return true
-        
-        // Check specific access rights
+    return ALL_SIDEBAR_ITEMS.filter(item => {
+      if (user?.role === 'admin') return true
+      if (item.id === 'donations' || item.id === 'trash' || item.id === 'settings') return false
+      if (item.id === 'dashboard' || item.id === 'personal' || item.id === 'meetings') return true
+      if (item.id === 'finances') return canFinances
+      if (item.id === 'projects') {
+        const rights = ar.projects
+        return Boolean(user?.role === 'moderator' || rights?.view || rights?.edit)
+      }
+      if (item.id === 'research') {
+        return Boolean(inqPerms.canViewAny)
+      }
+      if (item.id === 'members') {
+        const rights = ar.members
+        return Boolean(user?.role === 'moderator' || rights?.view || rights?.edit || fnPerms.view)
+      }
+      if (item.id === 'reports' || item.id === 'logs' || item.id === 'chronicle') {
+        if (!user) return false
         const rights = ar[item.id]
-        return rights?.view === true || rights?.edit === true
-      }).map(item => {
-        if (user?.role !== 'admin' && item.id === 'members') {
-          const rights = ar.members
-          if (!rights?.view && !rights?.edit && fnPerms.view) {
-            return { ...item, label: "FUNKCIJE U DRUŠTVU", href: "/members?tab=organization" }
-          }
+        return Boolean(rights?.view === true || rights?.edit === true)
+      }
+      if (user?.role === 'moderator') return true
+      const rights = ar[item.id]
+      return rights?.view === true || rights?.edit === true
+    }).map(item => {
+      if (user?.role !== 'admin' && item.id === 'members') {
+        const rights = ar.members
+        if (!rights?.view && !rights?.edit && fnPerms.view) {
+          return { ...item, label: "FUNKCIJE U DRUŠTVU", href: "/members?tab=organization" }
         }
-        return item
-      }),
-      ...(user?.role === 'admin'
-        ? [
-            { id: "donations", label: "DONACIJE & KAMPANJE", icon: Sparkles, href: "/admin/donations" },
-            { id: "trash", label: "SMEĆE", icon: Trash2, href: "/trash" },
-            { id: "settings", label: "POSTAVKE", icon: Settings, href: "/settings" },
-          ]
-        : []),
-      ...(user
-        ? [
-            { id: 'reports', icon: FileBarChart, label: 'IZVJEŠĆA', href: '/reports' },
-            { id: 'logs', icon: Activity, label: 'LOGOVI', href: '/logs' },
-            { id: "chronicle", label: "LJETOPIS DRUŠTVA", icon: BookOpen, href: "/chronicle" },
-          ].filter(item => {
-            if (user.role === 'admin') return true
-            const rights = ar[item.id]
-            return rights?.view === true || rights?.edit === true
-          })
-        : []),
-    ]
+      }
+      return item
+    })
   }, [user])
+
+  const groupedNav = React.useMemo(() => {
+    return SIDEBAR_GROUPS.map((grp) => ({
+      ...grp,
+      items: navItems.filter((item) => item.group === grp.id),
+    })).filter((grp) => grp.items.length > 0)
+  }, [navItems])
 
   // Donja traka: do 4 najvažnija odjeljka kojima korisnik ima pristup + "Više"
   const bottomTabs = React.useMemo(
@@ -323,59 +336,68 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
       </div>
 
       {/* Navigation */}
-      <nav className={cn("flex-1 py-1 flex flex-col overflow-y-auto", isCollapsed ? "px-1.5" : "px-3")}>
-        <ul className="space-y-0.5">
-          {navItems.map((item) => {
-            const Icon = item.icon
-            const isActive = activeItem === item.id
-            const showUnreadBadge = item.id === "gmail" && gmailUnreadCount > 0
-            return (
-              <li key={item.id}>
-                <Link
-                  href={item.href}
-                  title={
-                    showUnreadBadge
-                      ? `INBOX (${gmailUnreadCount} nepročitanih)`
-                      : isCollapsed
-                      ? item.label
-                      : undefined
-                  }
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={cn(
-                    "flex items-center rounded-lg py-2.5 md:py-2 text-sm md:text-xs font-medium transition-colors",
-                    isCollapsed ? "justify-center px-2" : "gap-3 px-3",
-                    isActive
-                      ? "bg-secondary text-foreground font-semibold"
-                      : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
-                  )}
-                >
-                  <span className="relative inline-flex shrink-0">
-                    <Icon
+      <nav className={cn("flex-1 py-1 flex flex-col overflow-y-auto space-y-3", isCollapsed ? "px-1.5" : "px-3")}>
+        {groupedNav.map((group, groupIdx) => (
+          <div key={group.id} className={cn(isCollapsed && groupIdx > 0 && "pt-2 border-t border-border/60")}>
+            {!isCollapsed && (
+              <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground/75 select-none">
+                {group.label}
+              </p>
+            )}
+            <ul className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon
+                const isActive = activeItem === item.id
+                const showUnreadBadge = item.id === "gmail" && gmailUnreadCount > 0
+                return (
+                  <li key={item.id}>
+                    <Link
+                      href={item.href}
+                      title={
+                        showUnreadBadge
+                          ? `E-pošta (${gmailUnreadCount} nepročitanih)`
+                          : isCollapsed
+                          ? item.label
+                          : undefined
+                      }
+                      onClick={() => setMobileMenuOpen(false)}
                       className={cn(
-                        "h-5 w-5 md:h-4 md:w-4 shrink-0",
-                        showUnreadBadge && "text-red-600"
+                        "flex items-center rounded-lg py-2 md:py-1.5 text-sm md:text-xs font-medium transition-colors",
+                        isCollapsed ? "justify-center px-2" : "gap-2.5 px-3",
+                        isActive
+                          ? "bg-secondary text-foreground font-semibold"
+                          : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"
                       )}
-                    />
-                    {showUnreadBadge && isCollapsed && (
-                      <span className="absolute -top-1.5 -right-2 min-w-[17px] h-[17px] px-1 rounded-full bg-red-600 text-white text-[9px] font-bold font-mono leading-none flex items-center justify-center ring-2 ring-sidebar shadow-xs">
-                        {unreadLabel}
-                      </span>
-                    )}
-                  </span>
-                  {!isCollapsed && <span className="truncate flex-1">{item.label}</span>}
-                  {!isCollapsed && showUnreadBadge && (
-                    <span
-                      className="ml-auto inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[11px] font-bold font-mono leading-none shadow-xs ring-2 ring-red-500/20 shrink-0"
-                      title={`${gmailUnreadCount} nepročitanih e-mailova`}
                     >
-                      {unreadLabel}
-                    </span>
-                  )}
-                </Link>
-              </li>
-            )
-          })}
-        </ul>
+                      <span className="relative inline-flex shrink-0">
+                        <Icon
+                          className={cn(
+                            "h-5 w-5 md:h-4 md:w-4 shrink-0",
+                            showUnreadBadge && "text-red-600"
+                          )}
+                        />
+                        {showUnreadBadge && isCollapsed && (
+                          <span className="absolute -top-1.5 -right-2 min-w-[17px] h-[17px] px-1 rounded-full bg-red-600 text-white text-[9px] font-bold font-mono leading-none flex items-center justify-center ring-2 ring-sidebar shadow-xs">
+                            {unreadLabel}
+                          </span>
+                        )}
+                      </span>
+                      {!isCollapsed && <span className="truncate flex-1">{item.label}</span>}
+                      {!isCollapsed && showUnreadBadge && (
+                        <span
+                          className="ml-auto inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-red-600 text-white text-[11px] font-bold font-mono leading-none shadow-xs ring-2 ring-red-500/20 shrink-0"
+                          title={`${gmailUnreadCount} nepročitanih e-mailova`}
+                        >
+                          {unreadLabel}
+                        </span>
+                      )}
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        ))}
       </nav>
 
       {/* Poveznice priručnika i popisa promjena (uvijek dostupne na mobitelu u izborniku "Više", i u bočnoj traci) */}

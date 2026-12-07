@@ -796,14 +796,14 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Pri unosu nove knjige možete skenirati fotografiju korica ili impresuma kako bi AI automatski popunio bibliografske podatke za provjeru. Na kartici „Prava korištenja” možete jednim klikom pripremiti nacrt zamolbe autoru ili nakladniku za suglasnost."
       },
       {
-        title: "3. Uvoz bankovnog izvoda (CSV / CAMT.053 XML / Excel)",
+        title: "3. Zasebni modul Financije i članarine (/finances) i uvoz bankovnog izvoda",
         description:
-          "Ovlašteni članovi s pravom „Financije (Uredi)” ili pojedinačnim pravom „Uvoz bankovnog izvoda” u Članovima mogu učitati bankovni izvod, pregledati automatsko uparivanje članarina (OIB, matični broj, ime) i donacija uz zaštitu od duplikata te jednim klikom proknjižiti isključivo potvrđene stavke."
+          "Ovlašteni članovi s pravom „Financije i članarine” ili pojedinačnim pravom za podsjetnike/bankovni izvod pristupaju zasebnom modulu /finances. Na jednom mjestu prate naplatu u tekućoj godini, dugovanja, brzi unos uplata, 1. obavijest i 2. ljudski podsjetnik, uvoz bankovnog izvoda (CSV / CAMT.053 XML / Excel) uz potvrdu te sažetak prikupljenih donacija."
       },
       {
-        title: "4. Zapisnici sjednica, Ljetopis i Čuvar kvalitete baze",
+        title: "4. Zapisnici sjednica, Ljetopis, grupirana navigacija i 1-klik predlošci uloga",
         description:
-          "U Sjednicama i Ljetopisu dostupni su gumbi za generiranje formalnih nacrta zapisnika i kroničarskog teksta, dok na Nadzornoj ploči „Čuvar kvalitete baze” besplatno (0 AI kredita) nadzire duplikate, datume, mandate, zastoje i dnevnu Gemini kvotu (210 za kampanje + 40 rezerva za operativu)."
+          "Izbornik je grupiran u 6 cjelina (Početak, Članstvo i tijela, Financije i donacije, Stručni rad i baština, Komunikacija i dokumenti, Izvještaji i sustav), u Sjednicama (svi s pravom uređivanja) i Ljetopisu dostupni su AI nacrti tekstova, na Nadzornoj ploči „Čuvar kvalitete baze” nadzire zdravlje baze i Gemini kvotu (210 + 40), a u Postavkama i Kartonu člana dostupni su 1-klik predlošci uloga (Tajnik, Blagajnik, Istraživač, Knjižničar, Član odbora, Obični član)."
       }
     ]
   }

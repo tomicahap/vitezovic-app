@@ -22,7 +22,7 @@ import { Switch } from "@/components/ui/switch"
 import { useAuth } from "@/contexts/auth-context"
 import { useActivityLog } from "@/contexts/activity-log-context"
 import { useSettings } from "@/contexts/settings-context"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { generateId, formatDateTimeDMY } from "@/lib/utils"
 import { ContributorTemplate, ContributorField } from "@/contexts/settings-context"
 import { useMembers } from "@/contexts/members-context"
@@ -35,7 +35,6 @@ import { HrdOfficialEmailComposerDialog } from "@/components/hrd-official-email-
 import { BackupSimulationDialog } from "@/components/backup-simulation-dialog"
 import { AdminMembersCleanupDialog } from "@/components/admin-members-cleanup-dialog"
 import { MembersImportDialog } from "@/components/members-import-dialog"
-import { SettingsDonationsTab } from "@/components/settings-donations-tab"
 import {
   ACTION_BUTTON_STYLES,
   CloseActionButton,
@@ -504,18 +503,23 @@ export function SettingsContent() {
     }
   }
 
+  const router = useRouter()
   const searchParams = useSearchParams()
   const rawTabParam = searchParams.get('tab') || 'general'
   const resolveTabName = (tab: string) => {
     if (tab === 'meetings-config' || tab === 'templates') return 'membership'
     if (tab === 'restore') return 'backup'
-    if (tab === 'donations') return 'donations-settings'
+    if (tab === 'donations' || tab === 'donations-settings') return 'email-notifications'
     return tab
   }
   const [activeTab, setActiveTab] = useState<string>(() => resolveTabName(rawTabParam))
   useEffect(() => {
+    if (rawTabParam === 'donations' || rawTabParam === 'donations-settings') {
+      router.replace('/admin/donations?tab=settings')
+      return
+    }
     setActiveTab(resolveTabName(rawTabParam))
-  }, [rawTabParam])
+  }, [rawTabParam, router])
 
   const syncedSettingsSignatureRef = useRef<string>("")
 
@@ -1057,7 +1061,7 @@ export function SettingsContent() {
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <TabsList className="grid grid-cols-2 sm:flex sm:flex-wrap w-full h-auto items-stretch justify-start">
+          <TabsList className="grid grid-cols-2 sm:flex sm:flex-wrap w-full h-auto items-stretch justify-start gap-1 rounded-xl border border-border bg-[#FBF9F6] p-1.5">
             <TabsTrigger value="general" className="text-xs px-3 py-2 flex-1 min-w-fit gap-1.5">
               <SettingsIcon className="h-3.5 w-3.5" />
               {user?.role === 'admin' ? 'Sustav i Upravljanje' : 'Opće'}
@@ -1076,12 +1080,6 @@ export function SettingsContent() {
               <Mail className="h-3.5 w-3.5" />
               E-mail i Predlošci
             </TabsTrigger>
-            {user?.role === 'admin' && (
-              <TabsTrigger value="donations-settings" className="text-xs px-3 py-2 flex-1 min-w-fit gap-1.5">
-                <HeartHandshake className="h-3.5 w-3.5" />
-                Donacije, HUB-3A i AI
-              </TabsTrigger>
-            )}
             {user?.role === 'admin' && (
               <TabsTrigger value="integrations" className="text-xs px-3 py-2 flex-1 min-w-fit gap-1.5">
                 <Globe className="h-3.5 w-3.5" />
@@ -1216,6 +1214,29 @@ export function SettingsContent() {
             )}
 
             {user?.role === 'admin' && <SettingsStorageMonitorCard />}
+
+            {user?.role === 'admin' && (
+              <Card className="border-[#CEA369]/50 bg-[#FBF9F6] shadow-2xs">
+                <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <HeartHandshake className="h-5 w-5 text-[#D97706] mt-0.5 shrink-0" />
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-[#1B2B36]">
+                        Postavke kampanja donacija, HUB-3A i Gemini AI ključa
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Radi preglednosti, postavke kampanja donacija vode se jedinstveno unutar modula „Donacije &amp; Kampanje”.
+                      </p>
+                    </div>
+                  </div>
+                  <Link href="/admin/donations?tab=settings">
+                    <Button type="button" variant="outline" size="sm" className="shrink-0 rounded-full border-[#CEA369] bg-white text-[#1B2B36] hover:bg-amber-50">
+                      Otvori postavke kampanja →
+                    </Button>
+                  </Link>
+                </CardContent>
+              </Card>
+            )}
 
             <div className="grid gap-6 xl:grid-cols-2">
               <Card>
@@ -1413,6 +1434,29 @@ export function SettingsContent() {
               <Alert>
                 <AlertDescription>{notification}</AlertDescription>
               </Alert>
+            )}
+
+            {user?.role === 'admin' && (
+              <Card className="border-[#CEA369]/50 bg-[#FBF9F6] shadow-2xs">
+                <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <HeartHandshake className="h-5 w-5 text-[#D97706] mt-0.5 shrink-0" />
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-[#1B2B36]">
+                        Postavke kampanja donacija, HUB-3A i Gemini AI ključa
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Radi preglednosti, postavke kampanja donacija vode se jedinstveno unutar modula „Donacije &amp; Kampanje”.
+                      </p>
+                    </div>
+                  </div>
+                  <Link href="/admin/donations?tab=settings">
+                    <Button type="button" variant="outline" size="sm" className="shrink-0 rounded-full border-[#CEA369] bg-white text-[#1B2B36] hover:bg-amber-50">
+                      Otvori postavke kampanja →
+                    </Button>
+                  </Link>
+                </CardContent>
+              </Card>
             )}
 
             <div className="grid gap-6 xl:grid-cols-2">
@@ -1815,6 +1859,29 @@ export function SettingsContent() {
             )}
             {logoError && (
               <Alert variant="destructive"><AlertDescription>{logoError}</AlertDescription></Alert>
+            )}
+
+            {user?.role === 'admin' && (
+              <Card className="border-[#CEA369]/50 bg-[#FBF9F6] shadow-2xs">
+                <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <HeartHandshake className="h-5 w-5 text-[#D97706] mt-0.5 shrink-0" />
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-bold text-[#1B2B36]">
+                        Postavke kampanja donacija, HUB-3A i Gemini AI ključa
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Radi preglednosti, postavke kampanja donacija vode se jedinstveno unutar modula „Donacije &amp; Kampanje”.
+                      </p>
+                    </div>
+                  </div>
+                  <Link href="/admin/donations?tab=settings">
+                    <Button type="button" variant="outline" size="sm" className="shrink-0 rounded-full border-[#CEA369] bg-white text-[#1B2B36] hover:bg-amber-50">
+                      Otvori postavke kampanja →
+                    </Button>
+                  </Link>
+                </CardContent>
+              </Card>
             )}
 
             <div className="grid gap-6 xl:grid-cols-2">
@@ -2581,21 +2648,6 @@ export function SettingsContent() {
                 <Alert><AlertDescription>{notification}</AlertDescription></Alert>
               )}
               <SettingsAccessTab onNotify={(msg) => { setLogoError(""); setNotification(msg) }} />
-            </TabsContent>
-          )}
-
-          {user?.role === 'admin' && (
-            <TabsContent value="donations-settings" className="space-y-6">
-              {logoError && (
-                <Alert variant="destructive"><AlertDescription>{logoError}</AlertDescription></Alert>
-              )}
-              {notification && (
-                <Alert><AlertDescription>{notification}</AlertDescription></Alert>
-              )}
-              <SettingsDonationsTab
-                onNotify={(msg) => { setLogoError(""); setNotification(msg) }}
-                onError={(msg) => { setNotification(""); setLogoError(msg) }}
-              />
             </TabsContent>
           )}
 

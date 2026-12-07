@@ -7,6 +7,7 @@ import { Search, ShieldCheck, KeyRound, Save, CheckCircle2, UserCog, Users, User
 import { useMembers, type Member, type MemberAccessRight } from "@/contexts/members-context"
 import {
   getUserAccessRights,
+  buildRightsFromPreset,
   APP_MODULE_PERMISSIONS_LIST,
   MEMBER_ACTION_PERMISSIONS_LIST,
   type AppModulePermissionKey,
@@ -108,10 +109,19 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
   }
 
   const toggleMemberActionRight = (key: MemberActionPermissionKey, enabled: boolean) => {
-    setDraftRights((prev) => ({
-      ...prev,
-      [key]: { view: enabled, edit: enabled },
-    }))
+    setDraftRights((prev) => {
+      const next = {
+        ...prev,
+        [key]: { view: enabled, edit: enabled },
+      }
+      if (key === "member_action_dopuna_podataka") {
+        next["member_action_zatrazi_dopunu"] = { view: enabled, edit: enabled }
+      }
+      if (key === "member_action_duplikati") {
+        next["member_action_krivi_datumi"] = { view: enabled, edit: enabled }
+      }
+      return next
+    })
   }
 
   const setAllMemberActionRights = (enabled: boolean) => {
@@ -120,8 +130,14 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
       for (const item of MEMBER_ACTION_PERMISSIONS_LIST) {
         next[item.key] = { view: enabled, edit: enabled }
       }
+      next["member_action_zatrazi_dopunu"] = { view: enabled, edit: enabled }
+      next["member_action_krivi_datumi"] = { view: enabled, edit: enabled }
       return next
     })
+  }
+
+  const applyRolePreset = (presetId: string) => {
+    setDraftRights(buildRightsFromPreset(presetId))
   }
 
   const savePermissionsModal = async () => {
@@ -222,9 +238,16 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
                 <tbody className="divide-y divide-border">
                   {filteredMembers.map((member) => {
                     const memberAr = getUserAccessRights(member)
+                    const isEntryOn = (entry: any) =>
+                      entry === true || entry?.view === true || entry?.edit === true
                     const grantedActions = MEMBER_ACTION_PERMISSIONS_LIST.filter((a) => {
-                      const entry = memberAr[a.key]
-                      return entry === true || entry?.view === true || entry?.edit === true
+                      if (a.key === "member_action_dopuna_podataka") {
+                        return isEntryOn(memberAr["member_action_dopuna_podataka"]) || isEntryOn(memberAr["member_action_zatrazi_dopunu"])
+                      }
+                      if (a.key === "member_action_duplikati") {
+                        return isEntryOn(memberAr["member_action_duplikati"]) || isEntryOn(memberAr["member_action_krivi_datumi"])
+                      }
+                      return isEntryOn(memberAr[a.key])
                     })
 
                     return (
@@ -405,7 +428,9 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 p-3">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Uloga u sustavu</p>
-                  <p className="text-xs text-muted-foreground">Moderator automatski ima šire ovlasti nad sadržajem, dok običan Član koristi isključivo dolje odobrena prava.</p>
+                  <p className="text-xs text-muted-foreground">
+                    <strong>Moderator</strong> je zamjenik administratora (automatski ima puni pristup svim operativnim modulima osim Postavki, Smeća i Donacija). Za precizna prava po ulozi (Tajnik, Blagajnik, Istraživač, Knjižničar) ostavite ulogu <strong>Član</strong> i odaberite brzi predložak ispod.
+                  </p>
                 </div>
                 <select
                   value={draftRole}
@@ -421,6 +446,7 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
                 rights={draftRights}
                 onChangeModuleRight={toggleModuleRight}
                 onSetAllModules={setAllModuleRights}
+                onApplyPreset={applyRolePreset}
               />
 
               <Separator />

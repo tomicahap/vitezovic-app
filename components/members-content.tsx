@@ -30,7 +30,6 @@ import { useAuth } from "@/contexts/auth-context"
 import { useActivityLog } from "@/contexts/activity-log-context"
 import { AddMemberDialog } from "@/components/add-member-dialog"
 import { MembersImportDialog } from "@/components/members-import-dialog"
-import { BankStatementImportDialog } from "@/components/bank-statement-import-dialog"
 import { formatInvitationDateTime } from "@/components/invitation-preview-dialog"
 import { PaymentReminderDialog, type BulkDebtorFilter } from "@/components/payment-reminder-dialog"
 import {
@@ -61,7 +60,7 @@ import { Member } from "@/contexts/members-context"
 import { isMandateActive, parseDateOrYearToTimestamp, formatMandatePeriod, getMemberActiveFunctions, getMemberDisplayRole, formatDateDMY } from "@/lib/utils"
 import Link from "next/link"
 import { DesktopHeaderNav } from "@/components/desktop-header-nav"
-import { getFunctionsPermissions, getMemberActionPermissions } from "@/lib/inquiry-permissions"
+import { getFunctionsPermissions, getMemberActionPermissions, canAccessFinancesModule } from "@/lib/inquiry-permissions"
 
 
 function formatDate(dateStr: string | null | undefined) {
@@ -163,7 +162,6 @@ export function MembersContent() {
     clearFilters, 
     updateMember,
     deleteMember,
-    reloadMembers,
     exportMembers 
   } = useMembers()
   const { settings } = useSettings()
@@ -172,7 +170,6 @@ export function MembersContent() {
   const [birthdayMember, setBirthdayMember] = React.useState<Member | null>(null)
   const [missingDataDialogOpen, setMissingDataDialogOpen] = React.useState(false)
   const [bulkInvitationDialogOpen, setBulkInvitationDialogOpen] = React.useState(false)
-  const [bankImportOpen, setBankImportOpen] = React.useState(false)
   const hasLoggedRef = React.useRef(false)
 
   React.useEffect(() => {
@@ -198,7 +195,7 @@ export function MembersContent() {
 
   const canEdit = user?.role === 'admin' || user?.accessRights?.members?.edit === true
   const memberActions = React.useMemo(() => getMemberActionPermissions(user), [user])
-  const canImportBankStatement = user?.role === 'admin' || user?.accessRights?.finances?.edit === true || memberActions.uvoz_bankovnog_izvoda
+  const canOpenFinances = React.useMemo(() => canAccessFinancesModule(user), [user])
   const searchParams = useSearchParams()
   const [activeTab, setActiveTab] = React.useState<'members' | 'organization'>(() => {
     if (searchParams?.get('tab') === 'organization') return 'organization'
@@ -620,7 +617,7 @@ export function MembersContent() {
           {canViewMembers && (
           <div className="flex flex-col items-stretch gap-3 md:items-end sm:flex-row sm:items-center">
             <div className="flex flex-wrap items-center gap-2">
-              {(memberActions.obavijesti_za_placanje || memberActions.dopuna_podataka || memberActions.posalji_pozivnicu || canSendBoardAnnouncement) && (
+              {(canOpenFinances || memberActions.dopuna_podataka || memberActions.posalji_pozivnicu || canSendBoardAnnouncement) && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline" className="gap-2 border-amber-300 bg-amber-50/60 text-amber-950 hover:bg-amber-100/80">
@@ -648,47 +645,18 @@ export function MembersContent() {
                         </Badge>
                       </DropdownMenuItem>
                     )}
-                    {memberActions.obavijesti_za_placanje && (
-                      <>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            setBulkPaymentDialogConfig({
-                              open: true,
-                              initialStage: 1,
-                              initialDebtorFilter: "all",
-                              customDebtors: allUnpaidReminderTargets,
-                            })
-                          }
-                          className="flex items-center justify-between gap-2 cursor-pointer"
-                        >
+                    {canOpenFinances && (
+                      <DropdownMenuItem asChild className="cursor-pointer">
+                        <Link href="/finances?tab=reminders" className="flex items-center justify-between gap-2 w-full">
                           <span className="flex items-center gap-2">
-                            <Mail className="h-4 w-4 text-amber-600" />
-                            1. obavijest za plaćanje
+                            <Euro className="h-4 w-4 text-amber-700" />
+                            <span>Podsjetnici za članarinu</span>
                           </span>
                           <Badge variant="secondary" className="text-[10px]">
                             {allUnpaidReminderTargets.length}
                           </Badge>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            setBulkPaymentDialogConfig({
-                              open: true,
-                              initialStage: 2,
-                              initialDebtorFilter: "first_sent",
-                              customDebtors: allUnpaidReminderTargets,
-                            })
-                          }
-                          className="flex items-center justify-between gap-2 cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2">
-                            <Mail className="h-4 w-4 text-[#7C2D12]" />
-                            2. ljudski podsjetnik
-                          </span>
-                          <Badge variant="secondary" className="text-[10px] bg-amber-100 text-[#7C2D12]">
-                            {firstRemindedUnpaidMembers.length}
-                          </Badge>
-                        </DropdownMenuItem>
-                      </>
+                        </Link>
+                      </DropdownMenuItem>
                     )}
                     {memberActions.dopuna_podataka && (
                       <DropdownMenuItem
@@ -797,12 +765,14 @@ export function MembersContent() {
                 <span className="hidden sm:inline">Izvezi u Excel</span>
                 <span className="sm:hidden">Excel</span>
               </Button>
-              {canImportBankStatement && (
-                <Button variant="outline" className="gap-2 border-[#CEA369]/60" onClick={() => setBankImportOpen(true)}>
-                  <Landmark className="h-4 w-4 text-[#b58442]" />
-                  <span className="hidden sm:inline">Bankovni izvod</span>
-                  <span className="sm:hidden">Izvod</span>
-                </Button>
+              {canOpenFinances && (
+                <Link href="/finances">
+                  <Button variant="outline" className="gap-2 border-[#CEA369]/60 bg-[#FBF9F6]">
+                    <Euro className="h-4 w-4 text-[#b58442]" />
+                    <span className="hidden sm:inline">Financije</span>
+                    <span className="sm:hidden">€</span>
+                  </Button>
+                </Link>
               )}
               {memberActions.uvezi_clanove && <MembersImportDialog />}
               {canEdit && <AddMemberDialog />}
@@ -2049,16 +2019,6 @@ export function MembersContent() {
           onOpenChange={setBoardAnnouncementOpen}
           initialTab={boardAnnouncementInitialTab}
           onSent={loadBoardHistory}
-        />
-      )}
-
-      {/* Uvoz bankovnog izvoda (CSV / XML / Excel) uz potvrdu */}
-      {canImportBankStatement && (
-        <BankStatementImportDialog
-          open={bankImportOpen}
-          onOpenChange={setBankImportOpen}
-          members={members}
-          onImported={reloadMembers}
         />
       )}
 

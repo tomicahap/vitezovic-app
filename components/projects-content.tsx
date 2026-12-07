@@ -8,8 +8,9 @@ import {
   CheckCircle, Clock, AlertCircle, Trash2, Save, Users, Calendar,
   Target, Paperclip, Check, Edit3, MoreHorizontal, ZoomIn, Download, Upload, File,
   FileText, StickyNote, History, PlusCircle, ExternalLink, Mail, UserPlus,
-  ArrowUpDown, ChevronUp, ChevronDown, Image as ImageIcon, Award, ClipboardList
+  ArrowUpDown, ChevronUp, ChevronDown, Image as ImageIcon, Award, ClipboardList, FileSearch
 } from "lucide-react"
+import Link from "next/link"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -26,7 +27,6 @@ import { confirmAction } from "@/components/ui/confirm-dialog"
 import { ProjectContributor } from "@/contexts/projects-context"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Linkify } from "./linkify"
-import { ResearchInquiriesTab } from "./research-inquiries-tab"
 import { getInquiryPermissions, getUserAccessRights } from "@/lib/inquiry-permissions"
 import { UnsavedChangesGuard } from "@/components/unsaved-changes-guard"
 import {
@@ -82,7 +82,7 @@ function ProjectDetailPanel({ project: initial, onClose }: { project: Project; o
   const [project, setProject] = useState<Project>(initial)
   const [isDirty, setIsDirty] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
-  const [tab, setTab] = useState<"info" | "goals" | "team" | "attachments" | "records" | "contributors" | "inquiries">("info")
+  const [tab, setTab] = useState<"info" | "goals" | "team" | "attachments" | "records" | "contributors">("info")
   const [newGoal, setNewGoal] = useState("")
   const [teamSearch, setTeamSearch] = useState("")
   const [uploading, setUploading] = useState(false)
@@ -179,7 +179,7 @@ function ProjectDetailPanel({ project: initial, onClose }: { project: Project; o
   const statusMeta = STATUS_META[project.status] || STATUS_META.active
   const StatusIcon = statusMeta.icon
 
-  type ProjectTabId = "info" | "goals" | "team" | "attachments" | "records" | "contributors" | "inquiries"
+  type ProjectTabId = "info" | "goals" | "team" | "attachments" | "records" | "contributors"
   const projectTabs: SectionTabItem<ProjectTabId>[] = [
     { id: "info", label: "Informacije", shortLabel: "Info", icon: FileText },
     { id: "goals", label: "Ciljevi", icon: Target, count: `${doneGoals}/${totalGoals}` },
@@ -187,9 +187,6 @@ function ProjectDetailPanel({ project: initial, onClose }: { project: Project; o
     { id: "contributors", label: "Doprinositelji", shortLabel: "Doprinosi", icon: Award, count: (project.contributors || []).length },
     { id: "records", label: "Zapisnici", icon: ClipboardList, count: (project.records || []).length },
     { id: "attachments", label: "Prilozi", icon: Paperclip, count: (project.attachments || []).length },
-    ...(getInquiryPermissions(user).canViewAny
-      ? [{ id: "inquiries" as ProjectTabId, label: "Upiti i istraživanja", shortLabel: "Istraživanja", icon: Search }]
-      : []),
   ]
 
   return (
@@ -205,6 +202,15 @@ function ProjectDetailPanel({ project: initial, onClose }: { project: Project; o
             <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${PRIORITY_META[project.priority]?.cls}`}>
               {PRIORITY_META[project.priority]?.label} prioritet
             </span>
+            {getInquiryPermissions(user).canViewAny && (
+              <Link
+                href="/research"
+                className="inline-flex items-center gap-1 rounded-full border border-[#CEA369]/60 bg-[#FBF9F6] px-2.5 py-0.5 text-[11px] font-semibold text-[#1B2B36] hover:bg-amber-50 transition-colors"
+              >
+                <FileSearch className="h-3 w-3 text-[#b58442]" />
+                Otvori Istraživanja →
+              </Link>
+            )}
           </div>
           {canEdit ? (
             <input value={project.title} onChange={e => patch({ title: e.target.value })}
@@ -658,12 +664,6 @@ function ProjectDetailPanel({ project: initial, onClose }: { project: Project; o
                   {canEdit && <button onClick={() => patch({ attachments: project.attachments.filter(a => a.id !== att.id) })} className="rounded-lg p-1.5 text-muted-foreground hover:text-red-600"><Trash2 className="h-4 w-4" /></button>}
                 </div>
               ))}
-            </div>
-          )}
-
-          {tab === "inquiries" && (
-            <div className="pt-2">
-              <ResearchInquiriesTab projectId={String(project.id)} projectName={project.title} />
             </div>
           )}
         </div>

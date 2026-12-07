@@ -205,7 +205,7 @@ export function DashboardHealthGuardian() {
         </Link>
 
         <Link
-          href="/members"
+          href="/finances?tab=reminders&filter=ready_second"
           className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
             h.secondReminderReadyCount > 0
               ? "border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100"
