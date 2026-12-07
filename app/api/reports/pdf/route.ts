@@ -6,6 +6,8 @@ import { generateReportPdfBuffer } from "@/lib/report-pdf"
 import { MeetingService } from "@/src/services/meeting-service"
 import { DatabaseService } from "@/lib/database"
 import { generateId } from "@/lib/utils"
+import { requireReportsAccess } from "@/lib/report-auth-server"
+import { normalizeSelectedSections, resolveTemplateLabel } from "@/lib/report-config"
 
 export const dynamic = "force-dynamic"
 
@@ -14,15 +16,25 @@ const db = DatabaseService as any
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = requireReportsAccess(request)
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status })
+    }
+    const { actor } = auth
+
     const body = await request.json()
     const {
       action = "download",
       startDate,
       endDate,
-      generatedBy = "Administrator",
-      generatedByRole = "admin",
+      generatedBy = actor.name || "Administrator",
+      generatedByRole = actor.role || "admin",
       reportType = "detailed",
       reportData,
+      selectedSections,
+      narrativeText,
+      templateId,
+      templateLabel,
       targetType,
       targetId,
       documentName,
@@ -45,6 +57,10 @@ export async function POST(request: NextRequest) {
       generatedByRole,
       reportType: cleanReportType,
       reportData,
+      selectedSections: normalizeSelectedSections(selectedSections),
+      narrativeText: typeof narrativeText === "string" ? narrativeText : undefined,
+      templateLabel:
+        (templateLabel && String(templateLabel).trim()) || resolveTemplateLabel(templateId),
     })
 
     const safeFileName = `Izvjesce_HRD_${
@@ -105,6 +121,17 @@ export async function POST(request: NextRequest) {
           attachments: updatedAttachments,
         })
 
+        try {
+          DatabaseService.insertLog({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: "Prikvačivanje PDF izvješća",
+            details: `Prikvačeno PDF izvješće "${finalName}" na sjednicu: ${meeting.title}`,
+            timestamp: new Date().toISOString(),
+          })
+        } catch {}
+
         return NextResponse.json({
           success: true,
           attachment: newAttachment,
@@ -147,22 +174,19 @@ export async function POST(request: NextRequest) {
 
         const updatedAttachments = [...existingAttachments, newAttachment]
         db.updateLecture(Number(targetId), {
-          title: lecture.title,
-          type: lecture.type,
-          date: lecture.date,
-          start_time: lecture.start_time ?? null,
-          end_time: lecture.end_time ?? null,
-          city: lecture.city ?? null,
-          location: lecture.location ?? null,
-          description: lecture.description ?? null,
-          host: lecture.host ?? null,
-          hosts: existingHosts,
-          attendee_ids: JSON.stringify(existingAttendees),
-          external_attendees: lecture.external_attendees ?? "[]",
           attachments: JSON.stringify(updatedAttachments),
-          status: lecture.status,
-          youtube_url: lecture.youtube_url ?? null,
         })
+
+        try {
+          DatabaseService.insertLog({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: "Prikvačivanje PDF izvješća",
+            details: `Prikvačeno PDF izvješće "${finalName}" na predavanje: ${lecture.title}`,
+            timestamp: new Date().toISOString(),
+          })
+        } catch {}
 
         return NextResponse.json({
           success: true,

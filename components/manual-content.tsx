@@ -119,7 +119,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Gornja navigacijska traka (na računalima): nalazi se na vrhu radnog prostora i nudi brze prečace na najčešće korištene module te trenutačni gumb za odjavu.",
           "Glavna radna površina (od izbornika do desnog ruba ekrana): središnji prostor u kojem se prikazuju tablice, kartice i obrasci. Kada otvorite detalje člana, sjednice, kontakta u adresaru ili predavanja, prikaz se širi preko cijele radne površine od lijevog izbornika do desnog ruba ekrana radi maksimalne preglednosti.",
           "Izbornik sekcija u detaljnim prikazima (Detalji, Prisutnost, Prilozi, Obavijesti, Obrada, Glasanja): odmah ispod zaglavlja predavanja, gostovanja, sjednice, istraživačkog predmeta, projekta ili knjižnične građe nalazi se stalno vidljiva traka kartica s ikonama i brojačima, automatski prilagođena ekranu računala, tableta i mobitela.",
-          "Podnožje (Footer): na dnu ekrana stalno su dostupni brzi linkovi na ovaj Korisnički priručnik, Popis promjena (Changelog) i oznaku trenutne verzije sustava (npr. v06.12.2026).",
+          "Podnožje (Footer): na dnu ekrana stalno su dostupni brzi linkovi na ovaj Korisnički priručnik, Popis promjena (Changelog) i oznaku trenutne verzije sustava (npr. v07.12.2026).",
           "Na pametnim telefonima (mobitelima): umjesto lijevog stupca, na dnu ekrana nalazi se traka s 4 glavna prečaca (Početna, Članovi, Sjednice, Moj kutak) i gumbom „Više” koji otvara sve ostale module."
         ]
       },
@@ -607,25 +607,24 @@ const MANUAL_SECTIONS: ManualSection[] = [
     badge: "Izvješćivanje",
     audience: "Moderator i Admin",
     summary:
-      "Modul „Izvješća” omogućuje da u nekoliko sekundi generirate potpuno izvješće o svim aktivnostima društva za bilo koje odabrano vremensko razdoblje (npr. zadnjih 30 dana, tekuća godina, prošla godina ili proizvoljni raspon datuma Od – Do).",
+      "Modul „Izvješća” omogućuje da u nekoliko sekundi generirate potpuno izvješće o svim aktivnostima društva za bilo koje odabrano vremensko razdoblje (zadnjih 30 dana, prošli mjesec, tekući/prošli kvartal, zadnjih 90 dana, tekuća ili prošla godina ili proizvoljni raspon Od – Do), uz usporedbu s prethodnim ili lanjskim razdobljem.",
     steps: [
       {
-        title: "Dvije vrste izvještaja: Sumarni (pregledniji) i Detaljni (potpuni popis)",
+        title: "Predlošci, birač sekcija, Sumarni i Detaljni prikaz te trendovi",
         description:
-          "U gornjoj traci Generatora izvješća jednim klikom birate između Sumarnog izvještaja (sažeti pregled članstva, ponovno aktiviranih članova, članarina, donacija i aktivnosti na 1–2 stranice) i Detaljnog izvještaja (potpune tablice svih pojedinačnih uplata, novoupisanih i ponovno aktiviranih članova, sjednica, predavanja, e-pošte i dnevnika rada):",
+          "U zaglavlju modula možete jednim klikom odabrati namjenski predložak (Za Skupštinu, Financije i donacije, Upravni odbor, Istraživanja i matica) ili ručno uključiti i isključiti pojedine sekcije, prebacivati između Sumarnog i Detaljnog prikaza te pratiti mjesečne grafikone i usporedbu s prethodnim razdobljem:",
         bullets: [
-          "Sve novoupisane članove, ponovno aktivirane članove (ranije neaktivne/ispisane ili s dugom članarine) te živi pregled strukture članstva.",
-          "Točan obračun svih uplaćenih članarina (iz evidencije članova i tablice uplata) te donacija članova i vanjskih donatora.",
-          "Sve održane sjednice, zaključke i rezultate provedenih elektroničkih glasovanja.",
-          "Sva održana javna predavanja, radionice i druženja.",
-          "Sve novounesene knjige i časopise u knjižnici, aktivne projekte te detaljnu statistiku rodoslovnih upita (zaprimljeno, proslijeđeno i poimenično po istraživačima, još u postupku, završeno) i anketa zadovoljstva korisnika.",
-          "Statistiku e-mail korespondencije (broj poslanih i primljenih poruka te opomena) i online dopuna podataka."
+          "Sve novoupisane i ponovno aktivirane članove, živi pregled članstva, stopu naplativosti te 1. i 2. fazu podsjetnika za članarinu s konverzijom.",
+          "Točan obračun članarina i cjeloviti lijevak kampanje donacija (pozivi, AI podsjetnici, bounce, odjave, izdane potvrde, zahvale i ostvarenje cilja).",
+          "Održane sjednice, predavanja (s brojem prisutnih članova i vanjskih gostiju), projekte, elektronička glasovanja te fond knjižnice s napretkom digitalizacije i autorskih prava.",
+          "Zaprimljene i zatvorene rodoslovne upite s prosječnim vremenom rješavanja, raspodjelom po istraživačima i anketama zadovoljstva.",
+          "Evidenciju Arhiva kontaktiranja, poslane obavijesti tijelima društva, sastav tijela s upozorenjima na skori istek mandata (60 dana), higijenu baze, E-poštu i Dnevnik rada."
         ]
       },
       {
-        title: "Tri načina preuzimanja: Čisti tekst za Word, službeni PDF i CSV",
+        title: "AI sažetak za zapisnik, Excel (.xlsx), PDF (A4 Landscape) i slanje tijelima",
         description:
-          "I Sumarni i Detaljni izvještaj možete jednim klikom kopirati kao čisti strukturirani tekst (za izravno lijepljenje u zapisnik Skupštine ili Word dokument), preuzeti kao službeni PDF dokument u A4 Landscape formatu, prikvačiti izravno sjednici/predavanju ili izvesti u CSV tablicu."
+          "Jednim klikom generirajte AI uvodni narativni sažetak za zapisnik Skupštine, preuzmite višelisti Excel (.xlsx), CSV, čisti tekst za Word ili službeni PDF (A4 Landscape), prikvačite PDF sjednici/predavanju ili ga odmah pošaljite službenim e-mailom tijelima društva (uz testni [TEST] način rada)."
       }
     ]
   },
@@ -769,7 +768,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
       {
         title: "Praćenje verzije i Popis promjena (/changelog)",
         description:
-          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v06.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
+          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v07.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
       }
     ]
   }
@@ -879,7 +878,7 @@ export function ManualContent() {
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <Badge className="bg-blue-600 text-white hover:bg-blue-700 font-mono text-xs">
-                  Sustav „Rodoslovac” • v06.12.2026
+                  Sustav „Rodoslovac” • v07.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
                   Cjeloviti edukacijski priručnik (17 poglavlja + FAQ)
@@ -1276,14 +1275,14 @@ export function ManualContent() {
           </div>
           <Link href="/changelog" className="shrink-0 print:hidden">
             <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800 text-white">
-              Pregledaj Changelog (v06.12.2026)
+              Pregledaj Changelog (v07.12.2026)
             </Button>
           </Link>
         </CardContent>
       </Card>
 
       <footer className="pt-6 border-t border-border flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-muted-foreground">
-        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v06.12.2026</p>
+        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v07.12.2026</p>
         <div className="flex gap-5 font-medium text-blue-600">
           <span className="flex items-center gap-1">
             <Check className="h-3.5 w-3.5" /> Centralizirana baza /var/data/prv_data/db/

@@ -12,11 +12,31 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v07.12.2026",
+    dateLabel: "07/12/2026",
+    title: "Sveobuhvatna nadogradnja modula Izvješća (Faze 1–3: potpuna pokrivenost, trendovi, Excel, AI sažetak i slanje tijelima)",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Sigurnost, točnost obračuna i ispravak grešaka u modulu Izvješća (lib/report-auth-server.ts, app/api/reports/period-summary/route.ts, app/api/reports/pdf/route.ts): uvedena je stroga poslužiteljska autorizacija po prijavljenoj sesiji i pravu pristupa „reports” na svim API rutama izvješća uz upis u dnevnik rada pri prikvačivanju PDF-a; odvojeno je praćenje 1. opomene i 2. ljudskog podsjetnika za članarinu sa stopom konverzije i naplativosti, dodana je paginacija Gmail API-ja s ispravljenom gornjom granicom datuma, proračun prisutnosti (članovi i gosti) na sjednicama i predavanjima, dvojni prikaz zaprimljenih i zatvorenih istraživačkih upita s prosječnim vremenom rješavanja te ispravljen format datuma u reaktivacijama na DD/MM/YYYY."
+      },
+      {
+        type: "novo",
+        text: "Potpuna pokrivenost svih modula sustava HRD-CMS (app/api/reports/period-summary/route.ts, lib/report-pdf.ts, components/reports-content.tsx): izvješća sada uključuju kompletan lijevak kampanje donacija (spoj tablica leads, sent_registry i opt_out_registry — pozivi, AI podsjetnici, bounce, odjave, potvrde, zahvale i cilj kampanje), detaljne tablice Projekata, Knjižnice (sa skeniranjem, digitalizacijom i autorskim pravima) i Glasovanja (votes + polls), novi odjeljak Arhiv kontaktiranja članova i Obavijesti tijelima društva, te odjeljak Tijela društva, mandati pred istekom (60 dana) i higijena baze (Ne kontaktirati, Adresar, Linkovi i revizija Smeća)."
+      },
+      {
+        type: "novo",
+        text: "Predlošci, birač sekcija, usporedba razdoblja, grafikoni, Excel (.xlsx), AI sažetak i slanje tijelima (lib/report-config.ts, components/reports-charts.tsx, lib/report-excel.ts, app/api/reports/narrative/route.ts, app/api/reports/send-board/route.ts, components/report-send-board-dialog.tsx): dodani su 1-klik predlošci (Za Skupštinu, Financije i donacije, Upravni odbor, Istraživanja i matica), pojedinačni birač sekcija, usporedba s prethodnim ili lanjskim razdobljem uz dinamičke Recharts mjesečne grafikone, višelisti Excel (.xlsx) izvoz, gumb za generiranje AI uvodnog sažetka za zapisnik i izravno slanje PDF izvješća tijelima društva putem službenog HRD e-mail predloška (s testnim [TEST] načinom)."
+      }
+    ]
+  },
+  {
     version: "v06.12.2026",
     dateLabel: "06/12/2026",
     title: "Sveobuhvatna nadogradnja sustava donacija, AI batchinga, isporučivosti i novog vizualnog upravljanja",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",

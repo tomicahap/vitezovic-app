@@ -5,6 +5,11 @@ import {
   PDF_REGULAR_FONT,
   type EmbeddedPdfFontData,
 } from "./pdf-font-data"
+import {
+  DEFAULT_REPORT_SECTIONS,
+  isSectionEnabled,
+  type ReportSectionKey,
+} from "./report-config"
 
 /**
  * Generates an official A4 Landscape PDF document (297mm x 210mm = 841.89pt x 595.28pt)
@@ -331,13 +336,27 @@ export interface ReportPdfInput {
   generatedByRole: string
   reportType?: "detailed" | "summary"
   reportData: any
+  selectedSections?: ReportSectionKey[]
+  narrativeText?: string
+  templateLabel?: string
 }
 
 export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
-  const { startDate, endDate, generatedBy, generatedByRole, reportType = "detailed", reportData } = input
+  const {
+    startDate,
+    endDate,
+    generatedBy,
+    generatedByRole,
+    reportType = "detailed",
+    reportData,
+    selectedSections = DEFAULT_REPORT_SECTIONS,
+    narrativeText,
+    templateLabel,
+  } = input
   const isSummary = reportType === "summary"
   const s = reportData?.summary || {}
   const d = reportData?.details || {}
+  const showSec = (key: ReportSectionKey) => isSectionEnabled(selectedSections, key)
 
   const pages: string[][] = []
   let currentCommands: string[] = []
@@ -581,7 +600,9 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
     COLORS.gold
   )
   drawText(
-    `Izvještajno razdoblje: ${formatDateDMY(startDate)} — ${formatDateDMY(endDate)}`,
+    `Izvještajno razdoblje: ${formatDateDMY(startDate)} — ${formatDateDMY(endDate)}${
+      templateLabel ? `  •  ${templateLabel}` : ""
+    }`,
     MARGIN_L + 14,
     cursorY + 41,
     8,
@@ -610,6 +631,24 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
 
   cursorY += 56
 
+  // ─── UVODNI SAŽETAK ZA ZAPISNIK (AKO JE UKLJUČEN) ─────────────────────────
+  const cleanNarrative = String(narrativeText || "").trim()
+  if (showSec("narrative") && cleanNarrative) {
+    drawSectionHeader("UVODNI SAŽETAK ZA ZAPISNIK I SKUPŠTINU")
+    const paras = cleanNarrative.split(/\n+/).map((p) => p.trim()).filter(Boolean)
+    for (const para of paras) {
+      const lines = wrapText(para, CONTENT_W - 18, 8.2, false)
+      const boxH = lines.length * 11 + 8
+      ensureSpace(boxH + 4)
+      drawRect(MARGIN_L, cursorY, CONTENT_W, boxH, COLORS.amber50, COLORS.slate200, 0.5)
+      drawRect(MARGIN_L, cursorY, 3, boxH, COLORS.gold)
+      for (let li = 0; li < lines.length; li++) {
+        drawText(lines[li], MARGIN_L + 9, cursorY + 12 + li * 11, 8.2, false, COLORS.slate900)
+      }
+      cursorY += boxH + 4
+    }
+  }
+
   // ─── I. SAŽETAK KLJUČNIH POKAZATELJA (6 Kartica u 1 redu) ─────────────────
   drawSectionHeader(
     "I. SAŽETAK KLJUČNIH POKAZATELJA I STATISTIKA",
@@ -630,7 +669,7 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
     {
       label: "ČLANARINE",
       value: `${Number(s.paymentsTotalAmount || 0).toFixed(2)} €`,
-      sub: `${s.paymentsCount ?? 0} upl. (${s.uniquePayingMembersCount ?? 0} član.)`,
+      sub: `${s.paymentsCount ?? 0} upl. | Napl: ${s.collectionRatePct ?? 0}%`,
       color: COLORS.emerald700,
     },
     {
@@ -646,14 +685,14 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
       color: COLORS.emerald700,
     },
     {
-      label: "E-POŠTA (PRIM/POSL)",
+      label: "E-POŠTA / OPOMENE",
       value: `${s.receivedEmailsCount ?? 0} / ${s.sentEmailsCount ?? 0}`,
-      sub: `Opomene: ${s.paymentRemindersSent ?? 0}`,
+      sub: `Podsjetnici: ${s.firstPaymentRemindersSent ?? 0} (1.) + ${s.secondPaymentRemindersSent ?? 0} (2.)`,
       color: COLORS.navy,
     },
     {
-      label: "DOGAĐANJA",
-      value: `${(s.meetingsCount ?? 0) + (s.lecturesCount ?? 0)}`,
+      label: "DOGAĐANJA / SUDIONICI",
+      value: `${(s.meetingsCount ?? 0) + (s.lecturesCount ?? 0)} (${s.eventsTotalAttendees ?? 0})`,
       sub: `${s.meetingsCount ?? 0} sjed. / ${s.lecturesCount ?? 0} pred.`,
       color: COLORS.navy,
     },
@@ -665,142 +704,230 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
     drawRect(kx, cursorY, kpiWidth, kpiHeight, COLORS.slate50, COLORS.slate200, 0.6)
     drawRect(kx, cursorY, kpiWidth, 2.5, item.color)
     drawText(item.label, kx + 6, cursorY + 12, 6.5, true, COLORS.slate500)
-    drawText(item.value, kx + 6, cursorY + 25.5, 11, true, item.color)
-    drawText(item.sub, kx + 6, cursorY + 36.5, 6.3, false, COLORS.slate500)
+    drawText(item.value, kx + 6, cursorY + 25.5, 10.5, true, item.color)
+    drawText(item.sub, kx + 6, cursorY + 36.5, 6.2, false, COLORS.slate500)
   }
   cursorY += kpiHeight + 8
+
+  if (showSec("trends") && d.comparison?.metrics) {
+    const cmp = d.comparison
+    const cm = cmp.metrics
+    const fmtDelta = (item: any, suffix = "") => {
+      if (!item) return "—"
+      const sign = item.delta > 0 ? "+" : ""
+      return `${sign}${item.delta}${suffix} (${sign}${item.deltaPct}%)`
+    }
+    drawSectionHeader(
+      "I-B. TRENDOVI I USPOREDBA S PRETHODNIM RAZDOBLJEM",
+      `Usporedno razdoblje: ${formatDateDMY(cmp.prevStartDate)} — ${formatDateDMY(cmp.prevEndDate)}`
+    )
+    drawTable(
+      [
+        { header: "Pokazatelj", width: 250, align: "left", bold: true },
+        { header: "Promatrano razdoblje", width: 170, align: "right", bold: true, color: COLORS.navy },
+        { header: "Usporedno razdoblje", width: 170, align: "right", color: COLORS.slate700 },
+        { header: "Promjena / Trend", width: CONTENT_W - 590, align: "right", bold: true, color: COLORS.emerald700 },
+      ],
+      [
+        ["Uplaćene članarine (EUR)", `${Number(cm.paymentsTotalAmount?.current || 0).toFixed(2)} €`, `${Number(cm.paymentsTotalAmount?.previous || 0).toFixed(2)} €`, fmtDelta(cm.paymentsTotalAmount, " €")],
+        ["Primljene donacije (EUR)", `${Number(cm.donationsTotalAmount?.current || 0).toFixed(2)} €`, `${Number(cm.donationsTotalAmount?.previous || 0).toFixed(2)} €`, fmtDelta(cm.donationsTotalAmount, " €")],
+        ["Novoupisani članovi", `${cm.newMembersCount?.current ?? 0}`, `${cm.newMembersCount?.previous ?? 0}`, fmtDelta(cm.newMembersCount)],
+        ["Održane sjednice i predavanja", `${(cm.meetingsCount?.current ?? 0) + (cm.lecturesCount?.current ?? 0)}`, `${(cm.meetingsCount?.previous ?? 0) + (cm.lecturesCount?.previous ?? 0)}`, `${(cm.meetingsCount?.delta ?? 0) + (cm.lecturesCount?.delta ?? 0) >= 0 ? "+" : ""}${(cm.meetingsCount?.delta ?? 0) + (cm.lecturesCount?.delta ?? 0)}`],
+        ["Zaprimljeni istraživački upiti", `${cm.inquiriesReceivedCount?.current ?? 0}`, `${cm.inquiriesReceivedCount?.previous ?? 0}`, fmtDelta(cm.inquiriesReceivedCount)],
+        ["Zatvoreni istraživački predmeti", `${cm.inquiriesClosedCount?.current ?? 0}`, `${cm.inquiriesClosedCount?.previous ?? 0}`, fmtDelta(cm.inquiriesClosedCount)],
+      ],
+      { fontSize: 7.4 }
+    )
+  }
 
   const reactivatedMembers = Array.isArray(d.reactivatedMembers) ? d.reactivatedMembers : []
 
   if (isSummary) {
     // ─── SUMARNI IZVJEŠTAJ: SAŽETE TABLICE ──────────────────────────────────
-    drawSectionHeader(
-      "II. SAŽETAK ČLANSTVA I PONOVNIH AKTIVACIJA",
-      `Ukupno evidentirano članova: ${s.totalMembers ?? 0}`
-    )
-    drawTable(
-      [
-        { header: "Kategorija članstva", width: 280, align: "left", bold: true },
-        { header: "Opis pokazatelja", width: 360, align: "left", color: COLORS.slate700 },
-        { header: "Broj", width: CONTENT_W - 640, align: "right", bold: true, color: COLORS.navy },
-      ],
-      [
-        ["Aktivni članovi (podmireno / počasni / oslobođeni)", "Važeće članstvo s urednom evidencijom na dan izvješća", `${s.activeMembers ?? 0}`],
-        ["Članovi s dugom članarine", "Aktivno članstvo s isteklom članarinom (unutar roka tolerancije)", `${s.overdueMembers ?? 0}`],
-        ["Ispisani / neaktivni članovi (bez preminulih)", "Neaktivno članstvo zbog duljeg neplaćanja ili ispisa", `${s.inactiveExpelledMembers ?? 0}`],
-        ["Preminuli / Počasni članovi", "Evidencija preminulih i počasnih članova Društva", `${s.deceasedMembers ?? 0} / ${s.honoraryMembers ?? 0}`],
-        ["Novoupisani članovi u razdoblju", "Članovi s datumom učlanjenja unutar izvještajnog razdoblja", `${s.newMembersCount ?? 0}`],
-        [
-          "Ponovno aktivirani članovi (ukupno)",
-          `Bili ispisani/neaktivni: ${s.reactivatedFromInactiveCount ?? 0}  •  Bili s dugom članarine: ${s.reactivatedFromOverdueCount ?? 0}`,
-          `${s.reactivatedMembersCount ?? 0}`,
-        ],
-      ]
-    )
-
-    if (reactivatedMembers.length > 0 && reactivatedMembers.length <= 20) {
+    if (showSec("membership")) {
+      drawSectionHeader(
+        "II. SAŽETAK ČLANSTVA I PONOVNIH AKTIVACIJA",
+        `Ukupno evidentirano članova: ${s.totalMembers ?? 0}`
+      )
       drawTable(
         [
-          { header: "R.br.", width: 32, align: "left", color: COLORS.slate500 },
-          { header: "Ponovno aktivirani član", width: 200, align: "left", bold: true },
-          { header: "Prethodni status", width: 175, align: "left", color: COLORS.slate700 },
-          { header: "Datum reaktivacije", width: 95, align: "left" },
-          { header: "Način i iznos", width: CONTENT_W - 502, align: "right", color: COLORS.emerald700, bold: true },
+          { header: "Kategorija članstva", width: 280, align: "left", bold: true },
+          { header: "Opis pokazatelja", width: 360, align: "left", color: COLORS.slate700 },
+          { header: "Broj", width: CONTENT_W - 640, align: "right", bold: true, color: COLORS.navy },
         ],
-        reactivatedMembers.map((r: any, idx: number) => [
-          `${idx + 1}.`,
-          r.name || "—",
-          r.previousStatus || "Neaktivan",
-          formatDateDMY(r.reactivatedAt),
-          r.method === "uplata" ? `Uplata (${Number(r.paymentAmount || 0).toFixed(2)} €)` : "Ručna reaktivacija",
-        ]),
-        { fontSize: 7.2 }
+        [
+          ["Aktivni članovi (podmireno / počasni / oslobođeni)", "Važeće članstvo s urednom evidencijom na dan izvješća", `${s.activeMembers ?? 0}`],
+          ["Članovi s dugom članarine", "Aktivno članstvo s isteklom članarinom (unutar roka tolerancije)", `${s.overdueMembers ?? 0}`],
+          ["Ispisani / neaktivni članovi (bez preminulih)", "Neaktivno članstvo zbog duljeg neplaćanja ili ispisa", `${s.inactiveExpelledMembers ?? 0}`],
+          ["Preminuli / Počasni članovi", "Evidencija preminulih i počasnih članova Društva", `${s.deceasedMembers ?? 0} / ${s.honoraryMembers ?? 0}`],
+          ["Novoupisani članovi u razdoblju", "Članovi s datumom učlanjenja unutar izvještajnog razdoblja", `${s.newMembersCount ?? 0}`],
+          [
+            "Ponovno aktivirani članovi (ukupno)",
+            `Bili ispisani/neaktivni: ${s.reactivatedFromInactiveCount ?? 0}  •  Bili s dugom članarine: ${s.reactivatedFromOverdueCount ?? 0}`,
+            `${s.reactivatedMembersCount ?? 0}`,
+          ],
+        ]
+      )
+
+      if (reactivatedMembers.length > 0 && reactivatedMembers.length <= 20) {
+        drawTable(
+          [
+            { header: "R.br.", width: 32, align: "left", color: COLORS.slate500 },
+            { header: "Ponovno aktivirani član", width: 200, align: "left", bold: true },
+            { header: "Prethodni status", width: 175, align: "left", color: COLORS.slate700 },
+            { header: "Datum reaktivacije", width: 95, align: "left" },
+            { header: "Način i iznos", width: CONTENT_W - 502, align: "right", color: COLORS.emerald700, bold: true },
+          ],
+          reactivatedMembers.map((r: any, idx: number) => [
+            `${idx + 1}.`,
+            r.name || "—",
+            r.previousStatus || "Neaktivan",
+            formatDateDMY(r.reactivatedAt),
+            r.method === "uplata" ? `Uplata (${Number(r.paymentAmount || 0).toFixed(2)} €)` : "Ručna reaktivacija",
+          ]),
+          { fontSize: 7.2 }
+        )
+      }
+    }
+
+    if (showSec("finances") || showSec("donations")) {
+      const pr = d.paymentReminders || {}
+      const dc = d.donationsCampaign || {}
+      drawSectionHeader(
+        "III. FINANCIJSKI SAŽETAK, PODSJETNICI I KAMPANJA DONACIJA",
+        `Ukupno prihodi: ${Number(s.totalRevenue || 0).toFixed(2)} €`
+      )
+      drawTable(
+        [
+          { header: "Vrsta prihoda / pokazatelj", width: 250, align: "left", bold: true },
+          { header: "Broj transakcija / opis učinka", width: 380, align: "left", color: COLORS.slate700 },
+          { header: "Iznos / Vrijednost", width: CONTENT_W - 630, align: "right", bold: true, color: COLORS.emerald700 },
+        ],
+        [
+          ...(showSec("finances")
+            ? [
+                [
+                  "Uplate članarina",
+                  `${s.paymentsCount ?? 0} uplata (${s.uniquePayingMembersCount ?? 0} članova) • Stopa naplativosti: ${s.collectionRatePct ?? 0}%`,
+                  `${Number(s.paymentsTotalAmount || 0).toFixed(2)} €`,
+                ],
+                [
+                  "Podsjetnici za članarinu (1. i 2. faza)",
+                  `1. opomena: ${pr.firstRemindersInPeriod ?? 0}  •  2. ljudski podsjetnik: ${pr.secondRemindersInPeriod ?? 0}  •  Naknadno uplatilo: ${pr.convertedAfterReminderCount ?? 0} (${pr.conversionRatePct ?? 0}%)`,
+                  `${pr.totalRemindersInPeriod ?? s.paymentRemindersSent ?? 0}`,
+                ],
+              ]
+            : []),
+          ...(showSec("donations")
+            ? [
+                [
+                  "Donacije članova Društva",
+                  `${s.memberDonationsCount ?? 0} donacija povezanih s članovima Društva`,
+                  `${Number(s.memberDonationsTotalAmount || 0).toFixed(2)} €`,
+                ],
+                [
+                  "Donacije vanjskih osoba i tvrtki",
+                  `${s.externalDonationsCount ?? 0} donacija tvrtki, obrta i građana`,
+                  `${Number(s.externalDonationsTotalAmount || 0).toFixed(2)} €`,
+                ],
+                [
+                  "Lijevak kampanje donacija i potvrde",
+                  `Pozivi: ${dc.initialEmailsSentInPeriod ?? 0}  •  AI podsjetnici: ${dc.followUpEmailsSentInPeriod ?? 0}  •  Bounce: ${dc.bouncedInPeriod ?? 0}  •  Potvrde izdane: ${dc.receiptsIssuedCount ?? 0}  •  Cilj ukupno: ${dc.targetProgressPct ?? 0}%`,
+                  `${dc.conversionRatePct ?? 0}% konv.`,
+                ],
+              ]
+            : []),
+        ],
+        {
+          footerRow: {
+            label: "UKUPNO OSTVARENI PRIHODI U RAZDOBLJU (ČLANARINE + DONACIJE):",
+            value: `${Number(s.totalRevenue || 0).toFixed(2)} €`,
+          },
+        }
       )
     }
 
-    drawSectionHeader(
-      "III. FINANCIJSKI SAŽETAK RAZDOBLJA",
-      `Ukupno prihodi: ${Number(s.totalRevenue || 0).toFixed(2)} €`
-    )
-    drawTable(
-      [
-        { header: "Vrsta prihoda", width: 250, align: "left", bold: true },
-        { header: "Broj transakcija / obveznika", width: 380, align: "left", color: COLORS.slate700 },
-        { header: "Ukupan iznos (EUR)", width: CONTENT_W - 630, align: "right", bold: true, color: COLORS.emerald700 },
-      ],
-      [
-        [
-          "Uplate članarina",
-          `${s.paymentsCount ?? 0} evidentiranih uplata (${s.uniquePayingMembersCount ?? 0} jedinstvenih članova)`,
-          `${Number(s.paymentsTotalAmount || 0).toFixed(2)} €`,
-        ],
-        [
-          "Donacije članova Društva",
-          `${s.memberDonationsCount ?? 0} donacija povezanih s članovima Društva`,
-          `${Number(s.memberDonationsTotalAmount || 0).toFixed(2)} €`,
-        ],
-        [
-          "Donacije vanjskih osoba i tvrtki",
-          `${s.externalDonationsCount ?? 0} donacija tvrtki, obrta i građana`,
-          `${Number(s.externalDonationsTotalAmount || 0).toFixed(2)} €`,
-        ],
-      ],
-      {
-        footerRow: {
-          label: "UKUPNO OSTVARENI PRIHODI U RAZDOBLJU (ČLANARINE + DONACIJE):",
-          value: `${Number(s.totalRevenue || 0).toFixed(2)} €`,
-        },
-      }
-    )
-
     drawSectionHeader("IV. SAŽETAK AKTIVNOSTI DRUŠTVA, KOMUNIKACIJE I SUSTAVA")
+    const summaryActRows: string[][] = []
+    if (showSec("events")) {
+      summaryActRows.push([
+        "Sjednice, predavanja i prisutnost",
+        `Sjednice: ${s.meetingsCount ?? 0} (${s.meetingsTotalAttendees ?? 0} pris.)  •  Predavanja: ${s.lecturesCount ?? 0} (${s.lecturesTotalAttendees ?? 0} pris.)`,
+        `${(s.meetingsCount ?? 0) + (s.lecturesCount ?? 0)} (${s.eventsTotalAttendees ?? 0} sud.)`,
+      ])
+    }
+    if (showSec("research")) {
+      summaryActRows.push([
+        "Rodoslovna istraživanja (Upiti)",
+        `Zaprimljeno: ${s.inquiriesCount ?? 0}  •  Zatvoreno u razdoblju: ${s.inquiriesClosedInPeriodCount ?? 0}  •  Prosj. trajanje: ${s.avgResolutionDays !== null && s.avgResolutionDays !== undefined ? `${s.avgResolutionDays} d.` : "—"}`,
+        `${s.inquiriesCount ?? 0} / ${s.inquiriesClosedInPeriodCount ?? 0}`,
+      ])
+      summaryActRows.push([
+        "Anketa zadovoljstva korisnika (istraživanja)",
+        `Poslano: ${s.feedbackSentCount ?? 0}  •  Ispunjeno: ${s.feedbackSubmittedCount ?? 0} (${s.feedbackResponseRatePct ?? 0}%)  •  Prosjek: ${s.feedbackSubmittedCount ? `${Number(s.feedbackOverallAverage || 0).toFixed(2)}/5` : "—"}`,
+        `${s.feedbackSubmittedCount ?? 0}/${s.feedbackSentCount ?? 0}`,
+      ])
+    }
+    if (showSec("projects_library_polls")) {
+      const ls = d.libraryStats || {}
+      summaryActRows.push([
+        "Projekti, knjižnica (digitalizacija) i glasovanja",
+        `Projekti: ${s.activeProjectsCount ?? 0}/${s.projectsCount ?? 0}  •  Nove knjige/časopisi: ${s.newBooksCount ?? 0}/${s.newJournalsCount ?? 0}  •  Digitalizirano ukupno: ${ls.digitizedBooksCount ?? 0}/${ls.totalBooks ?? 0}  •  Glasovanja: ${s.votesCount ?? 0}`,
+        `${(s.newBooksCount ?? 0) + (s.newJournalsCount ?? 0) + (s.votesCount ?? 0)}`,
+      ])
+    }
+    if (showSec("archive_board")) {
+      summaryActRows.push([
+        "Arhiv kontaktiranja i obavijesti tijelima",
+        `Kontaktirano članova u razdoblju: ${s.archiveContactedInPeriodCount ?? 0}  •  Obavijesti tijelima društva: ${s.boardAnnouncementsCount ?? 0}`,
+        `${(s.archiveContactedInPeriodCount ?? 0) + (s.boardAnnouncementsCount ?? 0)}`,
+      ])
+    }
+    if (showSec("governance_hygiene")) {
+      summaryActRows.push([
+        "Tijela društva, mandati i higijena baze",
+        `Aktivni članovi tijela: ${s.activeBoardMembersCount ?? 0}  •  Mandati pred istekom: ${s.expiringMandatesCount ?? 0}  •  Ne kontaktirati: ${s.doNotContactCount ?? 0}  •  Smeće: ${s.trashedInPeriodCount ?? 0}`,
+        `${s.activeBoardMembersCount ?? 0}`,
+      ])
+    }
+    if (showSec("communication_logs")) {
+      summaryActRows.push([
+        "E-mail komunikacija, nadogradnje i dnevnik",
+        `Primljeno: ${s.receivedEmailsCount ?? 0}  •  Poslano: ${s.sentEmailsCount ?? 0}  •  Logovi: ${d.totalLogsCount ?? 0}  •  Verzije sustava: ${s.appVersionsCount ?? 0}`,
+        `${d.totalLogsCount ?? 0}`,
+      ])
+    }
     drawTable(
       [
-        { header: "Područje rada", width: 250, align: "left", bold: true },
-        { header: "Ključni pokazatelji u razdoblju", width: 380, align: "left", color: COLORS.slate700 },
-        { header: "Ukupno", width: CONTENT_W - 630, align: "right", bold: true, color: COLORS.navy },
+        { header: "Područje rada", width: 245, align: "left", bold: true },
+        { header: "Ključni pokazatelji u razdoblju", width: 395, align: "left", color: COLORS.slate700 },
+        { header: "Ukupno", width: CONTENT_W - 640, align: "right", bold: true, color: COLORS.navy },
       ],
-      [
-        ["Sjednice i predavanja", `Sjednice: ${s.meetingsCount ?? 0}  •  Predavanja i druženja: ${s.lecturesCount ?? 0}`, `${(s.meetingsCount ?? 0) + (s.lecturesCount ?? 0)}`],
-        [
-          "Rodoslovna istraživanja (Upiti)",
-          `Zaprimljeno: ${s.inquiriesCount ?? 0}  •  Proslijeđeno istraživačima: ${s.forwardedInquiriesCount ?? 0}  •  U postupku: ${s.inProgressInquiriesCount ?? 0}  •  Završeno: ${s.completedInquiriesCount ?? 0}`,
-          `${s.inquiriesCount ?? 0}`,
-        ],
-        [
-          "Anketa zadovoljstva korisnika (istraživanja)",
-          `Poslano: ${s.feedbackSentCount ?? 0}  •  Ispunjeno: ${s.feedbackSubmittedCount ?? 0} (${s.feedbackResponseRatePct ?? 0}%)  •  Prosjek: ${s.feedbackSubmittedCount ? `${Number(s.feedbackOverallAverage || 0).toFixed(2)}/5` : "—"}  •  Fin. podrška Da: ${s.feedbackFinancialSupportYesCount ?? 0}`,
-          `${s.feedbackSubmittedCount ?? 0}/${s.feedbackSentCount ?? 0}`,
-        ],
-        ["Projekti, knjižnica i e-glasovanja", `Aktivni projekti: ${s.activeProjectsCount ?? 0}/${s.projectsCount ?? 0}  •  Knjige/Časopisi: ${s.newBooksCount ?? 0}/${s.newJournalsCount ?? 0}  •  Glasovanja: ${s.votesCount ?? 0}`, `${(s.newBooksCount ?? 0) + (s.newJournalsCount ?? 0) + (s.votesCount ?? 0)}`],
-        ["E-mail komunikacija i obavijesti", `Primljeno: ${s.receivedEmailsCount ?? 0}  •  Poslano: ${s.sentEmailsCount ?? 0}  •  Opomene za članarinu: ${s.paymentRemindersSent ?? 0}`, `${s.sentEmailsCount ?? 0}`],
-        ["Dopune podataka, rođendani i pozivnice", `Zamolbe za dopunu: ${s.dataRequestsSentCount ?? 0}  •  Predane forme: ${s.submittedMemberFormsCount ?? 0}  •  Rođendani/Pozivnice: ${s.birthdayEmailsSentCount ?? 0}/${s.invitationsSentCount ?? 0}`, `${s.submittedMemberFormsCount ?? 0}`],
-        ["Dnevnik rada i nadogradnje sustava", `Evidentiranih operacija: ${d.totalLogsCount ?? 0}  •  Novih izdanja sustava: ${s.appVersionsCount ?? 0}`, `${d.totalLogsCount ?? 0}`],
-      ]
+      summaryActRows
     )
 
     const summaryByResearcher = Array.isArray(d.inquiriesByResearcher) ? d.inquiriesByResearcher : []
-    if (summaryByResearcher.length > 0) {
+    if (showSec("research") && summaryByResearcher.length > 0) {
       drawSectionHeader(
-        `IV-B. RASPODJELA PROSLIJEĐENIH UPITA PO ISTRAŽIVAČIMA (${summaryByResearcher.length})`,
-        `Proslijeđeno ukupno: ${s.forwardedInquiriesCount ?? 0} | U postupku: ${s.inProgressInquiriesCount ?? 0} | Završeno: ${s.completedInquiriesCount ?? 0}`
+        `IV-B. RASPODJELA UPITA PO ISTRAŽIVAČIMA (${summaryByResearcher.length})`,
+        `Proslijeđeno: ${s.forwardedInquiriesCount ?? 0} | U postupku: ${s.inProgressInquiriesCount ?? 0} | Zatvoreno u razdoblju: ${s.inquiriesClosedInPeriodCount ?? 0}`
       )
       drawTable(
         [
           { header: "R.br.", width: 32, align: "left", color: COLORS.slate500 },
-          { header: "Istraživač", width: 220, align: "left", bold: true },
-          { header: "Proslijeđeno", width: 80, align: "right", bold: true, color: COLORS.navy },
-          { header: "U postupku", width: 80, align: "right", color: COLORS.gold },
-          { header: "Završeno", width: 80, align: "right", color: COLORS.emerald700 },
-          { header: "Dodijeljeni predmeti", width: CONTENT_W - 492, align: "left", color: COLORS.slate700 },
+          { header: "Istraživač", width: 200, align: "left", bold: true },
+          { header: "Proslijeđeno", width: 70, align: "right", bold: true, color: COLORS.navy },
+          { header: "U postupku", width: 70, align: "right", color: COLORS.gold },
+          { header: "Zatvoreno (razd.)", width: 85, align: "right", color: COLORS.emerald700 },
+          { header: "Dodijeljeni predmeti", width: CONTENT_W - 457, align: "left", color: COLORS.slate700 },
         ],
         summaryByResearcher.map((rg: any, idx: number) => [
           `${idx + 1}.`,
           rg.researcherName || "—",
           `${rg.totalAssigned ?? 0}`,
           `${rg.inProgressCount ?? 0}`,
-          `${rg.completedCount ?? 0}`,
-          (rg.inquiries || []).map((iq: any) => `#${iq.id} (${iq.statusLabel})`).join(", "),
+          `${rg.closedInPeriodCount ?? rg.completedCount ?? 0}`,
+          (rg.inquiries || []).map((iq: any) => `#${iq.id} (${iq.statusLabel})`).join(", ") || "Predmeti iz ranijih razdoblja",
         ]),
         { fontSize: 7.2 }
       )
@@ -808,6 +935,7 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
   } else {
   // ─── DETALJNI IZVJEŠTAJ ──────────────────────────────────────────────────
   // ─── II. POPIS NOVIH ČLANOVA ─────────────────────────────────────────────
+  if (showSec("membership")) {
   const newMembers = d.newMembers || []
   drawSectionHeader(
     `II. POPIS NOVIH ČLANOVA U RAZDOBLJU (${newMembers.length})`,
@@ -858,17 +986,20 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
       r.registryNumber || r.membershipNumber || "—",
       r.previousStatus || "Neaktivan",
       formatDateDMY(r.reactivatedAt),
-      r.reason || "—",
+      String(r.reason || "—").replace(/→/g, "->"),
       r.method === "uplata" ? `${Number(r.paymentAmount || 0).toFixed(2)} €` : "Ručno",
     ]),
     { emptyMessage: "U odabranom razdoblju nije bilo ponovno aktiviranih članova iz neaktivnog ili ispisanog statusa." }
   )
+  }
 
-  // ─── III. EVIDENCIJA UPLATA ČLANARINA ────────────────────────────────────
+  // ─── III. EVIDENCIJA UPLATA ČLANARINA I PODSJETNIKA ──────────────────────
+  if (showSec("finances")) {
   const payments = d.payments || []
+  const pr = d.paymentReminders || {}
   drawSectionHeader(
-    `III. EVIDENCIJA UPLATA ČLANARINA (${payments.length})`,
-    `Ukupno članarine: ${Number(s.paymentsTotalAmount || 0).toFixed(2)} € (${s.uniquePayingMembersCount ?? 0} članova)`
+    `III. EVIDENCIJA UPLATA ČLANARINA I PODSJETNIKA (${payments.length})`,
+    `Ukupno: ${Number(s.paymentsTotalAmount || 0).toFixed(2)} € | Naplativost: ${s.collectionRatePct ?? 0}% | 1./2. opomene: ${pr.firstRemindersInPeriod ?? 0}/${pr.secondRemindersInPeriod ?? 0} (konv. ${pr.conversionRatePct ?? 0}%)`
   )
   drawTable(
     [
@@ -890,33 +1021,57 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
     {
       emptyMessage: "U odabranom razdoblju nema evidentiranih uplata članarina.",
       footerRow: {
-        label: "UKUPNO UPLAĆENE ČLANARINE U RAZDOBLJU:",
+        label: `UKUPNO ČLANARINE (Naplativost ${s.collectionRatePct ?? 0}% | 1. opomene: ${pr.firstRemindersInPeriod ?? 0}, 2. ljudski podsj.: ${pr.secondRemindersInPeriod ?? 0}, uplatilo nakon: ${pr.convertedAfterReminderCount ?? 0}):`,
         value: `${Number(s.paymentsTotalAmount || 0).toFixed(2)} €`,
       },
     }
   )
+  }
 
-  // ─── IV. EVIDENCIJA PRIMLJENIH DONACIJA ──────────────────────────────────
+  // ─── IV. EVIDENCIJA PRIMLJENIH DONACIJA I LIJEVAK KAMPANJE ───────────────
+  if (showSec("donations")) {
   const donations = d.donations || []
+  const dc = d.donationsCampaign || {}
   drawSectionHeader(
-    `IV. EVIDENCIJA PRIMLJENIH DONACIJA (${donations.length})`,
-    `Ukupno donacije: ${Number(s.donationsTotalAmount || 0).toFixed(2)} € (Članovi: ${s.memberDonationsCount ?? 0} | Vanjski: ${s.externalDonationsCount ?? 0})`
+    `IV. EVIDENCIJA DONACIJA I LIJEVAK KAMPANJE (${donations.length})`,
+    `Ukupno: ${Number(s.donationsTotalAmount || 0).toFixed(2)} € | Cilj: ${Number(dc.totalCollectedAllTimeEur || 0).toFixed(2)}/${Number(dc.campaignTargetEur || 0).toFixed(0)} € (${dc.targetProgressPct ?? 0}%)`
   )
   drawTable(
     [
-      { header: "R.br.", width: 35, align: "left", color: COLORS.slate500 },
-      { header: "Datum", width: 80, align: "left" },
-      { header: "Donator (Tvrtka / Osoba / Član)", width: 205, align: "left", bold: true },
-      { header: "Grad", width: 90, align: "left", color: COLORS.slate700 },
-      { header: "E-pošta", width: 155, align: "left", color: COLORS.slate700 },
-      { header: "Napomena", width: 105, align: "left", color: COLORS.slate700 },
-      { header: "Iznos (EUR)", width: CONTENT_W - 670, align: "right", bold: true, color: COLORS.emerald700 },
+      { header: "Pozivi", width: 95, align: "center", bold: true },
+      { header: "AI Podsjetnici", width: 100, align: "center" },
+      { header: "Bounce / Odjave", width: 115, align: "center" },
+      { header: "Potvrde (Izd./Čeka)", width: 130, align: "center" },
+      { header: "Zahvale poslane", width: 115, align: "center" },
+      { header: "Konverzija vanjskih", width: CONTENT_W - 555, align: "right", bold: true, color: COLORS.emerald700 },
+    ],
+    [
+      [
+        `${dc.initialEmailsSentInPeriod ?? 0}`,
+        `${dc.followUpEmailsSentInPeriod ?? 0}`,
+        `${dc.bouncedInPeriod ?? 0} / ${dc.optOutsInPeriod ?? 0}`,
+        `${dc.receiptsIssuedCount ?? 0} / ${dc.receiptsPendingCount ?? 0}`,
+        `${dc.thankYouSentInPeriod ?? 0}`,
+        `${dc.conversionRatePct ?? 0}%`,
+      ],
+    ],
+    { fontSize: 7.4 }
+  )
+  drawTable(
+    [
+      { header: "R.br.", width: 30, align: "left", color: COLORS.slate500 },
+      { header: "Datum", width: 72, align: "left" },
+      { header: "Donator (Tvrtka / Osoba / Član)", width: 190, align: "left", bold: true },
+      { header: "Način / Potvrda", width: 115, align: "left", color: COLORS.slate700 },
+      { header: "E-pošta", width: 145, align: "left", color: COLORS.slate700 },
+      { header: "Napomena", width: 120, align: "left", color: COLORS.slate700 },
+      { header: "Iznos (EUR)", width: CONTENT_W - 672, align: "right", bold: true, color: COLORS.emerald700 },
     ],
     donations.map((dn: any, idx: number) => [
       `${idx + 1}.`,
       formatDateDMY(dn.donated_at),
-      `${dn.name || "—"}${dn.isMemberDonor ? " (Član Društva)" : ""}`,
-      dn.city || "—",
+      `${dn.name || "—"}${dn.isMemberDonor ? " (Član)" : ""}`,
+      `${dn.payment_method || "Transakcijski"}${dn.receipt_issued ? " • Potvrda OK" : ""}`,
       dn.email || "—",
       dn.donation_note || "Donacija za rad društva",
       `${Number(dn.donated_amount || 0).toFixed(2)} €`,
@@ -929,18 +1084,24 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
       },
     }
   )
+  }
 
-  // ─── V. ODRŽANE SJEDNICE ──────────────────────────────────────────────────
+  // ─── V. ODRŽANE SJEDNICE I VI. PREDAVANJA (S PRISUTNOŠĆU) ────────────────
+  if (showSec("events")) {
   const meetings = d.meetings || []
-  drawSectionHeader(`V. ODRŽANE SJEDNICE (${meetings.length})`)
+  drawSectionHeader(
+    `V. ODRŽANE SJEDNICE (${meetings.length})`,
+    `Ukupno prisutnih: ${s.meetingsTotalAttendees ?? 0} (prosjek: ${s.meetingsAvgAttendees ?? 0})`
+  )
   drawTable(
     [
-      { header: "R.br.", width: 35, align: "left", color: COLORS.slate500 },
-      { header: "Datum i vrijeme", width: 110, align: "left" },
-      { header: "Naziv sjednice", width: 270, align: "left", bold: true },
-      { header: "Vrsta sjednice", width: 120, align: "left", color: COLORS.slate700 },
-      { header: "Lokacija", width: 145, align: "left", color: COLORS.slate700 },
-      { header: "Status", width: CONTENT_W - 680, align: "right", bold: true },
+      { header: "R.br.", width: 32, align: "left", color: COLORS.slate500 },
+      { header: "Datum i vrijeme", width: 105, align: "left" },
+      { header: "Naziv sjednice", width: 235, align: "left", bold: true },
+      { header: "Vrsta sjednice", width: 110, align: "left", color: COLORS.slate700 },
+      { header: "Lokacija", width: 120, align: "left", color: COLORS.slate700 },
+      { header: "Prisutni (Čl.+Gosti)", width: 95, align: "center", bold: true, color: COLORS.navy },
+      { header: "Status", width: CONTENT_W - 697, align: "right", bold: true },
     ],
     meetings.map((m: any, idx: number) => [
       `${idx + 1}.`,
@@ -948,22 +1109,26 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
       m.title || "—",
       m.type || "Redovna sjednica",
       m.location || "Sjedište društva",
+      `${m.totalAttendeesCount ?? 0} (${m.memberAttendeesCount ?? 0}+${m.externalAttendeesCount ?? 0})`,
       m.status || "održano",
     ]),
     { emptyMessage: "U odabranom razdoblju nije bilo održanih sjednica." }
   )
 
-  // ─── VI. ODRŽANA PREDAVANJA I DRUŽENJA ───────────────────────────────────
   const lectures = d.lectures || []
-  drawSectionHeader(`VI. ODRŽANA PREDAVANJA I DRUŽENJA (${lectures.length})`)
+  drawSectionHeader(
+    `VI. ODRŽANA PREDAVANJA I DRUŽENJA (${lectures.length})`,
+    `Ukupno prisutnih: ${s.lecturesTotalAttendees ?? 0} (prosjek: ${s.lecturesAvgAttendees ?? 0})`
+  )
   drawTable(
     [
-      { header: "R.br.", width: 35, align: "left", color: COLORS.slate500 },
-      { header: "Datum i vrijeme", width: 110, align: "left" },
-      { header: "Naslov predavanja / događanja", width: 250, align: "left", bold: true },
-      { header: "Predavač / Voditelj", width: 145, align: "left", color: COLORS.slate700 },
-      { header: "Lokacija / Grad", width: 140, align: "left", color: COLORS.slate700 },
-      { header: "Status", width: CONTENT_W - 680, align: "right", bold: true },
+      { header: "R.br.", width: 32, align: "left", color: COLORS.slate500 },
+      { header: "Datum i vrijeme", width: 105, align: "left" },
+      { header: "Naslov predavanja / događanja", width: 220, align: "left", bold: true },
+      { header: "Predavač / Voditelj", width: 130, align: "left", color: COLORS.slate700 },
+      { header: "Lokacija / Grad", width: 115, align: "left", color: COLORS.slate700 },
+      { header: "Prisutni (Čl.+Gosti)", width: 95, align: "center", bold: true, color: COLORS.navy },
+      { header: "Status", width: CONTENT_W - 697, align: "right", bold: true },
     ],
     lectures.map((l: any, idx: number) => [
       `${idx + 1}.`,
@@ -971,16 +1136,19 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
       l.title || "—",
       l.host || "—",
       l.location || l.city || "Sjedište društva",
+      `${l.totalAttendeesCount ?? 0} (${l.memberAttendeesCount ?? 0}+${l.externalAttendeesCount ?? 0})`,
       l.status || "održano",
     ]),
     { emptyMessage: "U odabranom razdoblju nije bilo održanih predavanja." }
   )
+  }
 
   // ─── VII. E-MAIL KOMUNIKACIJA I KORESPONDENCIJA ──────────────────────────
+  if (showSec("communication_logs")) {
   const mailStats = d.mailSendersStats || []
   drawSectionHeader(
     "VII. E-MAIL KOMUNIKACIJA I KORESPONDENCIJA",
-    `Sandučić: ${s.gmailMailbox || "Službeni Gmail"} | Primljeno: ${s.receivedEmailsCount ?? 0} | Poslano: ${s.sentEmailsCount ?? 0} | Opomene: ${s.paymentRemindersSent ?? 0}`
+    `Sandučić: ${s.gmailMailbox || "Službeni Gmail"} | Primljeno: ${s.receivedEmailsCount ?? 0}${s.receivedEmailsTruncated ? "+" : ""} | Poslano: ${s.sentEmailsCount ?? 0}${s.sentEmailsTruncated ? "+" : ""} | Opomene: ${s.paymentRemindersSent ?? 0}`
   )
   if (mailStats.length > 0) {
     drawTable(
@@ -1001,7 +1169,7 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
     )
   } else {
     drawTable([], [], {
-      emptyMessage: `Primljeno e-mailova: ${s.receivedEmailsCount ?? 0} | Poslano e-mailova: ${s.sentEmailsCount ?? 0} | Poslano opomena za članarinu: ${s.paymentRemindersSent ?? 0}`,
+      emptyMessage: `Primljeno e-mailova: ${s.receivedEmailsCount ?? 0} | Poslano e-mailova: ${s.sentEmailsCount ?? 0} | Poslano podsjetnika za članarinu: ${s.paymentRemindersSent ?? 0}`,
     })
   }
 
@@ -1067,8 +1235,10 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
       ])
     )
   }
+  }
 
-  // ─── VIII-B. PRIKUPLJENI PODACI ČLANOVA I POPUNJENOST BAZE ─────────────
+  // ─── IX. PRIKUPLJENI PODACI ČLANOVA I POPUNJENOST BAZE ───────────────────
+  if (showSec("membership")) {
   const submittedForms = Array.isArray(d.submittedMemberForms) ? d.submittedMemberForms : []
   const comp = d.completeness
   if (submittedForms.length > 0 || comp) {
@@ -1106,34 +1276,42 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
       )
     }
   }
+  }
 
-  // ─── IX-B. RODOSLOVNI UPITI, RASPODJELA PO ISTRAŽIVAČIMA I ZADOVOLJSTVO ─
+  // ─── IX-B. RODOSLOVNI UPITI, ZATVORENI PREDMETI, ISTRAŽIVAČI I ANKETA ────
+  if (showSec("research")) {
   const periodInquiriesList = Array.isArray(d.inquiries) ? d.inquiries : []
+  const closedInquiriesList = Array.isArray(d.closedInquiries) ? d.closedInquiries : []
   const byResearcherList = Array.isArray(d.inquiriesByResearcher) ? d.inquiriesByResearcher : []
   const fbStats = d.inquiryFeedback || {}
+  const fbComments = Array.isArray(fbStats.comments) ? fbStats.comments : []
   const avgText = s.feedbackSubmittedCount ? `${Number(s.feedbackOverallAverage || 0).toFixed(2)}/5` : "—"
+  const avgDaysText =
+    s.avgResolutionDays !== null && s.avgResolutionDays !== undefined
+      ? `${s.avgResolutionDays} d.`
+      : "—"
 
   drawSectionHeader(
-    "IX-B. RODOSLOVNI UPITI, ISTRAŽIVAČI I ANKETA ZADOVOLJSTVA KORISNIKA",
-    `Zaprimljeno: ${s.inquiriesCount ?? 0} | Proslijeđeno: ${s.forwardedInquiriesCount ?? 0} | U postupku: ${s.inProgressInquiriesCount ?? 0} | Završeno: ${s.completedInquiriesCount ?? 0} | Ankete: ${s.feedbackSubmittedCount ?? 0}/${s.feedbackSentCount ?? 0} (Prosjek: ${avgText})`
+    "IX-B. RODOSLOVNI UPITI, ZATVORENI PREDMETI I ANKETA ZADOVOLJSTVA",
+    `Zaprimljeno: ${s.inquiriesCount ?? 0} | Zatvoreno u razd.: ${s.inquiriesClosedInPeriodCount ?? 0} | Prosj. trajanje: ${avgDaysText} | Ankete: ${avgText}`
   )
 
   drawTable(
     [
       { header: "R.br.", width: 32, align: "left", color: COLORS.slate500 },
-      { header: "Istraživač", width: 205, align: "left", bold: true },
-      { header: "Proslijeđeno", width: 75, align: "right", bold: true, color: COLORS.navy },
-      { header: "U postupku", width: 75, align: "right", color: COLORS.gold },
-      { header: "Završeno", width: 75, align: "right", color: COLORS.emerald700 },
-      { header: "Dodijeljeni upiti / predmeti", width: CONTENT_W - 462, align: "left", color: COLORS.slate700 },
+      { header: "Istraživač", width: 195, align: "left", bold: true },
+      { header: "Proslijeđeno", width: 70, align: "right", bold: true, color: COLORS.navy },
+      { header: "U postupku", width: 70, align: "right", color: COLORS.gold },
+      { header: "Zatvoreno (razd.)", width: 85, align: "right", color: COLORS.emerald700 },
+      { header: "Dodijeljeni upiti / predmeti", width: CONTENT_W - 452, align: "left", color: COLORS.slate700 },
     ],
     byResearcherList.map((rg: any, idx: number) => [
       `${idx + 1}.`,
       rg.researcherName || "—",
       `${rg.totalAssigned ?? 0}`,
       `${rg.inProgressCount ?? 0}`,
-      `${rg.completedCount ?? 0}`,
-      (rg.inquiries || []).map((iq: any) => `#${iq.id} ${iq.subject} (${iq.statusLabel})`).join(" | "),
+      `${rg.closedInPeriodCount ?? rg.completedCount ?? 0}`,
+      (rg.inquiries || []).map((iq: any) => `#${iq.id} ${iq.subject} (${iq.statusLabel})`).join(" | ") || "Zatvoreno iz ranijih razdoblja",
     ]),
     {
       emptyMessage: "U odabranom razdoblju nije bilo upita proslijeđenih istraživačima.",
@@ -1147,7 +1325,7 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
         { header: "#", width: 30, align: "center", color: COLORS.slate500 },
         { header: "Datum", width: 70, align: "left" },
         { header: "Naručitelj", width: 135, align: "left", bold: true },
-        { header: "Predmet / Tema upita", width: 215, align: "left" },
+        { header: "Predmet / Tema zaprimljenog upita", width: 215, align: "left" },
         { header: "Istraživač", width: 120, align: "left", color: COLORS.slate700 },
         { header: "Status postupka", width: 105, align: "left", bold: true },
         { header: "Anketa zadov.", width: CONTENT_W - 675, align: "right" },
@@ -1173,6 +1351,30 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
     )
   }
 
+  if (closedInquiriesList.length > 0) {
+    drawTable(
+      [
+        { header: "#", width: 32, align: "center", color: COLORS.slate500 },
+        { header: "Zaprimljeno", width: 72, align: "left" },
+        { header: "Zatvoreno", width: 72, align: "left", bold: true, color: COLORS.emerald700 },
+        { header: "Zatvoreni predmet u razdoblju", width: 235, align: "left", bold: true },
+        { header: "Naručitelj", width: 135, align: "left" },
+        { header: "Istraživač", width: 135, align: "left", color: COLORS.slate700 },
+        { header: "Trajanje", width: CONTENT_W - 681, align: "right", bold: true },
+      ],
+      closedInquiriesList.map((ci: any) => [
+        `#${ci.id}`,
+        formatDateDMY(ci.receivedDate),
+        formatDateDMY(ci.closedDate),
+        `${ci.subject || "—"}${ci.receivedBeforePeriod ? " (raniji upit)" : ""}`,
+        ci.requester_name || "—",
+        ci.assigned_to_name || "—",
+        `${ci.resolutionDays} d.`,
+      ]),
+      { fontSize: 7.1 }
+    )
+  }
+
   const fbQuestions = Array.isArray(fbStats.questionAverages) ? fbStats.questionAverages : []
   if ((s.feedbackSentCount ?? 0) > 0 || (s.feedbackSubmittedCount ?? 0) > 0) {
     const finSup = fbStats.financialSupport || {}
@@ -1190,18 +1392,262 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
       {
         fontSize: 7.4,
         footerRow: {
-          label: `Ankete — Poslano: ${fbStats.totalSent ?? 0} | Otvoreno: ${fbStats.totalOpened ?? 0} | Ispunjeno: ${fbStats.totalSubmitted ?? 0} (${fbStats.responseRatePct ?? 0}%) | Fin. podrška: Da=${finSup.da ?? 0}, Možda=${finSup.mozda ?? 0}, Upute poslane=${finSup.paymentInfoSentCount ?? 0}`,
+          label: `Ankete — Poslano: ${fbStats.totalSent ?? 0} | Otvoreno: ${fbStats.totalOpened ?? 0} | Ispunjeno: ${fbStats.totalSubmitted ?? 0} (${fbStats.responseRatePct ?? 0}%) | Fin. podrška: Da=${finSup.da ?? 0}, Možda=${finSup.mozda ?? 0}, Upute=${finSup.paymentInfoSentCount ?? 0}`,
           value: s.feedbackSubmittedCount ? `Prosjek: ${avgText}` : "Bez odgovora",
         },
       }
     )
   }
 
-  // ─── VIII-C. PROMJENE I NADOGRADNJE U APLIKACIJI (CHANGELOG) ────────────
-  const appChanges = Array.isArray(d.appChangesInPeriod) ? d.appChangesInPeriod : []
-  if (appChanges.length > 0) {
+  if (fbComments.length > 0) {
+    drawTable(
+      [
+        { header: "Predmet i naručitelj", width: 190, align: "left", bold: true },
+        { header: "Ocjena", width: 55, align: "center", bold: true, color: COLORS.emerald700 },
+        { header: "Komentar korisnika iz ankete", width: CONTENT_W - 245, align: "left", color: COLORS.slate700 },
+      ],
+      fbComments.slice(0, 15).map((c: any) => [
+        `#${c.inquiry_id} ${c.requester_name} (${c.submitted_at ? formatDateDMY(c.submitted_at) : "—"})`,
+        c.average_rating ? `${Number(c.average_rating).toFixed(1)}/5` : "—",
+        c.comment || "",
+      ]),
+      { fontSize: 7.1 }
+    )
+  }
+  }
+
+  // ─── X. PROJEKTI, KNJIŽNICA (DIGITALIZACIJA) I GLASOVANJA ────────────────
+  if (showSec("projects_library_polls")) {
+    const projectsList = Array.isArray(d.projects) ? d.projects : []
+    const booksList = Array.isArray(d.books) ? d.books : []
+    const journalsList = Array.isArray(d.journals) ? d.journals : []
+    const votesList = Array.isArray(d.votes) ? d.votes : []
+    const ls = d.libraryStats || {}
+
     drawSectionHeader(
-      "X. PROMJENE I NADOGRADNJE U APLIKACIJI („SUSTAV RODOSLOVAC”)",
+      "X. PROJEKTI, KNJIŽNICA (DIGITALIZACIJA) I ELEKTRONIČKA GLASOVANJA",
+      `Projekti: ${s.activeProjectsCount ?? 0}/${s.projectsCount ?? 0} | Knjige fond: ${ls.totalBooks ?? 0} (Dig: ${ls.digitizedBooksCount ?? 0}) | Glasovanja: ${votesList.length}`
+    )
+
+    if (projectsList.length > 0) {
+      drawTable(
+        [
+          { header: "#", width: 28, align: "center", color: COLORS.slate500 },
+          { header: "Naziv projekta", width: 255, align: "left", bold: true },
+          { header: "Voditelj", width: 155, align: "left", color: COLORS.slate700 },
+          { header: "Status", width: 110, align: "left" },
+          { header: "Napredak", width: 70, align: "right", bold: true, color: COLORS.emerald700 },
+          { header: "Datum početka", width: CONTENT_W - 618, align: "right" },
+        ],
+        projectsList.slice(0, 25).map((p: any, idx: number) => [
+          `${idx + 1}.`,
+          p.title || "—",
+          p.lead_member_name || "—",
+          p.status || "active",
+          `${p.progress ?? 0}%`,
+          formatDateDMY(p.start_date || p.created_at),
+        ]),
+        { fontSize: 7.2 }
+      )
+    }
+
+    drawTable(
+      [
+        { header: "Knjižnični fond (ukupno)", width: 185, align: "left", bold: true },
+        { header: "Dodano u razdoblju", width: 140, align: "center" },
+        { header: "Skenirano / Digitalizirano", width: 165, align: "center", bold: true, color: COLORS.navy },
+        { header: "Autorska prava (Upit / Sugl.)", width: 155, align: "center" },
+        { header: "Posudbe / Vanj. kont.", width: CONTENT_W - 645, align: "right" },
+      ],
+      [
+        [
+          `${ls.totalBooks ?? 0} knjiga, ${ls.totalJournals ?? 0} časopisa`,
+          `${ls.booksAddedInPeriod ?? booksList.length} knj. / ${ls.journalsAddedInPeriod ?? journalsList.length} čas.`,
+          `${ls.scannedBooksCount ?? 0} sken. / ${ls.digitizedBooksCount ?? 0} dig.`,
+          `${ls.rightsContactedCount ?? 0} kontakt. / ${ls.rightsConsentCount ?? 0} sugl.`,
+          `${ls.activeLoansCount ?? 0} posud. / ${ls.libraryContactsInPeriodCount ?? 0} kont.`,
+        ],
+      ],
+      { fontSize: 7.3 }
+    )
+
+    if (booksList.length > 0 || journalsList.length > 0) {
+      const libRows: string[][] = [
+        ...booksList.map((b: any) => [
+          "Knjiga",
+          b.title || "—",
+          b.author || "—",
+          b.year || "—",
+          `${b.is_scanned ? "Sken." : "Ne"} / ${b.is_digitized ? "Dig." : "Ne"}`,
+          formatDateDMY(b.created_at),
+        ]),
+        ...journalsList.map((j: any) => [
+          "Časopis",
+          j.title || "—",
+          j.publisher || "—",
+          j.issue || "—",
+          j.category || "—",
+          formatDateDMY(j.created_at),
+        ]),
+      ]
+      drawTable(
+        [
+          { header: "Vrsta", width: 62, align: "left", bold: true },
+          { header: "Naslov knjige / časopisa", width: 255, align: "left", bold: true },
+          { header: "Autor / Izdavač", width: 155, align: "left", color: COLORS.slate700 },
+          { header: "God. / Svesci", width: 85, align: "left" },
+          { header: "Digitalizacija / Područje", width: 120, align: "left" },
+          { header: "Dodano", width: CONTENT_W - 677, align: "right" },
+        ],
+        libRows,
+        { fontSize: 7.1 }
+      )
+    }
+
+    if (votesList.length > 0) {
+      drawTable(
+        [
+          { header: "#", width: 30, align: "center", color: COLORS.slate500 },
+          { header: "Predmet glasovanja / ankete", width: 290, align: "left", bold: true },
+          { header: "Vodeći izbor / ishod", width: 200, align: "left", color: COLORS.slate700 },
+          { header: "Status", width: 85, align: "left" },
+          { header: "Glasova", width: 70, align: "right", bold: true, color: COLORS.navy },
+          { header: "Datum", width: CONTENT_W - 675, align: "right" },
+        ],
+        votesList.map((v: any, idx: number) => [
+          `${idx + 1}.`,
+          v.title || "—",
+          v.winningOption || "—",
+          v.status || "active",
+          `${v.totalCast ?? 0}`,
+          formatDateDMY(v.created_at),
+        ]),
+        { fontSize: 7.2 }
+      )
+    }
+  }
+
+  // ─── XI. ARHIV KONTAKTIRANJA I OBAVIJESTI TIJELIMA DRUŠTVA ────────────────
+  if (showSec("archive_board")) {
+    const arch = d.archiveSummary || {}
+    const archList = Array.isArray(d.archiveContacts) ? d.archiveContacts : []
+    const baList = Array.isArray(d.boardAnnouncements) ? d.boardAnnouncements : []
+    drawSectionHeader(
+      "XI. ARHIV KONTAKTIRANJA ČLANOVA I OBAVIJESTI TIJELIMA DRUŠTVA",
+      `Arhiv u razdoblju: ${arch.contactedInPeriodCount ?? 0} (Ukupno: ${arch.totalEverContactedCount ?? 0}) | Obavijesti tijelima: ${baList.length}`
+    )
+    if (archList.length > 0) {
+      drawTable(
+        [
+          { header: "Datum", width: 75, align: "left" },
+          { header: "Kontaktirani član", width: 175, align: "left", bold: true },
+          { header: "Ishod kontakta", width: 155, align: "left", color: COLORS.navy },
+          { header: "Kontaktirao/la", width: 135, align: "left", color: COLORS.slate700 },
+          { header: "Bilješka", width: CONTENT_W - 540, align: "left", color: COLORS.slate700 },
+        ],
+        archList.slice(0, 20).map((ac: any) => [
+          formatDateDMY(ac.contactedAt),
+          ac.memberName || "—",
+          ac.contactResult || "Kontaktirano",
+          ac.updatedByName || "—",
+          ac.note || "—",
+        ]),
+        { fontSize: 7.1 }
+      )
+    }
+    if (baList.length > 0) {
+      drawTable(
+        [
+          { header: "Datum i vrijeme", width: 110, align: "left" },
+          { header: "Predmet obavijesti tijelima društva", width: 320, align: "left", bold: true },
+          { header: "Pošiljatelj", width: 165, align: "left", color: COLORS.slate700 },
+          { header: "Dostavljeno", width: CONTENT_W - 595, align: "right", bold: true, color: COLORS.emerald700 },
+        ],
+        baList.map((ba: any) => [
+          formatDateTimeDMY(ba.sentAt),
+          ba.subject || "—",
+          ba.senderName || "—",
+          `${ba.sentCount ?? 0}/${ba.totalRecipients ?? 0} (${ba.attachmentsCount ?? 0} pril.)`,
+        ]),
+        { fontSize: 7.2 }
+      )
+    } else if (archList.length === 0) {
+      drawTable([], [], {
+        emptyMessage: "U odabranom razdoblju nema evidentiranih arhivskih kontakata niti poslanih obavijesti tijelima.",
+      })
+    }
+  }
+
+  // ─── XII. TIJELA DRUŠTVA, MANDATI I HIGIJENA PODATAKA ─────────────────────
+  if (showSec("governance_hygiene")) {
+    const gov = d.governance || {}
+    const boardList = Array.isArray(gov.activeBoardMembers) ? gov.activeBoardMembers : []
+    const expMandates = Array.isArray(gov.expiringMandates) ? gov.expiringMandates : []
+    const trashSum = gov.trashSummary || {}
+    drawSectionHeader(
+      "XII. TIJELA DRUŠTVA, MANDATI I HIGIJENA PODATAKA",
+      `Aktivni članovi tijela: ${boardList.length} | Mandati pred istekom: ${expMandates.length} | Ne kontaktirati: ${gov.doNotContactCount ?? 0}`
+    )
+    drawTable(
+      [
+        { header: "Ne kontaktirati", width: 110, align: "center", bold: true },
+        { header: "Bez e-pošte / OIB-a", width: 145, align: "center" },
+        { header: "Adresar (novi)", width: 115, align: "center" },
+        { header: "Linkovi (novi)", width: 115, align: "center" },
+        { header: "Smeće (Obrisano / Vraćeno)", width: CONTENT_W - 485, align: "right" },
+      ],
+      [
+        [
+          `${gov.doNotContactCount ?? 0} članova`,
+          `${gov.missingEmailCount ?? 0} / ${gov.missingOibCount ?? 0}`,
+          `${(gov.contactsAddedInPeriod || []).length}`,
+          `${(gov.linksAddedInPeriod || []).length}`,
+          `${trashSum.trashedInPeriodCount ?? 0} / ${trashSum.restoredInPeriodCount ?? 0}`,
+        ],
+      ],
+      { fontSize: 7.3 }
+    )
+    if (boardList.length > 0) {
+      drawTable(
+        [
+          { header: "#", width: 28, align: "center", color: COLORS.slate500 },
+          { header: "Član tijela društva", width: 200, align: "left", bold: true },
+          { header: "Aktivne funkcije / uloge", width: 320, align: "left", color: COLORS.navy },
+          { header: "E-pošta", width: CONTENT_W - 548, align: "left", color: COLORS.slate700 },
+        ],
+        boardList.map((bm: any, idx: number) => [
+          `${idx + 1}.`,
+          bm.name || "—",
+          (bm.functions || []).join(", ") || "—",
+          bm.email || "—",
+        ]),
+        { fontSize: 7.1 }
+      )
+    }
+    if (expMandates.length > 0) {
+      drawTable(
+        [
+          { header: "Član društva", width: 200, align: "left", bold: true },
+          { header: "Funkcija s mandatom", width: 260, align: "left" },
+          { header: "Istek mandata", width: 120, align: "left" },
+          { header: "Preostalo", width: CONTENT_W - 580, align: "right", bold: true, color: COLORS.gold },
+        ],
+        expMandates.map((em: any) => [
+          em.memberName || "—",
+          em.functionName || "—",
+          formatDateDMY(em.endDate),
+          em.isExpiredRecently ? `Istekao (${Math.abs(em.daysRemaining)} d.)` : `${em.daysRemaining} dana`,
+        ]),
+        { fontSize: 7.2 }
+      )
+    }
+  }
+
+  // ─── XIII. PROMJENE I NADOGRADNJE U APLIKACIJI (CHANGELOG) ────────────────
+  const appChanges = Array.isArray(d.appChangesInPeriod) ? d.appChangesInPeriod : []
+  if (showSec("communication_logs") && appChanges.length > 0) {
+    drawSectionHeader(
+      "XIII. PROMJENE I NADOGRADNJE U APLIKACIJI („SUSTAV RODOSLOVAC”)",
       `Broj nadogradnji sustava u odabranom razdoblju: ${appChanges.length}`
     )
     const changeRows: string[][] = []
@@ -1210,7 +1656,7 @@ export function generateReportPdfBuffer(input: ReportPdfInput): Buffer {
         changeRows.push([
           `${ver.version} (${ver.dateLabel})`,
           String(ch.type || "").toUpperCase(),
-          ch.text || "",
+          String(ch.text || "").replace(/→/g, "->"),
         ])
       })
     })

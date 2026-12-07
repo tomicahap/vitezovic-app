@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect, useMemo } from "react"
 import Link from "next/link"
+import dynamic from "next/dynamic"
+import { toast } from "sonner"
 import { useSettings } from "@/contexts/settings-context"
 import { useAuth } from "@/contexts/auth-context"
 import { useMeetings } from "@/contexts/meetings-context"
@@ -12,6 +14,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
+import { Textarea } from "@/components/ui/textarea"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -20,20 +24,35 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { formatDateDMY, formatDateTimeDMY } from "@/lib/utils"
+import { formatDateDMY, formatDateTimeDMY, isBoardMember } from "@/lib/utils"
 import { CloseActionButton, ACTION_BUTTON_STYLES } from "@/components/ui/action-bar"
 import { SectionTabsBar } from "@/components/ui/section-tabs"
-import { 
-  FileText, 
-  Calendar, 
-  Download, 
-  Printer, 
-  Users, 
-  DollarSign, 
-  HeartHandshake, 
-  Mic, 
-  Mail, 
-  Activity, 
+import { getMemberActionPermissions } from "@/lib/inquiry-permissions"
+import {
+  DEFAULT_REPORT_SECTIONS,
+  REPORT_SECTIONS,
+  REPORT_TEMPLATES,
+  getReportDatePreset,
+  isSectionEnabled,
+  resolveTemplateLabel,
+  type ReportCompareMode,
+  type ReportDatePresetId,
+  type ReportSectionKey,
+  type ReportTemplateId,
+} from "@/lib/report-config"
+import { exportReportToExcel } from "@/lib/report-excel"
+import { ReportSendBoardDialog } from "@/components/report-send-board-dialog"
+import {
+  FileText,
+  Calendar,
+  Download,
+  Printer,
+  Users,
+  DollarSign,
+  HeartHandshake,
+  Mic,
+  Mail,
+  Activity,
   RefreshCw,
   Copy,
   Check,
@@ -46,7 +65,28 @@ import {
   UserCheck,
   Star,
   FileSearch,
+  FileSpreadsheet,
+  Sparkles,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  BookOpen,
+  FolderKanban,
+  Vote,
+  Archive,
+  ShieldAlert,
+  AlertTriangle,
+  Bell,
 } from "lucide-react"
+
+const ReportsCharts = dynamic(() => import("@/components/reports-charts"), {
+  ssr: false,
+  loading: () => (
+    <div className="h-[180px] rounded-xl border border-border bg-slate-50/70 flex items-center justify-center text-xs text-muted-foreground">
+      Učitavanje grafikona i trendova…
+    </div>
+  ),
+})
 
 export function ReportsContent() {
   const { settings } = useSettings()
@@ -84,6 +124,27 @@ export function ReportsContent() {
   const [viewMode, setViewMode] = useState<"document" | "rawText">("document")
   const [reportType, setReportType] = useState<"summary" | "detailed">("summary")
 
+  // Predlošci, birač sekcija, usporedba i AI narativni sažetak
+  const [compareMode, setCompareMode] = useState<ReportCompareMode>("previous")
+  const [templateId, setTemplateId] = useState<ReportTemplateId>("assembly")
+  const [selectedSections, setSelectedSections] = useState<ReportSectionKey[]>(DEFAULT_REPORT_SECTIONS)
+  const [showSectionPicker, setShowSectionPicker] = useState(false)
+  const [narrativeText, setNarrativeText] = useState("")
+  const [generatingNarrative, setGeneratingNarrative] = useState(false)
+  const [narrativeMeta, setNarrativeMeta] = useState<{ fromFallback?: boolean; usedModel?: string } | null>(null)
+  const [showSendBoardDialog, setShowSendBoardDialog] = useState(false)
+
+  const canSendToBoard = useMemo(() => {
+    if (!user) return false
+    const r = String(user.role || "").toLowerCase()
+    if (r === "admin" || r === "moderator") return true
+    if (getMemberActionPermissions(user).obavijest_tijelima) return true
+    return Boolean(!(user as any).deceased && !(user as any).expelled && isBoardMember(user))
+  }, [user])
+
+  const showSec = (key: ReportSectionKey) => isSectionEnabled(selectedSections, key)
+  const activeTemplateLabel = resolveTemplateLabel(templateId)
+
   // PDF Export & Prikvačivanje sjednici / predavanju
   const [generatingPdf, setGeneratingPdf] = useState(false)
   const [showAttachDialog, setShowAttachDialog] = useState(false)
@@ -100,12 +161,20 @@ export function ReportsContent() {
   } | null>(null)
   const [attachError, setAttachError] = useState("")
 
-  const fetchReport = async (start = startDate, end = endDate) => {
+  const fetchReport = async (
+    start = startDate,
+    end = endDate,
+    compare: ReportCompareMode = compareMode
+  ) => {
     if (!start || !end) return
     setLoading(true)
     setError("")
     try {
-      const res = await fetch(`/api/reports/period-summary?startDate=${start}&endDate=${end}`)
+      const res = await fetch(
+        `/api/reports/period-summary?startDate=${encodeURIComponent(start)}&endDate=${encodeURIComponent(
+          end
+        )}&compare=${encodeURIComponent(compare)}`
+      )
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || "Greška pri dohvaćanju izvješća.")
       setReportData(data)
@@ -117,37 +186,86 @@ export function ReportsContent() {
   }
 
   useEffect(() => {
-    fetchReport(startDate, endDate)
+    fetchReport(startDate, endDate, compareMode)
   }, [])
 
-  const setPreset = (preset: "this-year" | "last-year" | "last-month" | "last-90") => {
-    const now = new Date()
-    const endY = now.getFullYear()
-    const endM = String(now.getMonth() + 1).padStart(2, "0")
-    const endD = String(now.getDate()).padStart(2, "0")
-    const today = `${endY}-${endM}-${endD}`
-    let s = ""
-    let e = today
-
-    if (preset === "this-year") {
-      s = `${now.getFullYear()}-01-01`
-      e = today
-    } else if (preset === "last-year") {
-      s = `${now.getFullYear() - 1}-01-01`
-      e = `${now.getFullYear() - 1}-12-31`
-    } else if (preset === "last-month") {
-      const d = new Date(now)
-      d.setMonth(d.getMonth() - 1)
-      s = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-    } else if (preset === "last-90") {
-      const d = new Date(now)
-      d.setDate(d.getDate() - 90)
-      s = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-    }
-
+  const applyPreset = (preset: ReportDatePresetId) => {
+    const { startDate: s, endDate: e } = getReportDatePreset(preset)
     setStartDate(s)
     setEndDate(e)
-    fetchReport(s, e)
+    fetchReport(s, e, compareMode)
+  }
+
+  const applyTemplate = (id: Exclude<ReportTemplateId, "custom">) => {
+    const tpl = REPORT_TEMPLATES.find((t) => t.id === id)
+    if (!tpl) return
+    setTemplateId(id)
+    setSelectedSections([...tpl.sections])
+    setReportType(tpl.recommendedType)
+  }
+
+  const toggleSection = (key: ReportSectionKey) => {
+    setTemplateId("custom")
+    setSelectedSections((prev) => {
+      const exists = prev.includes(key)
+      if (exists) {
+        if (prev.length <= 1) return prev
+        return prev.filter((k) => k !== key)
+      }
+      return [...prev, key]
+    })
+  }
+
+  const handleGenerateNarrative = async () => {
+    if (!reportData) return
+    setGeneratingNarrative(true)
+    try {
+      const res = await fetch("/api/reports/narrative", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          startDate,
+          endDate,
+          reportData,
+          templateLabel: activeTemplateLabel,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "Greška pri generiranju sažetka.")
+      setNarrativeText(data.narrative || "")
+      setNarrativeMeta({ fromFallback: data.fromFallback, usedModel: data.usedModel })
+      if (!selectedSections.includes("narrative")) {
+        setSelectedSections((prev) => ["narrative", ...prev])
+      }
+      toast.success(
+        data.fromFallback
+          ? "Sažetak za zapisnik pripremljen iz provjerenih brojki."
+          : "AI sažetak za zapisnik uspješno generiran."
+      )
+    } catch (e: any) {
+      toast.error(e.message || "Neuspjelo generiranje sažetka.")
+    } finally {
+      setGeneratingNarrative(false)
+    }
+  }
+
+  const handleExportExcel = () => {
+    if (!reportData) return
+    try {
+      const fileName = exportReportToExcel({
+        reportData,
+        startDate,
+        endDate,
+        reportType,
+        selectedSections,
+        narrativeText,
+        templateId,
+        templateLabel: activeTemplateLabel,
+      })
+      toast.success(`Excel radna knjiga (${fileName}) uspješno preuzeta.`)
+    } catch (e: any) {
+      toast.error(e?.message || "Greška pri izvozu u Excel.")
+    }
   }
 
   const openAttachModal = (fromPdfGeneration = false) => {
@@ -186,6 +304,10 @@ export function ReportsContent() {
           generatedByRole: user?.role || "admin",
           reportType,
           reportData,
+          selectedSections,
+          narrativeText,
+          templateId,
+          templateLabel: activeTemplateLabel,
         }),
       })
       if (!res.ok) {
@@ -236,6 +358,10 @@ export function ReportsContent() {
           generatedByRole: user?.role || "admin",
           reportType,
           reportData,
+          selectedSections,
+          narrativeText,
+          templateId,
+          templateLabel: activeTemplateLabel,
         }),
       })
       const data = await res.json()
@@ -327,7 +453,14 @@ export function ReportsContent() {
     out += `Izvještajno razdoblje: ${formatDateDMY(startDate)} do ${formatDateDMY(endDate)}\n`
     out += `Datum izrade: ${formatDateTimeDMY(reportData.generatedAt)}\n`
     out += `Izradio/la: ${user?.name || "Administrator"} (${user?.role || "admin"})\n`
+    out += `Predložak: ${activeTemplateLabel}\n`
     out += `${sep}\n\n`
+
+    if (showSec("narrative") && narrativeText.trim()) {
+      out += `UVODNI SAŽETAK ZA ZAPISNIK\n`
+      out += `${subsep}\n`
+      out += `${narrativeText.trim()}\n\n`
+    }
 
     out += `I. SAŽETAK KLJUČNIH POKAZATELJA (STATISTIČKI PREGLED)\n`
     out += `${subsep}\n`
@@ -512,7 +645,10 @@ export function ReportsContent() {
       })
       out += `  - Spremnost financijski podržati rad Društva: Da=${detFin.da ?? 0}, Možda=${detFin.mozda ?? 0}, Ne=${detFin.ne ?? 0}, Poslane upute za uplatu=${detFin.paymentInfoSentCount ?? 0}\n`
     }
-    out += `• Aktivni projekti društva: ${s.projectsCount || 0} | Nove knjige u knjižnici: ${s.newBooksCount || 0} | Novi časopisi: ${s.newJournalsCount || 0} | Provedena glasovanja: ${s.votesCount || 0}\n\n`
+    out += `• Aktivni projekti društva: ${s.activeProjectsCount ?? 0}/${s.projectsCount || 0} | Knjižnica: ${s.newBooksCount || 0} novih knjiga (${d.libraryStats?.digitizedBooksCount || 0} digitalizirano), ${s.newJournalsCount || 0} časopisa | Glasovanja: ${s.votesCount || 0}\n`
+    out += `• Zatvoreni istraživački upiti u razdoblju: ${s.inquiriesClosedInPeriodCount || 0}${s.avgResolutionDays !== null && s.avgResolutionDays !== undefined ? ` (prosj. trajanje: ${s.avgResolutionDays} dana)` : ""}\n`
+    out += `• Arhiv kontaktiranja članova: ${s.archiveContactedInPeriodCount || 0} u razdoblju | Obavijesti tijelima: ${s.boardAnnouncementsCount || 0}\n`
+    out += `• Tijela društva: ${s.activeBoardMembersCount || 0} aktivnih članova | Mandati pred istekom (60 d.): ${s.expiringMandatesCount || 0} | Ne kontaktirati: ${s.doNotContactCount || 0} | Smeće: ${s.trashedInPeriodCount || 0}\n\n`
 
     out += `VII-C. PROMJENE I NADOGRADNJE U APLIKACIJI („SUSTAV RODOSLOVAC”) U TRAŽENOM RAZDOBLJU\n`
     out += `${subsep}\n`
@@ -615,9 +751,19 @@ export function ReportsContent() {
       ["Održane sjednice", s.meetingsCount],
       ["Održana predavanja", s.lecturesCount],
       ["Rodoslovni upiti — zaprimljeno u razdoblju", s.inquiriesCount || 0],
+      ["Rodoslovni upiti — zatvoreno u razdoblju", s.inquiriesClosedInPeriodCount || 0],
+      ["Rodoslovni upiti — prosječno trajanje rješavanja (dani)", s.avgResolutionDays ?? "—"],
       ["Rodoslovni upiti — proslijeđeno istraživačima", s.forwardedInquiriesCount || 0],
       ["Rodoslovni upiti — još u postupku (u radu / čeka)", s.inProgressInquiriesCount || 0],
-      ["Rodoslovni upiti — završeno / zatvoreno", s.completedInquiriesCount || 0],
+      ["Rodoslovni upiti — završeno / zatvoreno (iz zaprimljenih)", s.completedInquiriesCount || 0],
+      ["Stopa naplativosti članarina (%)", s.collectionRatePct ?? 0],
+      ["Podsjetnici za članarinu (1. opomena / 2. ljudski)", `${s.firstPaymentRemindersSent || 0} / ${s.secondPaymentRemindersSent || 0}`],
+      ["Projekti (aktivni / ukupno)", `${s.activeProjectsCount || 0} / ${s.projectsCount || 0}`],
+      ["Knjižnica — nove knjige / časopisi / digitalizirano ukupno", `${s.newBooksCount || 0} / ${s.newJournalsCount || 0} / ${d.libraryStats?.digitizedBooksCount || 0}`],
+      ["Provedena glasovanja i ankete", s.votesCount || 0],
+      ["Arhiv — kontaktirano članova u razdoblju", s.archiveContactedInPeriodCount || 0],
+      ["Obavijesti tijelima društva poslane u razdoblju", s.boardAnnouncementsCount || 0],
+      ["Mandati pred istekom (60 dana) / Ne kontaktirati", `${s.expiringMandatesCount || 0} / ${s.doNotContactCount || 0}`],
       ["Anketa zadovoljstva — poslano upita", s.feedbackSentCount ?? fbCsv.totalSent ?? 0],
       ["Anketa zadovoljstva — ispunjeno", s.feedbackSubmittedCount ?? fbCsv.totalSubmitted ?? 0],
       ["Anketa zadovoljstva — stopa odgovora (%)", s.feedbackResponseRatePct ?? fbCsv.responseRatePct ?? 0],
@@ -764,64 +910,88 @@ export function ReportsContent() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <Button 
-            variant="outline" 
-            size="sm" 
-            onClick={handleCopyText} 
-            disabled={!reportData || loading} 
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleCopyText}
+            disabled={!reportData || loading}
             className="gap-1.5 border-border"
           >
             {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
-            {copied ? "Kopirano u međuspremnik!" : "Kopiraj tekst"}
+            {copied ? "Kopirano!" : "Kopiraj tekst"}
           </Button>
 
-          <Button 
-            variant="outline" 
-            size="sm" 
-            onClick={handleExportCsv} 
-            disabled={!reportData || loading} 
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportExcel}
+            disabled={!reportData || loading}
+            className="gap-1.5 border-emerald-300 bg-emerald-50/50 text-emerald-900 hover:bg-emerald-100/70"
+            title="Višelisti Excel (.xlsx) s odvojenim listovima po modulima"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-emerald-700" /> Excel (.xlsx)
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportCsv}
+            disabled={!reportData || loading}
             className="gap-1.5 border-border"
           >
-            <Download className="h-4 w-4" /> Izvoz u CSV
+            <Download className="h-4 w-4" /> CSV
           </Button>
 
-          <Button 
-            variant="outline" 
-            size="sm" 
-            onClick={() => openAttachModal(false)} 
-            disabled={!reportData || loading} 
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => openAttachModal(false)}
+            disabled={!reportData || loading}
             className="gap-1.5 border-[#CEA369]/60 text-[#1B2B36] hover:bg-amber-50/70"
             title="Prikvači PDF izvješća kao dokument određenoj sjednici ili predavanju"
           >
-            <Paperclip className="h-4 w-4 text-[#CEA369]" /> Prikvači sjednici / predavanju
+            <Paperclip className="h-4 w-4 text-[#CEA369]" /> Prikvači
           </Button>
 
-          <Button 
-            variant="outline" 
-            size="sm" 
-            onClick={handlePrint} 
-            disabled={!reportData || loading} 
+          {canSendToBoard && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowSendBoardDialog(true)}
+              disabled={!reportData || loading}
+              className="gap-1.5 border-[#D97706] text-[#1E3A5F] hover:bg-amber-50"
+              title="Pošalji PDF izvješće službenim e-mailom članovima tijela društva"
+            >
+              <Mail className="h-4 w-4 text-[#D97706]" /> Pošalji tijelima (PDF)
+            </Button>
+          )}
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handlePrint}
+            disabled={!reportData || loading}
             className="gap-1.5 border-border"
             title="Ispiši na pisač (A4 Landscape)"
           >
             <Printer className="h-4 w-4 text-slate-700" /> Ispiši
           </Button>
 
-          <Button 
-            size="sm" 
-            onClick={handleGeneratePdf} 
-            disabled={!reportData || loading || generatingPdf} 
+          <Button
+            size="sm"
+            onClick={handleGeneratePdf}
+            disabled={!reportData || loading || generatingPdf}
             className="gap-1.5 bg-[#1B2B36] hover:bg-[#1B2B36]/90 border border-[#CEA369] text-white"
           >
             <FileDown className="h-4 w-4 text-[#CEA369]" />
-            {generatingPdf ? "Generiranje PDF-a..." : "PDF Export (A4 Landscape)"}
+            {generatingPdf ? "Generiranje PDF-a..." : "PDF (A4 Landscape)"}
           </Button>
         </div>
       </div>
 
-      {/* Filter datuma i prečaci (sakriveno kod ispisa) */}
+      {/* Filter datuma, predlošci, birač sekcija i AI sažetak (sakriveno kod ispisa) */}
       <Card className="print:hidden border-border bg-card shadow-xs">
-        <CardContent className="p-4 sm:p-5">
+        <CardContent className="p-4 sm:p-5 space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div className="flex flex-wrap items-end gap-3">
               <div className="space-y-1.5">
@@ -844,9 +1014,26 @@ export function ReportsContent() {
                 />
               </div>
 
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold">Usporedba razdoblja:</Label>
+                <select
+                  value={compareMode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as ReportCompareMode
+                    setCompareMode(nextMode)
+                    fetchReport(startDate, endDate, nextMode)
+                  }}
+                  className="h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+                >
+                  <option value="previous">Prethodno jednako razdoblje</option>
+                  <option value="yoy">Isto razdoblje prošle godine</option>
+                  <option value="none">Bez usporedbe</option>
+                </select>
+              </div>
+
               <Button
                 size="sm"
-                onClick={() => fetchReport(startDate, endDate)}
+                onClick={() => fetchReport(startDate, endDate, compareMode)}
                 disabled={loading}
                 className="gap-1.5 bg-primary text-primary-foreground h-9 text-xs"
               >
@@ -855,22 +1042,183 @@ export function ReportsContent() {
               </Button>
             </div>
 
-            {/* Brzi prečaci */}
+            {/* Brzi prečaci (7 razdoblja) */}
             <div className="flex items-center gap-1.5 flex-wrap">
               <span className="text-xs text-muted-foreground font-medium mr-1">Prečaci:</span>
-              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => setPreset("last-month")}>
-                Zadnjih mjesec dana
+              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => applyPreset("last30")}>
+                Zadnjih 30 d.
               </Button>
-              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => setPreset("last-90")}>
-                Zadnjih 90 dana
+              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => applyPreset("prevMonth")}>
+                Prošli mjesec
               </Button>
-              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => setPreset("this-year")}>
-                Ova godina ({new Date().getFullYear()})
+              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => applyPreset("currentQuarter")}>
+                Tekući kvartal
               </Button>
-              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => setPreset("last-year")}>
-                Prošla godina ({new Date().getFullYear() - 1})
+              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => applyPreset("prevQuarter")}>
+                Prošli kvartal
+              </Button>
+              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => applyPreset("last90")}>
+                Zadnjih 90 d.
+              </Button>
+              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => applyPreset("thisYear")}>
+                Ova god. ({new Date().getFullYear()})
+              </Button>
+              <Button variant="outline" size="sm" className="h-7 text-xs px-2.5" onClick={() => applyPreset("lastYear")}>
+                Prošla god. ({new Date().getFullYear() - 1})
               </Button>
             </div>
+          </div>
+
+          {/* Namjenski predlošci izvješća + Birač sekcija */}
+          <div className="pt-3 border-t border-border/60 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-muted-foreground font-semibold mr-1">Predlošci:</span>
+                {REPORT_TEMPLATES.map((tpl) => {
+                  const active = templateId === tpl.id
+                  return (
+                    <Button
+                      key={tpl.id}
+                      type="button"
+                      size="sm"
+                      variant={active ? "default" : "outline"}
+                      onClick={() => applyTemplate(tpl.id)}
+                      title={tpl.description}
+                      className={`h-7 text-xs px-3 ${
+                        active ? "bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369]" : ""
+                      }`}
+                    >
+                      {tpl.shortLabel}
+                    </Button>
+                  )
+                })}
+                {templateId === "custom" && (
+                  <Badge variant="outline" className="text-[11px] bg-amber-50 border-amber-300 text-amber-900">
+                    Prilagođeni odabir ({selectedSections.length}/{REPORT_SECTIONS.length})
+                  </Badge>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!reportData || generatingNarrative}
+                  onClick={handleGenerateNarrative}
+                  className="h-7 text-xs gap-1.5 border-amber-300 bg-amber-50/70 text-[#1B2B36] hover:bg-amber-100/70"
+                >
+                  <Sparkles className={`h-3.5 w-3.5 text-[#CEA369] ${generatingNarrative ? "animate-pulse" : ""}`} />
+                  {generatingNarrative ? "Generiranje sažetka…" : "AI sažetak za zapisnik"}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowSectionPicker((v) => !v)}
+                  className="h-7 text-xs gap-1.5"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Sekcije ({selectedSections.length}/{REPORT_SECTIONS.length})
+                  {showSectionPicker ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </Button>
+              </div>
+            </div>
+
+            {showSectionPicker && (
+              <div className="rounded-xl border border-border bg-slate-50/80 p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#1B2B36]">
+                    Odaberite sekcije uključene u prikaz, PDF, Excel i e-poštu:
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 text-[11px]"
+                    onClick={() => {
+                      setTemplateId("assembly")
+                      setSelectedSections([...DEFAULT_REPORT_SECTIONS])
+                    }}
+                  >
+                    Uključi sve
+                  </Button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {REPORT_SECTIONS.map((sec) => {
+                    const checked = selectedSections.includes(sec.key)
+                    return (
+                      <label
+                        key={sec.key}
+                        className="flex items-start gap-2 rounded-lg border bg-white px-2.5 py-2 text-xs cursor-pointer hover:bg-slate-50"
+                      >
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={() => toggleSection(sec.key)}
+                          className="mt-0.5"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 leading-tight">{sec.label}</div>
+                          <div className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                            {sec.description}
+                          </div>
+                        </div>
+                      </label>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {(narrativeText || generatingNarrative) && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[#1B2B36]">
+                    <Sparkles className="h-4 w-4 text-[#CEA369]" />
+                    Uvodni narativni sažetak za zapisnik / Skupštinu (automatski ulazi u PDF, Excel i tekst)
+                    {narrativeMeta && (
+                      <Badge variant="outline" className="text-[10px] bg-white">
+                        {narrativeMeta.fromFallback ? "Strukturirani sažetak" : `AI (${narrativeMeta.usedModel})`}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs"
+                      onClick={() => {
+                        navigator.clipboard.writeText(narrativeText)
+                        toast.success("Sažetak kopiran u međuspremnik.")
+                      }}
+                    >
+                      <Copy className="h-3 w-3 mr-1" /> Kopiraj
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs text-red-600 hover:text-red-700"
+                      onClick={() => {
+                        setNarrativeText("")
+                        setNarrativeMeta(null)
+                      }}
+                    >
+                      Ukloni
+                    </Button>
+                  </div>
+                </div>
+                <Textarea
+                  rows={5}
+                  value={narrativeText}
+                  onChange={(e) => setNarrativeText(e.target.value)}
+                  placeholder="Kliknite 'AI sažetak za zapisnik' ili upišite vlastiti uvodni tekst..."
+                  className="bg-white text-xs leading-relaxed"
+                />
+              </div>
+            )}
           </div>
 
           {/* Odabir vrste izvještaja i načina prikaza na ekranu */}
@@ -976,7 +1324,7 @@ export function ReportsContent() {
                     : "Službeno detaljno periodičko izvješće"}
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Izvještajno razdoblje: <strong>{formatDateDMY(startDate)}</strong> &mdash; <strong>{formatDateDMY(endDate)}</strong>
+                  Izvještajno razdoblje: <strong>{formatDateDMY(startDate)}</strong> &mdash; <strong>{formatDateDMY(endDate)}</strong> &bull; <span className="text-slate-600">{activeTemplateLabel}</span>
                 </p>
               </div>
             </div>
@@ -986,6 +1334,24 @@ export function ReportsContent() {
               <div>Izradio/la: <strong>{user?.name || "Administrator"}</strong> ({user?.role || "admin"})</div>
             </div>
           </div>
+
+          {showSec("narrative") && narrativeText.trim() && (
+            <div className="rounded-xl border-l-4 border-l-[#CEA369] border border-amber-200 bg-amber-50/45 p-4 space-y-1.5">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#1B2B36]">
+                Uvodni sažetak za zapisnik i Skupštinu
+              </div>
+              <div className="text-sm text-slate-800 whitespace-pre-line leading-relaxed">
+                {narrativeText.trim()}
+              </div>
+            </div>
+          )}
+
+          {showSec("trends") && (
+            <ReportsCharts
+              comparison={reportData.details?.comparison}
+              monthlySeries={reportData.details?.monthlySeries}
+            />
+          )}
 
           {/* I. SAŽETAK KLJUČNIH POKAZATELJA (BROJEVI & STATISTIKA) */}
           <div className="break-inside-avoid">
@@ -1020,7 +1386,7 @@ export function ReportsContent() {
                 </span>
                 <p className="text-2xl font-bold text-emerald-700">{Number(reportData.summary.paymentsTotalAmount || 0).toFixed(2)} €</p>
                 <span className="text-[10px] text-slate-500">
-                  {reportData.summary.paymentsCount} upl. ({reportData.summary.uniquePayingMembersCount ?? reportData.summary.paymentsCount} član.)
+                  {reportData.summary.paymentsCount} upl. &bull; Naplativost: {reportData.summary.collectionRatePct ?? 0}%
                 </span>
               </div>
 
@@ -1040,7 +1406,9 @@ export function ReportsContent() {
                 <span className="text-[11px] font-semibold text-muted-foreground uppercase flex items-center gap-1">
                   <Inbox className="h-3.5 w-3.5 text-sky-600" /> Primljeni
                 </span>
-                <p className="text-2xl font-bold text-sky-700">{reportData.summary.receivedEmailsCount}</p>
+                <p className="text-2xl font-bold text-sky-700">
+                  {reportData.summary.receivedEmailsCount}{reportData.summary.receivedEmailsTruncated ? "+" : ""}
+                </p>
                 <span className="text-[10px] text-slate-500">Gmail Inbox</span>
               </div>
 
@@ -1049,8 +1417,12 @@ export function ReportsContent() {
                 <span className="text-[11px] font-semibold text-muted-foreground uppercase flex items-center gap-1">
                   <Send className="h-3.5 w-3.5 text-indigo-600" /> Poslani
                 </span>
-                <p className="text-2xl font-bold text-indigo-700">{reportData.summary.sentEmailsCount}</p>
-                <span className="text-[10px] text-slate-500">Opomene: {reportData.summary.paymentRemindersSent}</span>
+                <p className="text-2xl font-bold text-indigo-700">
+                  {reportData.summary.sentEmailsCount}{reportData.summary.sentEmailsTruncated ? "+" : ""}
+                </p>
+                <span className="text-[10px] text-slate-500">
+                  Opomene: {reportData.summary.firstPaymentRemindersSent ?? 0} (1.) + {reportData.summary.secondPaymentRemindersSent ?? 0} (2.)
+                </span>
               </div>
 
               {/* Sjednice & Predavanja */}
@@ -1062,7 +1434,7 @@ export function ReportsContent() {
                   {reportData.summary.meetingsCount + reportData.summary.lecturesCount}
                 </p>
                 <span className="text-[10px] text-slate-500">
-                  {reportData.summary.meetingsCount} sjed. / {reportData.summary.lecturesCount} pred.
+                  {reportData.summary.eventsTotalAttendees ?? 0} sudionika ukupno
                 </span>
               </div>
             </div>
@@ -1071,6 +1443,7 @@ export function ReportsContent() {
           {reportType === "summary" ? (
             /* ─── SUMARNI IZVJEŠTAJ (KRAĆI I PREGLEDNIJI) ───────────────────── */
             <div className="space-y-6 pt-2">
+              {showSec("membership") && (
               <div className="space-y-2">
                 <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider border-b border-border pb-1.5 flex items-center justify-between">
                   <span className="flex items-center gap-2">
@@ -1150,12 +1523,14 @@ export function ReportsContent() {
                   </div>
                 )}
               </div>
+              )}
 
+              {(showSec("finances") || showSec("donations")) && (
               <div className="space-y-2">
                 <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider border-b border-border pb-1.5 flex items-center justify-between">
                   <span className="flex items-center gap-2">
                     <DollarSign className="h-4 w-4 text-[#CEA369]" />
-                    III. Financijski sažetak razdoblja
+                    III. Financijski sažetak, podsjetnici i kampanja donacija
                   </span>
                   <span className="text-emerald-700 font-bold text-sm">
                     Ukupno prihodi: {Number(reportData.summary.totalRevenue || 0).toFixed(2)} €
@@ -1165,35 +1540,54 @@ export function ReportsContent() {
                   <table className="w-full text-left">
                     <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-border">
                       <tr>
-                        <th className="p-2.5">Vrsta prihoda</th>
-                        <th className="p-2.5">Broj uplata / obveznika</th>
-                        <th className="p-2.5 text-right">Ukupno (EUR)</th>
+                        <th className="p-2.5">Vrsta prihoda / pokazatelj</th>
+                        <th className="p-2.5">Broj uplata / učinak</th>
+                        <th className="p-2.5 text-right">Ukupno (EUR / %)</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      <tr>
-                        <td className="p-2.5 font-semibold text-slate-900">Uplate članarina</td>
-                        <td className="p-2.5 text-slate-600">
-                          {reportData.summary.paymentsCount} evidentiranih uplata ({reportData.summary.uniquePayingMembersCount ?? reportData.summary.paymentsCount} jedinstvenih članova)
-                        </td>
-                        <td className="p-2.5 text-right font-bold text-emerald-700">
-                          {Number(reportData.summary.paymentsTotalAmount || 0).toFixed(2)} €
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="p-2.5 font-semibold text-slate-900">Donacije članova Društva</td>
-                        <td className="p-2.5 text-slate-600">{reportData.summary.memberDonationsCount || 0} donacija članova</td>
-                        <td className="p-2.5 text-right font-bold text-[#CEA369]">
-                          {Number(reportData.summary.memberDonationsTotalAmount || 0).toFixed(2)} €
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="p-2.5 font-semibold text-slate-900">Donacije vanjskih osoba i tvrtki</td>
-                        <td className="p-2.5 text-slate-600">{reportData.summary.externalDonationsCount || 0} donacija tvrtki, obrta i građana</td>
-                        <td className="p-2.5 text-right font-bold text-[#CEA369]">
-                          {Number(reportData.summary.externalDonationsTotalAmount || 0).toFixed(2)} €
-                        </td>
-                      </tr>
+                      {showSec("finances") && (
+                        <>
+                          <tr>
+                            <td className="p-2.5 font-semibold text-slate-900">Uplate članarina</td>
+                            <td className="p-2.5 text-slate-600">
+                              {reportData.summary.paymentsCount} uplata ({reportData.summary.uniquePayingMembersCount ?? reportData.summary.paymentsCount} članova) &bull; Stopa naplativosti: <strong>{reportData.summary.collectionRatePct ?? 0}%</strong>
+                            </td>
+                            <td className="p-2.5 text-right font-bold text-emerald-700">
+                              {Number(reportData.summary.paymentsTotalAmount || 0).toFixed(2)} €
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold text-slate-900">Podsjetnici za članarinu (1. i 2. faza)</td>
+                            <td className="p-2.5 text-slate-600">
+                              1. opomena: <strong>{reportData.details?.paymentReminders?.firstRemindersInPeriod ?? 0}</strong> &bull; 2. ljudski podsjetnik: <strong>{reportData.details?.paymentReminders?.secondRemindersInPeriod ?? 0}</strong> &bull; Uplatilo naknadno: <strong>{reportData.details?.paymentReminders?.convertedAfterReminderCount ?? 0}</strong> ({reportData.details?.paymentReminders?.conversionRatePct ?? 0}%)
+                            </td>
+                            <td className="p-2.5 text-right font-bold text-slate-800">
+                              {reportData.summary.paymentRemindersSent || 0}
+                            </td>
+                          </tr>
+                        </>
+                      )}
+                      {showSec("donations") && (
+                        <>
+                          <tr>
+                            <td className="p-2.5 font-semibold text-slate-900">Donacije članova Društva</td>
+                            <td className="p-2.5 text-slate-600">{reportData.summary.memberDonationsCount || 0} donacija članova</td>
+                            <td className="p-2.5 text-right font-bold text-[#CEA369]">
+                              {Number(reportData.summary.memberDonationsTotalAmount || 0).toFixed(2)} €
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="p-2.5 font-semibold text-slate-900">Donacije vanjskih osoba i tvrtki</td>
+                            <td className="p-2.5 text-slate-600">
+                              {reportData.summary.externalDonationsCount || 0} donacija &bull; Poziva: {reportData.details?.donationsCampaign?.initialEmailsSentInPeriod ?? 0} &bull; AI podsjetnika: {reportData.details?.donationsCampaign?.followUpEmailsSentInPeriod ?? 0} &bull; Potvrde: {reportData.details?.donationsCampaign?.receiptsIssuedCount ?? 0}
+                            </td>
+                            <td className="p-2.5 text-right font-bold text-[#CEA369]">
+                              {Number(reportData.summary.externalDonationsTotalAmount || 0).toFixed(2)} €
+                            </td>
+                          </tr>
+                        </>
+                      )}
                       <tr className="bg-emerald-50 font-bold border-t-2 border-border">
                         <td colSpan={2} className="p-2.5 text-right text-slate-800">UKUPNI OSTVARENI PRIHODI U RAZDOBLJU:</td>
                         <td className="p-2.5 text-right text-emerald-800">{Number(reportData.summary.totalRevenue || 0).toFixed(2)} €</td>
@@ -1202,6 +1596,7 @@ export function ReportsContent() {
                   </table>
                 </div>
               </div>
+              )}
 
               <div className="space-y-2">
                 <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider border-b border-border pb-1.5 flex items-center gap-2">
@@ -1218,17 +1613,23 @@ export function ReportsContent() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
+                      {showSec("events") && (
                       <tr>
-                        <td className="p-2.5 font-semibold text-slate-900">Sjednice i predavanja</td>
-                        <td className="p-2.5 text-slate-600">Održane sjednice: {reportData.summary.meetingsCount} &bull; Predavanja i druženja: {reportData.summary.lecturesCount}</td>
+                        <td className="p-2.5 font-semibold text-slate-900">Sjednice, predavanja i prisutnost</td>
+                        <td className="p-2.5 text-slate-600">
+                          Sjednice: {reportData.summary.meetingsCount} ({reportData.summary.meetingsTotalAttendees ?? 0} prisutnih) &bull; Predavanja: {reportData.summary.lecturesCount} ({reportData.summary.lecturesTotalAttendees ?? 0} prisutnih)
+                        </td>
                         <td className="p-2.5 text-right font-bold">{reportData.summary.meetingsCount + reportData.summary.lecturesCount}</td>
                       </tr>
+                      )}
+                      {showSec("research") && (
+                      <>
                       <tr>
                         <td className="p-2.5 font-semibold text-slate-900">Rodoslovna istraživanja (Upiti)</td>
                         <td className="p-2.5 text-slate-600">
-                          Zaprimljeno: <strong>{reportData.summary.inquiriesCount || 0}</strong> &bull; Proslijeđeno istraživačima: <strong>{reportData.summary.forwardedInquiriesCount || 0}</strong> &bull; U postupku: <strong>{reportData.summary.inProgressInquiriesCount || 0}</strong> &bull; Završeno: <strong>{reportData.summary.completedInquiriesCount || 0}</strong>
+                          Zaprimljeno: <strong>{reportData.summary.inquiriesCount || 0}</strong> &bull; Zatvoreno u razdoblju: <strong>{reportData.summary.inquiriesClosedInPeriodCount || 0}</strong> &bull; Proslijeđeno: <strong>{reportData.summary.forwardedInquiriesCount || 0}</strong> &bull; Prosj. trajanje: <strong>{reportData.summary.avgResolutionDays ?? "—"} d.</strong>
                         </td>
-                        <td className="p-2.5 text-right font-bold">{reportData.summary.inquiriesCount || 0}</td>
+                        <td className="p-2.5 text-right font-bold">{reportData.summary.inquiriesCount || 0} / {reportData.summary.inquiriesClosedInPeriodCount || 0}</td>
                       </tr>
                       <tr>
                         <td className="p-2.5 font-semibold text-slate-900">Anketa zadovoljstva korisnika (istraživanja)</td>
@@ -1239,26 +1640,56 @@ export function ReportsContent() {
                           {reportData.summary.feedbackSubmittedCount ?? 0}/{reportData.summary.feedbackSentCount ?? 0}
                         </td>
                       </tr>
+                      </>
+                      )}
+                      {showSec("projects_library_polls") && (
                       <tr>
-                        <td className="p-2.5 font-semibold text-slate-900">Projekti, knjižnica i e-glasovanja</td>
-                        <td className="p-2.5 text-slate-600">Aktivni projekti: {reportData.summary.activeProjectsCount ?? reportData.summary.projectsCount ?? 0}/{reportData.summary.projectsCount || 0} &bull; Nove knjige/časopisi: {reportData.summary.newBooksCount || 0}/{reportData.summary.newJournalsCount || 0} &bull; Glasovanja: {reportData.summary.votesCount || 0}</td>
+                        <td className="p-2.5 font-semibold text-slate-900">Projekti, knjižnica (digitalizacija) i glasovanja</td>
+                        <td className="p-2.5 text-slate-600">
+                          Projekti: {reportData.summary.activeProjectsCount ?? 0}/{reportData.summary.projectsCount || 0} &bull; Nove knjige/časopisi: {reportData.summary.newBooksCount || 0}/{reportData.summary.newJournalsCount || 0} &bull; Digitalizirano ukupno: {reportData.details?.libraryStats?.digitizedBooksCount ?? 0}/{reportData.details?.libraryStats?.totalBooks ?? 0} &bull; Glasovanja: {reportData.summary.votesCount || 0}
+                        </td>
                         <td className="p-2.5 text-right font-bold">{(reportData.summary.newBooksCount || 0) + (reportData.summary.newJournalsCount || 0) + (reportData.summary.votesCount || 0)}</td>
                       </tr>
+                      )}
+                      {showSec("archive_board") && (
+                      <tr>
+                        <td className="p-2.5 font-semibold text-slate-900">Arhiv kontaktiranja i obavijesti tijelima</td>
+                        <td className="p-2.5 text-slate-600">
+                          Kontaktirano članova u Arhivu: <strong>{reportData.summary.archiveContactedInPeriodCount || 0}</strong> &bull; Obavijesti tijelima društva: <strong>{reportData.summary.boardAnnouncementsCount || 0}</strong>
+                        </td>
+                        <td className="p-2.5 text-right font-bold">{(reportData.summary.archiveContactedInPeriodCount || 0) + (reportData.summary.boardAnnouncementsCount || 0)}</td>
+                      </tr>
+                      )}
+                      {showSec("governance_hygiene") && (
+                      <tr>
+                        <td className="p-2.5 font-semibold text-slate-900">Tijela društva, mandati i higijena baze</td>
+                        <td className="p-2.5 text-slate-600">
+                          Aktivni članovi tijela: {reportData.summary.activeBoardMembersCount || 0} &bull; Mandati pred istekom (60 d.): {reportData.summary.expiringMandatesCount || 0} &bull; Ne kontaktirati: {reportData.summary.doNotContactCount || 0} &bull; Smeće: {reportData.summary.trashedInPeriodCount || 0}
+                        </td>
+                        <td className="p-2.5 text-right font-bold">{reportData.summary.activeBoardMembersCount || 0}</td>
+                      </tr>
+                      )}
+                      {showSec("communication_logs") && (
+                      <>
                       <tr>
                         <td className="p-2.5 font-semibold text-slate-900">E-mail komunikacija i obavijesti</td>
                         <td className="p-2.5 text-slate-600">Primljeno: {reportData.summary.receivedEmailsCount} &bull; Poslano: {reportData.summary.sentEmailsCount} &bull; Opomene za članarinu: {reportData.summary.paymentRemindersSent}</td>
                         <td className="p-2.5 text-right font-bold">{reportData.summary.sentEmailsCount}</td>
                       </tr>
                       <tr>
-                        <td className="p-2.5 font-semibold text-slate-900">Dopune podataka, rođendani i pozivnice</td>
-                        <td className="p-2.5 text-slate-600">Zamolbe: {reportData.summary.dataRequestsSentCount || 0} &bull; Predane forme: {reportData.summary.submittedMemberFormsCount || 0} &bull; Rođendani/Pozivnice: {reportData.summary.birthdayEmailsSentCount || 0}/{reportData.summary.invitationsSentCount || 0}</td>
-                        <td className="p-2.5 text-right font-bold">{reportData.summary.submittedMemberFormsCount || 0}</td>
-                      </tr>
-                      <tr>
                         <td className="p-2.5 font-semibold text-slate-900">Dnevnik rada i nadogradnje aplikacije</td>
                         <td className="p-2.5 text-slate-600">Zabilježenih operacija u sustavu: {reportData.details.totalLogsCount || 0} &bull; Izdanja aplikacije: {reportData.summary.appVersionsCount || 0}</td>
                         <td className="p-2.5 text-right font-bold">{reportData.details.totalLogsCount || 0}</td>
                       </tr>
+                      </>
+                      )}
+                      {showSec("membership") && (
+                      <tr>
+                        <td className="p-2.5 font-semibold text-slate-900">Dopune podataka, rođendani i pozivnice</td>
+                        <td className="p-2.5 text-slate-600">Zamolbe: {reportData.summary.dataRequestsSentCount || 0} &bull; Predane forme: {reportData.summary.submittedMemberFormsCount || 0} &bull; Rođendani/Pozivnice: {reportData.summary.birthdayEmailsSentCount || 0}/{reportData.summary.invitationsSentCount || 0}</td>
+                        <td className="p-2.5 text-right font-bold">{reportData.summary.submittedMemberFormsCount || 0}</td>
+                      </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1307,6 +1738,8 @@ export function ReportsContent() {
             /* ─── DETALJNI IZVJEŠTAJ (POTPUNI POPIS) ────────────────────────── */
             <div className="space-y-6">
           {/* II. DETALJAN POPIS NOVIH ČLANOVA */}
+          {showSec("membership") && (
+          <>
           <div className="space-y-2 pt-2">
             <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider flex items-center justify-between border-b border-border pb-1.5">
               <span className="flex items-center gap-2">
@@ -1419,18 +1852,47 @@ export function ReportsContent() {
               </div>
             )}
           </div>
+          </>
+          )}
 
-          {/* III. EVIDENCIJA UPLATA ČLANARINA */}
+          {/* III. EVIDENCIJA UPLATA ČLANARINA I PODSJETNIKA */}
+          {showSec("finances") && (
           <div className="space-y-2 pt-2">
             <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider flex items-center justify-between border-b border-border pb-1.5">
               <span className="flex items-center gap-2">
                 <DollarSign className="h-4 w-4 text-[#CEA369]" />
-                III. Evidencija uplata članarina ({reportData.details.payments.length})
+                III. Evidencija uplata članarina i podsjetnika ({reportData.details.payments.length})
               </span>
               <span className="text-emerald-700 font-bold text-sm">
-                Ukupno uplate: {reportData.summary.paymentsTotalAmount.toFixed(2)} €
+                Ukupno uplate: {Number(reportData.summary.paymentsTotalAmount || 0).toFixed(2)} €
               </span>
             </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-2.5">
+                <span className="text-[11px] text-emerald-900 block">Stopa naplativosti</span>
+                <span className="text-base font-bold text-emerald-800">{reportData.summary.collectionRatePct ?? 0}%</span>
+                <span className="text-[10px] text-slate-600 block">
+                  {reportData.summary.uniquePayingMembersCount ?? 0} / {reportData.details?.collectionStats?.billableMembersCount ?? 0} obveznika
+                </span>
+              </div>
+              <div className="rounded-lg border border-border bg-slate-50/70 p-2.5">
+                <span className="text-[11px] text-muted-foreground block">1. opomena za članarinu</span>
+                <span className="text-base font-bold text-[#1B2B36]">{reportData.details?.paymentReminders?.firstRemindersInPeriod ?? 0}</span>
+                <span className="text-[10px] text-slate-500 block">Poslano u razdoblju</span>
+              </div>
+              <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-2.5">
+                <span className="text-[11px] text-amber-900 block">2. ljudski podsjetnik</span>
+                <span className="text-base font-bold text-amber-800">{reportData.details?.paymentReminders?.secondRemindersInPeriod ?? 0}</span>
+                <span className="text-[10px] text-amber-700 block">Hlađenje: {reportData.details?.paymentReminders?.cooldownDays ?? 21} d.</span>
+              </div>
+              <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-2.5">
+                <span className="text-[11px] text-blue-900 block">Uplatilo nakon podsjetnika</span>
+                <span className="text-base font-bold text-blue-800">
+                  {reportData.details?.paymentReminders?.convertedAfterReminderCount ?? 0} ({reportData.details?.paymentReminders?.conversionRatePct ?? 0}%)
+                </span>
+                <span className="text-[10px] text-blue-700 block">Konverzija opomena</span>
+              </div>
+            </div>
             {reportData.details.payments.length === 0 ? (
               <p className="text-xs text-muted-foreground italic py-1">U ovom razdoblju nema evidentiranih uplata članarina.</p>
             ) : (
@@ -1468,72 +1930,131 @@ export function ReportsContent() {
               </div>
             )}
           </div>
+          )}
 
-          {/* IV. EVIDENCIJA DONACIJA */}
-          {reportData.details.donations.length > 0 && (
-            <div className="space-y-2 pt-2">
+          {/* IV. EVIDENCIJA DONACIJA I LIJEVAK KAMPANJE */}
+          {showSec("donations") && (
+            <div className="space-y-3 pt-2">
               <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider flex items-center justify-between border-b border-border pb-1.5">
                 <span className="flex items-center gap-2">
                   <HeartHandshake className="h-4 w-4 text-[#CEA369]" />
-                  IV. Evidencija primljenih donacija ({reportData.details.donations.length})
+                  IV. Evidencija donacija i lijevak kampanje ({reportData.details.donations.length})
                 </span>
                 <span className="text-[#CEA369] font-bold text-sm">
-                  Ukupno donacije: {reportData.summary.donationsTotalAmount.toFixed(2)} €
+                  Ukupno donacije: {Number(reportData.summary.donationsTotalAmount || 0).toFixed(2)} €
                 </span>
               </h3>
-              <div className="overflow-x-auto rounded-lg border border-border text-xs">
-                <table className="w-full text-left">
-                  <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-border">
-                    <tr>
-                      <th className="p-2">R.br.</th>
-                      <th className="p-2">Donator / Pravna osoba</th>
-                      <th className="p-2">Grad</th>
-                      <th className="p-2">E-mail</th>
-                      <th className="p-2">Datum donacije</th>
-                      <th className="p-2">Svrha / Bilješka</th>
-                      <th className="p-2 text-right">Iznos (€)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {reportData.details.donations.map((d: any, idx: number) => (
-                      <tr key={d.id} className="hover:bg-slate-50/70">
-                        <td className="p-2 text-slate-500 font-mono">{idx + 1}.</td>
-                        <td className="p-2 font-medium text-slate-900">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span>{d.name}</span>
-                            {d.isMemberDonor && (
-                              <Badge
-                                variant="outline"
-                                className="text-[10px] bg-blue-50 text-blue-800 border-blue-200 font-normal"
-                              >
-                                Član Društva
+
+              {reportData.details?.donationsCampaign && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                  <div className="rounded-lg border border-border bg-slate-50/70 p-2.5">
+                    <span className="text-[11px] text-muted-foreground block">Poslani pozivi</span>
+                    <span className="text-base font-bold text-[#1B2B36]">{reportData.details.donationsCampaign.initialEmailsSentInPeriod}</span>
+                  </div>
+                  <div className="rounded-lg border border-border bg-slate-50/70 p-2.5">
+                    <span className="text-[11px] text-muted-foreground block">AI podsjetnici</span>
+                    <span className="text-base font-bold text-indigo-700">{reportData.details.donationsCampaign.followUpEmailsSentInPeriod}</span>
+                  </div>
+                  <div className="rounded-lg border border-border bg-slate-50/70 p-2.5">
+                    <span className="text-[11px] text-muted-foreground block">Bounce / Odjave</span>
+                    <span className="text-base font-bold text-red-700">
+                      {reportData.details.donationsCampaign.bouncedInPeriod} / {reportData.details.donationsCampaign.optOutsInPeriod}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-border bg-slate-50/70 p-2.5">
+                    <span className="text-[11px] text-muted-foreground block">Potvrde (Izd./Čeka)</span>
+                    <span className="text-base font-bold text-emerald-700">
+                      {reportData.details.donationsCampaign.receiptsIssuedCount} / {reportData.details.donationsCampaign.receiptsPendingCount}
+                    </span>
+                  </div>
+                  <div className="rounded-lg border border-border bg-slate-50/70 p-2.5">
+                    <span className="text-[11px] text-muted-foreground block">Poslane zahvale</span>
+                    <span className="text-base font-bold text-[#1B2B36]">{reportData.details.donationsCampaign.thankYouSentInPeriod}</span>
+                  </div>
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-2.5">
+                    <span className="text-[11px] text-amber-900 block">Cilj kampanje (ukupno)</span>
+                    <span className="text-base font-bold text-amber-800">{reportData.details.donationsCampaign.targetProgressPct}%</span>
+                    <span className="text-[10px] text-amber-700 block">
+                      {Number(reportData.details.donationsCampaign.totalCollectedAllTimeEur || 0).toFixed(0)} / {Number(reportData.details.donationsCampaign.campaignTargetEur || 0).toFixed(0)} €
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {reportData.details.donations.length === 0 ? (
+                <p className="text-xs text-muted-foreground italic py-1">
+                  U odabranom razdoblju nema evidentiranih donacija.
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-border text-xs">
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-border">
+                      <tr>
+                        <th className="p-2">R.br.</th>
+                        <th className="p-2">Donator / Pravna osoba</th>
+                        <th className="p-2">Grad / E-pošta</th>
+                        <th className="p-2">Datum donacije</th>
+                        <th className="p-2">Potvrda / Način</th>
+                        <th className="p-2">Svrha / Bilješka</th>
+                        <th className="p-2 text-right">Iznos (€)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {reportData.details.donations.map((d: any, idx: number) => (
+                        <tr key={d.id} className="hover:bg-slate-50/70">
+                          <td className="p-2 text-slate-500 font-mono">{idx + 1}.</td>
+                          <td className="p-2 font-medium text-slate-900">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span>{d.name}</span>
+                              {d.isMemberDonor && (
+                                <Badge
+                                  variant="outline"
+                                  className="text-[10px] bg-blue-50 text-blue-800 border-blue-200 font-normal"
+                                >
+                                  Član Društva
+                                </Badge>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-2 text-slate-600 text-[11px]">
+                            <div>{d.city || "—"}</div>
+                            <div className="font-mono text-slate-500">{d.email || ""}</div>
+                          </td>
+                          <td className="p-2 text-slate-600">{formatDateDMY(d.donated_at)}</td>
+                          <td className="p-2 text-[11px]">
+                            <span className="text-slate-700">{d.payment_method || "Transakcijski"}</span>
+                            {d.receipt_issued && (
+                              <Badge variant="outline" className="ml-1.5 text-[10px] bg-emerald-50 text-emerald-700 border-emerald-200">
+                                Potvrda izdana
                               </Badge>
                             )}
-                          </div>
-                        </td>
-                        <td className="p-2 text-slate-600">{d.city || "—"}</td>
-                        <td className="p-2 text-slate-600 font-mono text-[11px]">{d.email || "—"}</td>
-                        <td className="p-2 text-slate-600">{formatDateDMY(d.donated_at)}</td>
-                        <td className="p-2 text-slate-500 italic">{d.donation_note || "Podrška radu društva"}</td>
-                        <td className="p-2 text-right font-bold text-[#CEA369]">{Number(d.donated_amount).toFixed(2)} €</td>
+                          </td>
+                          <td className="p-2 text-slate-500 italic">{d.donation_note || "Podrška radu društva"}</td>
+                          <td className="p-2 text-right font-bold text-[#CEA369]">{Number(d.donated_amount).toFixed(2)} €</td>
+                        </tr>
+                      ))}
+                      <tr className="bg-slate-100/70 font-bold border-t-2 border-border">
+                        <td colSpan={6} className="p-2 text-right text-slate-700">UKUPAN ZBROJ DONACIJA:</td>
+                        <td className="p-2 text-right text-[#CEA369]">{Number(reportData.summary.donationsTotalAmount || 0).toFixed(2)} €</td>
                       </tr>
-                    ))}
-                    <tr className="bg-slate-100/70 font-bold border-t-2 border-border">
-                      <td colSpan={6} className="p-2 text-right text-slate-700">UKUPAN ZBROJ DONACIJA:</td>
-                      <td className="p-2 text-right text-[#CEA369]">{reportData.summary.donationsTotalAmount.toFixed(2)} €</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
-          {/* V. SJEDNICE I GLASOVANJA */}
+          {/* V. SJEDNICE I VI. PREDAVANJA S PRISUTNOŠĆU */}
+          {showSec("events") && (
+          <>
           <div className="space-y-2 pt-2">
             <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider flex items-center justify-between border-b border-border pb-1.5">
               <span className="flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-[#CEA369]" />
                 V. Održane sjednice Odbora i Skupštine ({reportData.details.meetings.length})
+              </span>
+              <span className="text-xs font-semibold text-slate-600 normal-case">
+                Ukupno prisutnih: <strong>{reportData.summary.meetingsTotalAttendees ?? 0}</strong> (prosjek {reportData.summary.meetingsAvgAttendees ?? 0})
               </span>
             </h3>
             {reportData.details.meetings.length === 0 ? (
@@ -1548,6 +2069,7 @@ export function ReportsContent() {
                       <th className="p-2">Naziv sjednice</th>
                       <th className="p-2">Vrsta</th>
                       <th className="p-2">Lokacija</th>
+                      <th className="p-2 text-center">Prisutni</th>
                       <th className="p-2">Status</th>
                     </tr>
                   </thead>
@@ -1561,6 +2083,10 @@ export function ReportsContent() {
                         <td className="p-2 font-medium">{m.title}</td>
                         <td className="p-2 text-slate-600 capitalize">{m.type || "redovna"}</td>
                         <td className="p-2 text-slate-600">{m.location || "Sjedište društva"}</td>
+                        <td className="p-2 text-center font-mono text-[11px]">
+                          <strong>{m.totalAttendeesCount ?? 0}</strong>{" "}
+                          <span className="text-slate-500">({m.memberAttendeesCount ?? 0}+{m.externalAttendeesCount ?? 0})</span>
+                        </td>
                         <td className="p-2">
                           <Badge variant="outline" className="text-[10px]">{m.status || "održano"}</Badge>
                         </td>
@@ -1572,12 +2098,14 @@ export function ReportsContent() {
             )}
           </div>
 
-          {/* VI. PREDAVANJA I DRUŽENJA */}
           <div className="space-y-2 pt-2">
             <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider flex items-center justify-between border-b border-border pb-1.5">
               <span className="flex items-center gap-2">
                 <Mic className="h-4 w-4 text-[#CEA369]" />
                 VI. Održana predavanja i kulturna druženja ({reportData.details.lectures.length})
+              </span>
+              <span className="text-xs font-semibold text-slate-600 normal-case">
+                Ukupno prisutnih: <strong>{reportData.summary.lecturesTotalAttendees ?? 0}</strong> (prosjek {reportData.summary.lecturesAvgAttendees ?? 0})
               </span>
             </h3>
             {reportData.details.lectures.length === 0 ? (
@@ -1592,6 +2120,7 @@ export function ReportsContent() {
                       <th className="p-2">Naslov i tema</th>
                       <th className="p-2">Predavač / Domaćin</th>
                       <th className="p-2">Lokacija</th>
+                      <th className="p-2 text-center">Prisutni</th>
                       <th className="p-2">Status</th>
                     </tr>
                   </thead>
@@ -1605,6 +2134,10 @@ export function ReportsContent() {
                         <td className="p-2 font-medium">{l.title}</td>
                         <td className="p-2 text-slate-700">{l.host || "—"}</td>
                         <td className="p-2 text-slate-600">{l.location || "Sjedište društva"}</td>
+                        <td className="p-2 text-center font-mono text-[11px]">
+                          <strong>{l.totalAttendeesCount ?? 0}</strong>{" "}
+                          <span className="text-slate-500">({l.memberAttendeesCount ?? 0}+{l.externalAttendeesCount ?? 0})</span>
+                        </td>
                         <td className="p-2">
                           <Badge variant="outline" className="text-[10px]">{l.status || "održano"}</Badge>
                         </td>
@@ -1615,8 +2148,12 @@ export function ReportsContent() {
               </div>
             )}
           </div>
+          </>
+          )}
 
-          {/* VII. E-MAIL KOMUNIKACIJA I KORESPONDENCIJA */}
+          {/* VII. E-MAIL KOMUNIKACIJA I VIII. DNEVNIK OPERACIJA */}
+          {showSec("communication_logs") && (
+          <>
           <div className="space-y-3 pt-2">
             <h3 className="font-bold text-sm text-[#1B2B36] uppercase tracking-wider flex items-center justify-between border-b border-border pb-1.5">
               <span className="flex items-center gap-2">
@@ -1789,9 +2326,12 @@ export function ReportsContent() {
               </div>
             )}
           </div>
+          </>
+          )}
 
           {/* DODATNO POGLAVLJE: PRIKUPLJENI PODACI ČLANOVA, DJELATNOST PO MODULIMA I NADOGRADNJE APLIKACIJE */}
           <div className="space-y-6 pt-4 border-t border-border">
+            {showSec("membership") && (
             <div className="space-y-3">
               <h3 className="font-serif text-base font-bold text-[#1B2B36] border-b border-slate-200 pb-1.5">
                 IX. Prikupljeni podaci članova i popunjenost matične knjige
@@ -1845,19 +2385,25 @@ export function ReportsContent() {
                 </div>
               )}
             </div>
+            )}
 
-            {/* X. OSTALA DJELOVANJA DRUŠTVA (UPITI, ISTRAŽIVAČI, ANKETA ZADOVOLJSTVA, PROJEKTI, KNJIŽNICA, GLASOVANJA) */}
+            {/* X. RODOSLOVNA ISTRAŽIVANJA, ZATVORENI PREDMETI, ISTRAŽIVAČI I ZADOVOLJSTVO */}
+            {showSec("research") && (
             <div className="space-y-4">
               <h3 className="font-serif text-base font-bold text-[#1B2B36] border-b border-slate-200 pb-1.5 flex items-center gap-2">
                 <FileSearch className="h-4 w-4 text-[#CEA369]" />
-                X. Rodoslovna istraživanja, raspodjela po istraživačima, zadovoljstvo korisnika i ostali moduli
+                X. Rodoslovna istraživanja, zatvoreni predmeti i zadovoljstvo korisnika
               </h3>
 
-              {/* 4 KPI kartice za istraživačke upite */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              {/* 5 KPI kartica za istraživačke upite */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                 <div className="rounded-lg border border-border bg-white p-3">
-                  <span className="text-muted-foreground block text-[11px]">Zaprimljeno upita u razdoblju</span>
+                  <span className="text-muted-foreground block text-[11px]">Zaprimljeno u razdoblju</span>
                   <span className="text-xl font-bold text-[#1B2B36]">{reportData.summary.inquiriesCount || 0}</span>
+                </div>
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3">
+                  <span className="text-emerald-900 block text-[11px]">Zatvoreno u razdoblju</span>
+                  <span className="text-xl font-bold text-emerald-700">{reportData.summary.inquiriesClosedInPeriodCount || 0}</span>
                 </div>
                 <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3">
                   <span className="text-blue-900 block text-[11px]">Proslijeđeno istraživačima</span>
@@ -1867,19 +2413,23 @@ export function ReportsContent() {
                   <span className="text-amber-900 block text-[11px]">Još u postupku</span>
                   <span className="text-xl font-bold text-amber-800">{reportData.summary.inProgressInquiriesCount || 0}</span>
                   <span className="text-[10px] text-amber-700 block">
-                    U radu: {reportData.summary.activeInProgressInquiriesCount || 0} &bull; Čeka dodjelu: {reportData.summary.unassignedInquiriesCount || 0}
+                    U radu: {reportData.summary.activeInProgressInquiriesCount || 0} &bull; Čeka: {reportData.summary.unassignedInquiriesCount || 0}
                   </span>
                 </div>
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3">
-                  <span className="text-emerald-900 block text-[11px]">Završeno / zatvoreno</span>
-                  <span className="text-xl font-bold text-emerald-700">{reportData.summary.completedInquiriesCount || 0}</span>
+                <div className="rounded-lg border border-border bg-slate-50/80 p-3">
+                  <span className="text-muted-foreground block text-[11px]">Prosj. trajanje rješavanja</span>
+                  <span className="text-xl font-bold text-[#1B2B36]">
+                    {reportData.summary.avgResolutionDays !== null && reportData.summary.avgResolutionDays !== undefined
+                      ? `${reportData.summary.avgResolutionDays} d.`
+                      : "—"}
+                  </span>
                 </div>
               </div>
 
               {/* Raspodjela proslijeđenih upita po istraživačima */}
               <div className="overflow-x-auto rounded-lg border border-border text-xs">
                 <div className="bg-slate-100/90 px-3 py-1.5 border-b border-border font-semibold text-slate-700 text-[11px] uppercase tracking-wider">
-                  A) Raspodjela proslijeđenih istraživanja po istraživačima ({(reportData.details.inquiriesByResearcher || []).length})
+                  A) Raspodjela istraživanja po istraživačima ({(reportData.details.inquiriesByResearcher || []).length})
                 </div>
                 {(reportData.details.inquiriesByResearcher || []).length === 0 ? (
                   <p className="p-3 text-xs text-muted-foreground italic">
@@ -1893,7 +2443,7 @@ export function ReportsContent() {
                         <th className="p-2">Istraživač</th>
                         <th className="p-2 text-right">Proslijeđeno</th>
                         <th className="p-2 text-right">U postupku</th>
-                        <th className="p-2 text-right">Završeno</th>
+                        <th className="p-2 text-right">Zatvoreno (razd.)</th>
                         <th className="p-2">Predmeti</th>
                       </tr>
                     </thead>
@@ -1904,9 +2454,9 @@ export function ReportsContent() {
                           <td className="p-2 font-semibold text-slate-900">{rg.researcherName}</td>
                           <td className="p-2 text-right font-bold text-[#1B2B36] font-mono">{rg.totalAssigned}</td>
                           <td className="p-2 text-right font-semibold text-amber-700 font-mono">{rg.inProgressCount}</td>
-                          <td className="p-2 text-right font-semibold text-emerald-700 font-mono">{rg.completedCount}</td>
+                          <td className="p-2 text-right font-semibold text-emerald-700 font-mono">{rg.closedInPeriodCount ?? rg.completedCount}</td>
                           <td className="p-2 text-slate-600 text-[11px]">
-                            {(rg.inquiries || []).map((iq: any) => `#${iq.id} ${iq.subject} (${iq.statusLabel})`).join(" • ")}
+                            {(rg.inquiries || []).map((iq: any) => `#${iq.id} ${iq.subject} (${iq.statusLabel})`).join(" • ") || "Predmeti iz ranijih razdoblja"}
                           </td>
                         </tr>
                       ))}
@@ -1966,6 +2516,48 @@ export function ReportsContent() {
                               <span className="text-slate-400">—</span>
                             )}
                           </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* B2) Popis zatvorenih predmeta u razdoblju (uklj. ranije zaprimljene) */}
+              {(reportData.details.closedInquiries || []).length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-emerald-200 text-xs">
+                  <div className="bg-emerald-50/80 px-3 py-1.5 border-b border-emerald-200 font-semibold text-emerald-950 text-[11px] uppercase tracking-wider">
+                    B2) Završeni i zatvoreni predmeti u razdoblju ({reportData.details.closedInquiries.length})
+                  </div>
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-border text-[11px]">
+                      <tr>
+                        <th className="p-2 w-14">ID</th>
+                        <th className="p-2 whitespace-nowrap">Zaprimljeno</th>
+                        <th className="p-2 whitespace-nowrap">Zatvoreno</th>
+                        <th className="p-2">Predmet / Tema</th>
+                        <th className="p-2">Naručitelj</th>
+                        <th className="p-2">Istraživač</th>
+                        <th className="p-2 text-right">Trajanje</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {reportData.details.closedInquiries.map((ci: any) => (
+                        <tr key={ci.id} className="hover:bg-slate-50/70">
+                          <td className="p-2 font-mono text-slate-500">#{ci.id}</td>
+                          <td className="p-2 text-slate-600 whitespace-nowrap">{formatDateDMY(ci.receivedDate)}</td>
+                          <td className="p-2 font-semibold text-emerald-700 whitespace-nowrap">{formatDateDMY(ci.closedDate)}</td>
+                          <td className="p-2 text-slate-800">
+                            {ci.subject}
+                            {ci.receivedBeforePeriod && (
+                              <Badge variant="outline" className="ml-1.5 text-[10px] bg-blue-50 text-blue-700 border-blue-200">
+                                raniji upit
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="p-2 text-slate-700">{ci.requester_name}</td>
+                          <td className="p-2 text-slate-700">{ci.assigned_to_name}</td>
+                          <td className="p-2 text-right font-mono font-semibold text-slate-800">{ci.resolutionDays} d.</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2060,31 +2652,341 @@ export function ReportsContent() {
                 )
               })()}
 
-              {/* Ostali moduli u 3 kartice */}
+            </div>
+            )}
+
+            {/* XI. PROJEKTI, KNJIŽNICA (DIGITALIZACIJA) I GLASOVANJA */}
+            {showSec("projects_library_polls") && (
+            <div className="space-y-4">
+              <h3 className="font-serif text-base font-bold text-[#1B2B36] border-b border-slate-200 pb-1.5 flex items-center gap-2">
+                <FolderKanban className="h-4 w-4 text-[#CEA369]" />
+                XI. Projekti, knjižnica (digitalizacija) i elektronička glasovanja
+              </h3>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <div className="rounded-lg border border-border bg-white p-3">
                   <span className="text-muted-foreground block text-[11px]">Projekti društva</span>
                   <span className="text-lg font-bold text-[#1B2B36]">
-                    {reportData.summary.activeProjectsCount ?? reportData.summary.projectsCount ?? 0} aktivnih / {reportData.summary.projectsCount || 0} ukupno
+                    {reportData.summary.activeProjectsCount ?? 0} aktivnih / {reportData.summary.projectsCount || 0} ukupno
                   </span>
                 </div>
                 <div className="rounded-lg border border-border bg-white p-3">
-                  <span className="text-muted-foreground block text-[11px]">Nove knjige / časopisi</span>
+                  <span className="text-muted-foreground block text-[11px]">Knjižnica (ukupno / digitalizirano)</span>
                   <span className="text-lg font-bold text-[#1B2B36]">
-                    {reportData.summary.newBooksCount || 0} / {reportData.summary.newJournalsCount || 0}
+                    {reportData.details?.libraryStats?.totalBooks ?? 0} knjiga ({reportData.details?.libraryStats?.digitizedBooksCount ?? 0} dig.) &bull; {reportData.details?.libraryStats?.totalJournals ?? 0} čas.
+                  </span>
+                  <span className="text-[10px] text-slate-500 block">
+                    Novo u razdoblju: {reportData.summary.newBooksCount || 0} knj. / {reportData.summary.newJournalsCount || 0} čas. &bull; Suglasnost prava: {reportData.details?.libraryStats?.rightsConsentCount ?? 0}/{reportData.details?.libraryStats?.rightsContactedCount ?? 0}
                   </span>
                 </div>
                 <div className="rounded-lg border border-border bg-white p-3">
-                  <span className="text-muted-foreground block text-[11px]">Odluke i e-glasovanja</span>
+                  <span className="text-muted-foreground block text-[11px]">Provedena glasovanja i ankete</span>
                   <span className="text-lg font-bold text-[#1B2B36]">{reportData.summary.votesCount || 0}</span>
                 </div>
               </div>
-            </div>
 
-            {/* XI. PROMJENE I NADOGRADNJE U APLIKACIJI (CHANGELOG) */}
+              {(reportData.details.projects || []).length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-border text-xs">
+                  <div className="bg-slate-100/90 px-3 py-1.5 border-b border-border font-semibold text-slate-700 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                    <FolderKanban className="h-3.5 w-3.5 text-[#CEA369]" />
+                    Popis projekata društva ({reportData.details.projects.length})
+                  </div>
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-border text-[11px]">
+                      <tr>
+                        <th className="p-2">Naziv projekta</th>
+                        <th className="p-2">Voditelj</th>
+                        <th className="p-2">Status</th>
+                        <th className="p-2 text-right">Napredak</th>
+                        <th className="p-2 text-right">Početak</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {reportData.details.projects.slice(0, 25).map((p: any) => (
+                        <tr key={p.id} className="hover:bg-slate-50/70">
+                          <td className="p-2 font-medium text-slate-900">{p.title}</td>
+                          <td className="p-2 text-slate-600">{p.lead_member_name || "—"}</td>
+                          <td className="p-2">
+                            <Badge variant="outline" className="text-[10px]">{p.status || "active"}</Badge>
+                          </td>
+                          <td className="p-2 text-right font-mono font-semibold text-emerald-700">{p.progress ?? 0}%</td>
+                          <td className="p-2 text-right text-slate-500">{formatDateDMY(p.start_date || p.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {((reportData.details.books || []).length > 0 || (reportData.details.journals || []).length > 0) && (
+                <div className="overflow-x-auto rounded-lg border border-border text-xs">
+                  <div className="bg-slate-100/90 px-3 py-1.5 border-b border-border font-semibold text-slate-700 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                    <BookOpen className="h-3.5 w-3.5 text-[#CEA369]" />
+                    Novo dodano u knjižnicu u razdoblju ({(reportData.details.books || []).length + (reportData.details.journals || []).length})
+                  </div>
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-border text-[11px]">
+                      <tr>
+                        <th className="p-2">Vrsta</th>
+                        <th className="p-2">Naslov</th>
+                        <th className="p-2">Autor / Izdavač</th>
+                        <th className="p-2">Digitalizacija / Svesci</th>
+                        <th className="p-2 text-right">Dodano</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {(reportData.details.books || []).map((b: any) => (
+                        <tr key={`b-${b.id}`} className="hover:bg-slate-50/70">
+                          <td className="p-2 font-semibold text-slate-700">Knjiga</td>
+                          <td className="p-2 font-medium text-slate-900">{b.title}</td>
+                          <td className="p-2 text-slate-600">{b.author || b.publisher || "—"}</td>
+                          <td className="p-2 text-slate-600">
+                            {b.is_scanned ? "Skenirano" : "Neskenirano"} / {b.is_digitized ? "Digitalizirano" : "Nedigitalizirano"}
+                          </td>
+                          <td className="p-2 text-right text-slate-500">{formatDateDMY(b.created_at)}</td>
+                        </tr>
+                      ))}
+                      {(reportData.details.journals || []).map((j: any) => (
+                        <tr key={`j-${j.id}`} className="hover:bg-slate-50/70">
+                          <td className="p-2 font-semibold text-slate-700">Časopis</td>
+                          <td className="p-2 font-medium text-slate-900">{j.title}</td>
+                          <td className="p-2 text-slate-600">{j.publisher || "—"}</td>
+                          <td className="p-2 text-slate-600">{j.issue || j.category || "—"}</td>
+                          <td className="p-2 text-right text-slate-500">{formatDateDMY(j.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {(reportData.details.votes || []).length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-border text-xs">
+                  <div className="bg-slate-100/90 px-3 py-1.5 border-b border-border font-semibold text-slate-700 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                    <Vote className="h-3.5 w-3.5 text-[#CEA369]" />
+                    Provedena elektronička glasovanja ({reportData.details.votes.length})
+                  </div>
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-border text-[11px]">
+                      <tr>
+                        <th className="p-2">Predmet glasovanja</th>
+                        <th className="p-2">Vodeći izbor</th>
+                        <th className="p-2">Status</th>
+                        <th className="p-2 text-right">Glasova</th>
+                        <th className="p-2 text-right">Datum</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {reportData.details.votes.map((v: any, idx: number) => (
+                        <tr key={`${v.source}-${v.id}-${idx}`} className="hover:bg-slate-50/70">
+                          <td className="p-2 font-medium text-slate-900">{v.title}</td>
+                          <td className="p-2 text-slate-600">{v.winningOption || "—"}</td>
+                          <td className="p-2">
+                            <Badge variant="outline" className="text-[10px]">{v.status || "active"}</Badge>
+                          </td>
+                          <td className="p-2 text-right font-mono font-semibold text-[#1B2B36]">{v.totalCast ?? 0}</td>
+                          <td className="p-2 text-right text-slate-500">{formatDateDMY(v.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            )}
+
+            {/* XII. ARHIV KONTAKTIRANJA I OBAVIJESTI TIJELIMA DRUŠTVA */}
+            {showSec("archive_board") && (
+            <div className="space-y-4">
+              <h3 className="font-serif text-base font-bold text-[#1B2B36] border-b border-slate-200 pb-1.5 flex items-center gap-2">
+                <Archive className="h-4 w-4 text-[#CEA369]" />
+                XII. Arhiv kontaktiranja članova i službene obavijesti tijelima društva
+              </h3>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-lg border border-border bg-white p-3">
+                  <span className="text-muted-foreground block text-[11px]">Kontaktirano u Arhivu (razdoblje)</span>
+                  <span className="text-lg font-bold text-[#1B2B36]">{reportData.details?.archiveSummary?.contactedInPeriodCount ?? 0}</span>
+                  <span className="text-[10px] text-slate-500 block">
+                    Ukupno ikad kontaktirano: {reportData.details?.archiveSummary?.totalEverContactedCount ?? 0}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-border bg-white p-3">
+                  <span className="text-muted-foreground block text-[11px]">Preostalo za kontaktirati</span>
+                  <span className="text-lg font-bold text-amber-700">{reportData.details?.archiveSummary?.remainingUncontactedCount ?? 0}</span>
+                </div>
+                <div className="rounded-lg border border-border bg-white p-3">
+                  <span className="text-muted-foreground block text-[11px]">Obavijesti poslane tijelima</span>
+                  <span className="text-lg font-bold text-[#1B2B36]">{(reportData.details?.boardAnnouncements || []).length}</span>
+                </div>
+              </div>
+
+              {(reportData.details?.archiveContacts || []).length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-border text-xs">
+                  <div className="bg-slate-100/90 px-3 py-1.5 border-b border-border font-semibold text-slate-700 text-[11px] uppercase tracking-wider">
+                    Zadnji kontakti u modulu Arhiv ({reportData.details.archiveContacts.length})
+                  </div>
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-border text-[11px]">
+                      <tr>
+                        <th className="p-2">Datum</th>
+                        <th className="p-2">Član</th>
+                        <th className="p-2">Ishod</th>
+                        <th className="p-2">Kontaktirao/la</th>
+                        <th className="p-2">Bilješka</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {reportData.details.archiveContacts.slice(0, 20).map((ac: any, idx: number) => (
+                        <tr key={`${ac.memberId}-${idx}`} className="hover:bg-slate-50/70">
+                          <td className="p-2 whitespace-nowrap text-slate-600">{formatDateDMY(ac.contactedAt)}</td>
+                          <td className="p-2 font-medium text-slate-900">{ac.memberName}</td>
+                          <td className="p-2 text-slate-700">{ac.contactResult}</td>
+                          <td className="p-2 text-slate-600">{ac.updatedByName}</td>
+                          <td className="p-2 text-slate-500 italic">{ac.note || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {(reportData.details?.boardAnnouncements || []).length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-border text-xs">
+                  <div className="bg-slate-100/90 px-3 py-1.5 border-b border-border font-semibold text-slate-700 text-[11px] uppercase tracking-wider flex items-center gap-1.5">
+                    <Bell className="h-3.5 w-3.5 text-[#CEA369]" />
+                    Službene obavijesti poslane tijelima društva ({reportData.details.boardAnnouncements.length})
+                  </div>
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-border text-[11px]">
+                      <tr>
+                        <th className="p-2">Datum i vrijeme</th>
+                        <th className="p-2">Predmet obavijesti</th>
+                        <th className="p-2">Pošiljatelj</th>
+                        <th className="p-2 text-right">Dostavljeno</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {reportData.details.boardAnnouncements.map((ba: any) => (
+                        <tr key={ba.id} className="hover:bg-slate-50/70">
+                          <td className="p-2 whitespace-nowrap text-slate-600">{formatDateTimeDMY(ba.sentAt)}</td>
+                          <td className="p-2 font-medium text-slate-900">{ba.subject}</td>
+                          <td className="p-2 text-slate-600">{ba.senderName}</td>
+                          <td className="p-2 text-right font-mono font-semibold text-emerald-700">
+                            {ba.sentCount}/{ba.totalRecipients} ({ba.attachmentsCount} pril.)
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            )}
+
+            {/* XIII. TIJELA DRUŠTVA, MANDATI I HIGIJENA PODATAKA */}
+            {showSec("governance_hygiene") && reportData.details?.governance && (
+            <div className="space-y-4">
+              <h3 className="font-serif text-base font-bold text-[#1B2B36] border-b border-slate-200 pb-1.5 flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 text-[#CEA369]" />
+                XIII. Sastav tijela društva, mandati i higijena podataka
+              </h3>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div className="rounded-lg border border-border bg-white p-3">
+                  <span className="text-muted-foreground block text-[11px]">Aktivni članovi tijela</span>
+                  <span className="text-lg font-bold text-[#1B2B36]">
+                    {(reportData.details.governance.activeBoardMembers || []).length}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3">
+                  <span className="text-amber-900 block text-[11px]">Mandati pred istekom (60 d.)</span>
+                  <span className="text-lg font-bold text-amber-800">
+                    {(reportData.details.governance.expiringMandates || []).length}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-red-200 bg-red-50/40 p-3">
+                  <span className="text-red-900 block text-[11px]">Oznaka „Ne kontaktirati”</span>
+                  <span className="text-lg font-bold text-red-700">
+                    {reportData.details.governance.doNotContactCount ?? 0}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-border bg-white p-3">
+                  <span className="text-muted-foreground block text-[11px]">Bez e-pošte / OIB-a</span>
+                  <span className="text-lg font-bold text-slate-800">
+                    {reportData.details.governance.missingEmailCount ?? 0} / {reportData.details.governance.missingOibCount ?? 0}
+                  </span>
+                </div>
+                <div className="rounded-lg border border-border bg-white p-3">
+                  <span className="text-muted-foreground block text-[11px]">Smeće (Obrisano / Vraćeno)</span>
+                  <span className="text-lg font-bold text-slate-800">
+                    {reportData.details.governance.trashSummary?.trashedInPeriodCount ?? 0} / {reportData.details.governance.trashSummary?.restoredInPeriodCount ?? 0}
+                  </span>
+                </div>
+              </div>
+
+              {(reportData.details.governance.expiringMandates || []).length > 0 && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50/40 p-3 space-y-2 text-xs">
+                  <div className="flex items-center gap-1.5 font-semibold text-amber-950">
+                    <AlertTriangle className="h-4 w-4 text-amber-600" />
+                    Upozorenje na mandate koji istječu unutar 60 dana ili su nedavno istekli:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {reportData.details.governance.expiringMandates.map((em: any, idx: number) => (
+                      <div key={idx} className="rounded border border-amber-200 bg-white px-2.5 py-1.5 flex items-center justify-between">
+                        <div>
+                          <span className="font-semibold text-slate-900">{em.memberName}</span>
+                          <span className="text-slate-600 block text-[11px]">{em.functionName}</span>
+                        </div>
+                        <Badge
+                          variant="outline"
+                          className={
+                            em.isExpiredRecently
+                              ? "bg-red-50 text-red-700 border-red-200 text-[10px]"
+                              : "bg-amber-50 text-amber-800 border-amber-300 text-[10px]"
+                          }
+                        >
+                          {formatDateDMY(em.endDate)} ({em.isExpiredRecently ? `istekao ${Math.abs(em.daysRemaining)} d.` : `još ${em.daysRemaining} d.`})
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(reportData.details.governance.activeBoardMembers || []).length > 0 && (
+                <div className="overflow-x-auto rounded-lg border border-border text-xs">
+                  <div className="bg-slate-100/90 px-3 py-1.5 border-b border-border font-semibold text-slate-700 text-[11px] uppercase tracking-wider">
+                    Aktivni sastav tijela društva ({reportData.details.governance.activeBoardMembers.length})
+                  </div>
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-border text-[11px]">
+                      <tr>
+                        <th className="p-2">Član tijela</th>
+                        <th className="p-2">Aktivne funkcije</th>
+                        <th className="p-2">E-pošta</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {reportData.details.governance.activeBoardMembers.map((bm: any) => (
+                        <tr key={bm.id} className="hover:bg-slate-50/70">
+                          <td className="p-2 font-medium text-slate-900">{bm.name}</td>
+                          <td className="p-2 text-slate-700">{(bm.functions || []).join(", ")}</td>
+                          <td className="p-2 font-mono text-[11px] text-slate-600">{bm.email || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+            )}
+
+            {/* XIV. PROMJENE I NADOGRADNJE U APLIKACIJI (CHANGELOG) */}
+            {showSec("communication_logs") && (
             <div className="space-y-3">
               <h3 className="font-serif text-base font-bold text-[#1B2B36] border-b border-slate-200 pb-1.5">
-                XI. Promjene i nadogradnje u aplikaciji „Rodoslovac” u odabranom razdoblju
+                XIV. Promjene i nadogradnje u aplikaciji „Rodoslovac” u odabranom razdoblju
               </h3>
               {reportData.details.appChangesInPeriod && reportData.details.appChangesInPeriod.length > 0 ? (
                 <div className="space-y-3">
@@ -2111,6 +3013,7 @@ export function ReportsContent() {
                 </p>
               )}
             </div>
+            )}
           </div>
             </div>
           )}
@@ -2347,6 +3250,20 @@ export function ReportsContent() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {reportData && (
+        <ReportSendBoardDialog
+          open={showSendBoardDialog}
+          onOpenChange={setShowSendBoardDialog}
+          startDate={startDate}
+          endDate={endDate}
+          reportType={reportType}
+          reportData={reportData}
+          selectedSections={selectedSections}
+          narrativeText={narrativeText}
+          templateId={templateId}
+        />
+      )}
     </div>
   )
 }
