@@ -158,20 +158,25 @@ export async function callGeminiJson<T = any>(
     })
   }
 
-  const generationConfig: Record<string, any> = {
-    temperature: params.temperature ?? 0.2,
-    responseMimeType: 'application/json',
-  }
-  if (/(?:2\.5|3\.|gemini-3|flash)/i.test(model)) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 }
-  }
+  const sendRequest = async (
+    targetModel: string,
+    opts: { withZeroThinking: boolean; withJsonMime: boolean }
+  ) => {
+    const generationConfig: Record<string, any> = {
+      temperature: params.temperature ?? 0.2,
+    }
+    if (opts.withJsonMime) {
+      generationConfig.responseMimeType = 'application/json'
+    }
+    if (opts.withZeroThinking && /^gemini-2\.5-flash/i.test(targetModel)) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 }
+    }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      targetModel
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`
 
-  try {
-    const res = await enqueueGeminiRequest(
+    return enqueueGeminiRequest(
       () =>
         fetch(url, {
           method: 'POST',
@@ -182,23 +187,78 @@ export async function callGeminiJson<T = any>(
             generationConfig,
           }),
         }),
-      { label: params.operation }
+      { label: `${params.operation}:${targetModel}` }
     )
+  }
+
+  let activeModel = model
+
+  try {
+    let usedZeroThinking = /^gemini-2\.5-flash/i.test(activeModel)
+    let res = await sendRequest(activeModel, {
+      withZeroThinking: usedZeroThinking,
+      withJsonMime: true,
+    })
+
+    if (res.status === 400 && usedZeroThinking) {
+      usedZeroThinking = false
+      res = await sendRequest(activeModel, {
+        withZeroThinking: false,
+        withJsonMime: true,
+      })
+    }
+
+    if (res.status === 400) {
+      res = await sendRequest(activeModel, {
+        withZeroThinking: false,
+        withJsonMime: false,
+      })
+    }
+
+    if (res.status === 404 || res.status === 503) {
+      const fallbackModels = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash']
+      for (const fbModel of fallbackModels) {
+        if (fbModel.toLowerCase() === activeModel.toLowerCase()) continue
+        let fbRes = await sendRequest(fbModel, {
+          withZeroThinking: /^gemini-2\.5-flash/i.test(fbModel),
+          withJsonMime: true,
+        })
+        if (fbRes.status === 400) {
+          fbRes = await sendRequest(fbModel, {
+            withZeroThinking: false,
+            withJsonMime: false,
+          })
+        }
+        if (fbRes.ok) {
+          activeModel = fbModel
+          res = fbRes
+          break
+        }
+      }
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '')
+      let detail = ''
+      try {
+        const errJson = JSON.parse(errText)
+        detail = String(errJson?.error?.message || '').trim()
+      } catch {
+        detail = errText.trim()
+      }
+      const shortDetail = detail ? `: ${detail.slice(0, 140)}` : ''
       recordApiUsage({
         provider: 'gemini',
         operation: params.operation,
-        model,
+        model: activeModel,
         statusCode: res.status,
         success: false,
-        errorMessage: `HTTP ${res.status}: ${errText.slice(0, 140)}`,
+        errorMessage: `HTTP ${res.status}${shortDetail}`,
       })
       return {
         ok: false,
         quotaExhausted: res.status === 429,
-        reason: `Gemini API greška (${res.status}).`,
+        reason: `Gemini API greška (${res.status})${shortDetail}`,
         quota: getGeminiQuotaGuard(priority),
       }
     }
@@ -208,7 +268,7 @@ export async function callGeminiJson<T = any>(
     recordApiUsage({
       provider: 'gemini',
       operation: params.operation,
-      model,
+      model: activeModel,
       inputTokens: Number(usageMeta.promptTokenCount || 0),
       outputTokens: Number(usageMeta.candidatesTokenCount || 0),
       statusCode: 200,
@@ -228,14 +288,14 @@ export async function callGeminiJson<T = any>(
     return {
       ok: true,
       data: parsed as T,
-      model,
+      model: activeModel,
       quota: getGeminiQuotaGuard(priority),
     }
   } catch (err: any) {
     recordApiUsage({
       provider: 'gemini',
       operation: params.operation,
-      model,
+      model: activeModel,
       statusCode: 500,
       success: false,
       errorMessage: err?.message || 'Mrežna greška pri pozivu Gemini API-ja.',

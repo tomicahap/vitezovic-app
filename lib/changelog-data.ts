@@ -73,6 +73,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "ispravak",
         text: "Ispravak fokusa prozora „Što je novo?” i stroga vidljivost modula prema dozvolama člana (components/dashboard-content.tsx, components/dashboard-health-guardian.tsx, components/app-sidebar.tsx, components/desktop-header-nav.tsx, components/global-quick-search.tsx, components/protected-route.tsx): prozor „Što je novo?” spušten je ispod sloja modalnih dijaloga (z-[45]) te se zatvara trenutno pri odabiru bilo koje stavke ili čestitke bez zamrzavanja ekrana, sve stavke u njemu vode izravno na odredišni modul, a članovima se u izborniku, Nadzornoj ploči i brzoj pretrazi prikazuju isključivo moduli za koje imaju izričito odobrenu dozvolu."
+      },
+      {
+        type: "ispravak",
+        text: "Ispravak Gemini API greške 400 kod AI asistenta u Knjižnici, Zapisnicima i Ljetopisu (lib/ai-assistant-server.ts): ograničeno je slanje thinkingConfig parametra isključivo na modele gemini-2.5-flash uz automatski ponovni pokušaj bez thinkingConfig/responseMimeType postavki i automatski fallback modela kod statusa 404/503."
       }
     ]
   },
