@@ -77,6 +77,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "ispravak",
         text: "Ispravak Gemini API greške 400 kod AI asistenta u Knjižnici, Zapisnicima i Ljetopisu (lib/ai-assistant-server.ts): ograničeno je slanje thinkingConfig parametra isključivo na modele gemini-2.5-flash uz automatski ponovni pokušaj bez thinkingConfig/responseMimeType postavki i automatski fallback modela kod statusa 404/503."
+      },
+      {
+        type: "ispravak",
+        text: "Poboljšano pronalaženje, pregled i lokalno preuzimanje slika naslovnica knjiga putem AI asistenta u Knjižnici (lib/ai-assistant-server.ts, app/api/ai/library-assist/route.ts, components/library-content.tsx): dodano je Gemini Google Search uzemljenje (useGoogleSearch), pretraga slika putem Serper Images i Tavily include_images, automatsko izvlačenje naslovnice iz og:image / twitter:image / JSON-LD metapodataka pronađenih knjižara i kataloga te Open Library ISBN fallback, provjera stvarnog formata slike (magic bytes) uz inline serverski pregled, podrška za odabir između više pronađenih kandidata naslovnice i robusno preuzimanje s browser zaglavljima u lokalnu mapu privitaka."
       }
     ]
   },

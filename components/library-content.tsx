@@ -69,7 +69,7 @@ function Lightbox({ url, name, onClose }: { url: string; name: string; onClose: 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4" onClick={onClose}>
       <button className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20" onClick={onClose}><X className="h-5 w-5" /></button>
-      <img src={url} alt={name} onClick={e => { e.stopPropagation(); setZoom(!zoom) }}
+      <img src={url} alt={name} referrerPolicy="no-referrer" onClick={e => { e.stopPropagation(); setZoom(!zoom) }}
         className={`max-h-[85vh] max-w-[90vw] rounded-lg object-contain shadow-2xl transition-all ${zoom ? "scale-110 cursor-zoom-out" : "cursor-zoom-in"}`} />
       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/50 px-4 py-1.5 text-xs text-white backdrop-blur">{name}</div>
     </div>
@@ -127,12 +127,21 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
     }>
     coverProposal: {
       proposedUrl: string
+      previewDataUrl?: string
+      source?: string
       currentUrl: string
       isMissing: boolean
     } | null
+    coverCandidates?: Array<{
+      url: string
+      source: string
+      previewDataUrl?: string
+      title?: string
+    }>
   } | null>(null)
   const [selectedProposalFields, setSelectedProposalFields] = useState<Record<string, boolean>>({})
   const [acceptCoverProposal, setAcceptCoverProposal] = useState(false)
+  const [selectedCoverUrl, setSelectedCoverUrl] = useState("")
   const fileRef = useRef<HTMLInputElement>(null)
 
   const aiFieldsList: string[] = Array.isArray(book.ai_enriched_fields) ? book.ai_enriched_fields : []
@@ -180,6 +189,7 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
         sourceUrl: data.sourceUrl || "",
         proposals: Array.isArray(data.proposals) ? data.proposals : [],
         coverProposal: data.coverProposal || null,
+        coverCandidates: Array.isArray(data.coverCandidates) ? data.coverCandidates : [],
       })
       const initialSelected: Record<string, boolean> = {}
       for (const p of data.proposals || []) {
@@ -187,6 +197,7 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
       }
       setSelectedProposalFields(initialSelected)
       setAcceptCoverProposal(Boolean(data.coverProposal?.isMissing))
+      setSelectedCoverUrl(String(data.coverProposal?.proposedUrl || ""))
 
       if (!data.found || ((data.proposals || []).length === 0 && !data.coverProposal)) {
         toast.info(data.sourceSummary || "Nisu pronađeni dodatni podaci na internetu.")
@@ -203,7 +214,8 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
   async function handleApplyOnlineProposals() {
     if (!onlineEnrichResult) return
     const chosenProposals = onlineEnrichResult.proposals.filter((p) => selectedProposalFields[p.field])
-    const wantCover = Boolean(acceptCoverProposal && onlineEnrichResult.coverProposal?.proposedUrl)
+    const targetCoverUrl = selectedCoverUrl || onlineEnrichResult.coverProposal?.proposedUrl || ""
+    const wantCover = Boolean(acceptCoverProposal && targetCoverUrl)
 
     if (chosenProposals.length === 0 && !wantCover) {
       toast.warning("Odaberite barem jedan predloženi podatak ili naslovnicu.")
@@ -228,23 +240,35 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
         }
       }
 
-      if (wantCover && onlineEnrichResult.coverProposal?.proposedUrl) {
+      let coverDownloaded = false
+      let coverDownloadError = ""
+      if (wantCover && targetCoverUrl) {
         const coverRes = await fetch("/api/ai/library-assist", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "download_cover",
             bookId: book.id,
-            imageUrl: onlineEnrichResult.coverProposal.proposedUrl,
+            imageUrl: targetCoverUrl,
           }),
         })
-        const coverData = await coverRes.json()
+        const coverData = await coverRes.json().catch(() => ({}))
         if (coverRes.ok && coverData.url) {
           updates.cover_url = coverData.url
           newlyEnrichedKeys.add("cover_url")
+          coverDownloaded = true
         } else {
-          toast.warning(coverData.error || "Slika naslovnice se nije mogla preuzeti, ostala polja su primijenjena.")
+          coverDownloadError = coverData?.error || "Slika naslovnice se nije mogla preuzeti."
         }
+      }
+
+      if (chosenProposals.length === 0 && wantCover && !coverDownloaded) {
+        toast.error(coverDownloadError || "Slika naslovnice se nije mogla preuzeti. Pokušajte s drugim kandidatom ako postoji.")
+        return
+      }
+
+      if (coverDownloadError) {
+        toast.warning(`${coverDownloadError} Ostala odabrana polja su primijenjena.`)
       }
 
       updates.ai_enriched_fields = Array.from(newlyEnrichedKeys)
@@ -365,7 +389,7 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                 className="block h-16 w-12 sm:h-20 sm:w-14 overflow-hidden rounded-lg border border-border bg-white shadow-xs hover:ring-2 hover:ring-accent transition-all"
                 title="Klikni za povećani prikaz naslovnice"
               >
-                <img src={book.cover_url} alt={book.naslov} className="h-full w-full object-cover" />
+                <img src={book.cover_url} alt={book.naslov} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
               </button>
               {aiFieldsList.includes("cover_url") && (
                 <span
@@ -509,30 +533,87 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                     </Button>
                   </div>
 
-                  {onlineEnrichResult.coverProposal && (
-                    <label className="flex items-start gap-3 rounded-lg border border-amber-200 bg-white p-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={acceptCoverProposal}
-                        onChange={(e) => setAcceptCoverProposal(e.target.checked)}
-                        className="mt-1 h-4 w-4 accent-emerald-700"
-                      />
-                      <img
-                        src={onlineEnrichResult.coverProposal.proposedUrl}
-                        alt="Predložena naslovnica"
-                        className="h-16 w-12 rounded border object-cover shrink-0 bg-slate-100"
-                      />
-                      <div className="min-w-0 text-xs space-y-0.5">
-                        <p className="font-semibold text-[#1B2B36]">
-                          Preuzmi i spremi naslovnicu knjige
-                          {onlineEnrichResult.coverProposal.isMissing ? " (nedostaje)" : " (zamijeni postojeću)"}
-                        </p>
-                        <p className="text-[11px] text-muted-foreground">
-                          Slika će biti lokalno preuzeta u mapu privitaka i označena kao ✨ AI.
-                        </p>
+                  {onlineEnrichResult.coverProposal && (() => {
+                    const coverOptions =
+                      onlineEnrichResult.coverCandidates && onlineEnrichResult.coverCandidates.length > 0
+                        ? onlineEnrichResult.coverCandidates
+                        : [
+                            {
+                              url: onlineEnrichResult.coverProposal.proposedUrl,
+                              previewDataUrl: onlineEnrichResult.coverProposal.previewDataUrl,
+                              source: onlineEnrichResult.coverProposal.source || "Online izvor",
+                            },
+                          ]
+                    const activeCover =
+                      coverOptions.find((c) => c.url === selectedCoverUrl) || coverOptions[0]
+                    const activePreviewSrc = activeCover.previewDataUrl || activeCover.url
+
+                    return (
+                      <div className="rounded-lg border border-amber-200 bg-white p-2.5 space-y-2">
+                        <label className="flex items-start gap-3 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={acceptCoverProposal}
+                            onChange={(e) => setAcceptCoverProposal(e.target.checked)}
+                            className="mt-1 h-4 w-4 accent-emerald-700 shrink-0"
+                          />
+                          <img
+                            src={activePreviewSrc}
+                            alt="Predložena naslovnica"
+                            referrerPolicy="no-referrer"
+                            className="h-20 w-14 rounded border object-cover shrink-0 bg-slate-100 shadow-2xs"
+                          />
+                          <div className="min-w-0 text-xs space-y-0.5 flex-1">
+                            <p className="font-semibold text-[#1B2B36]">
+                              Preuzmi i spremi naslovnicu knjige
+                              {onlineEnrichResult.coverProposal.isMissing ? " (nedostaje)" : " (zamijeni postojeću)"}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              Slika će biti lokalno preuzeta u mapu privitaka i označena kao ✨ AI.
+                            </p>
+                            {activeCover.source && (
+                              <p className="text-[10px] font-medium text-amber-800 truncate">
+                                Izvor naslovnice: {activeCover.source}
+                              </p>
+                            )}
+                          </div>
+                        </label>
+                        {coverOptions.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1 pl-7 border-t border-amber-100">
+                            <span className="text-[10px] font-semibold text-muted-foreground">
+                              Odaberi pronađenu naslovnicu:
+                            </span>
+                            {coverOptions.map((cand, idx) => {
+                              const isSelected = activeCover.url === cand.url
+                              return (
+                                <button
+                                  key={`${cand.url}-${idx}`}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedCoverUrl(cand.url)
+                                    setAcceptCoverProposal(true)
+                                  }}
+                                  title={cand.source}
+                                  className={`relative h-12 w-9 overflow-hidden rounded border-2 transition-all bg-slate-100 ${
+                                    isSelected
+                                      ? "border-[#1B2B36] ring-2 ring-[#CEA369]"
+                                      : "border-border opacity-80 hover:opacity-100"
+                                  }`}
+                                >
+                                  <img
+                                    src={cand.previewDataUrl || cand.url}
+                                    alt={`Kandidat ${idx + 1}`}
+                                    referrerPolicy="no-referrer"
+                                    className="h-full w-full object-cover"
+                                  />
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
                       </div>
-                    </label>
-                  )}
+                    )
+                  })()}
 
                   {onlineEnrichResult.proposals.length > 0 ? (
                     <div className="space-y-1.5">

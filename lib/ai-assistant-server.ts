@@ -95,6 +95,7 @@ export interface CallGeminiJsonParams {
   temperature?: number
   priority?: 'operational' | 'bulk'
   timeoutMs?: number
+  useGoogleSearch?: boolean
 }
 
 export type CallGeminiJsonResult<T> =
@@ -103,6 +104,7 @@ export type CallGeminiJsonResult<T> =
       data: T
       model: string
       quota: GeminiQuotaGuardResult
+      groundingUrls?: Array<{ title: string; url: string }>
     }
   | {
       ok: false
@@ -160,16 +162,24 @@ export async function callGeminiJson<T = any>(
 
   const sendRequest = async (
     targetModel: string,
-    opts: { withZeroThinking: boolean; withJsonMime: boolean }
+    opts: { withZeroThinking: boolean; withJsonMime: boolean; withGoogleSearch: boolean }
   ) => {
     const generationConfig: Record<string, any> = {
       temperature: params.temperature ?? 0.2,
     }
-    if (opts.withJsonMime) {
+    if (opts.withJsonMime && !opts.withGoogleSearch) {
       generationConfig.responseMimeType = 'application/json'
     }
     if (opts.withZeroThinking && /^gemini-2\.5-flash/i.test(targetModel)) {
       generationConfig.thinkingConfig = { thinkingBudget: 0 }
+    }
+
+    const requestBody: Record<string, any> = {
+      contents: [{ parts }],
+      generationConfig,
+    }
+    if (opts.withGoogleSearch) {
+      requestBody.tools = [{ google_search: {} }]
     }
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -182,10 +192,7 @@ export async function callGeminiJson<T = any>(
           method: 'POST',
           signal: AbortSignal.timeout(params.timeoutMs ?? 25000),
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig,
-          }),
+          body: JSON.stringify(requestBody),
         }),
       { label: `${params.operation}:${targetModel}` }
     )
@@ -195,16 +202,28 @@ export async function callGeminiJson<T = any>(
 
   try {
     let usedZeroThinking = /^gemini-2\.5-flash/i.test(activeModel)
+    let usedGoogleSearch = Boolean(params.useGoogleSearch)
     let res = await sendRequest(activeModel, {
       withZeroThinking: usedZeroThinking,
-      withJsonMime: true,
+      withJsonMime: !usedGoogleSearch,
+      withGoogleSearch: usedGoogleSearch,
     })
+
+    if ((res.status === 400 || res.status === 403 || res.status === 404) && usedGoogleSearch) {
+      usedGoogleSearch = false
+      res = await sendRequest(activeModel, {
+        withZeroThinking: usedZeroThinking,
+        withJsonMime: true,
+        withGoogleSearch: false,
+      })
+    }
 
     if (res.status === 400 && usedZeroThinking) {
       usedZeroThinking = false
       res = await sendRequest(activeModel, {
         withZeroThinking: false,
         withJsonMime: true,
+        withGoogleSearch: false,
       })
     }
 
@@ -212,6 +231,7 @@ export async function callGeminiJson<T = any>(
       res = await sendRequest(activeModel, {
         withZeroThinking: false,
         withJsonMime: false,
+        withGoogleSearch: false,
       })
     }
 
@@ -222,11 +242,13 @@ export async function callGeminiJson<T = any>(
         let fbRes = await sendRequest(fbModel, {
           withZeroThinking: /^gemini-2\.5-flash/i.test(fbModel),
           withJsonMime: true,
+          withGoogleSearch: false,
         })
         if (fbRes.status === 400) {
           fbRes = await sendRequest(fbModel, {
             withZeroThinking: false,
             withJsonMime: false,
+            withGoogleSearch: false,
           })
         }
         if (fbRes.ok) {
@@ -285,11 +307,27 @@ export async function callGeminiJson<T = any>(
       }
     }
 
+    const groundingChunks = Array.isArray(json?.candidates?.[0]?.groundingMetadata?.groundingChunks)
+      ? json.candidates[0].groundingMetadata.groundingChunks
+      : []
+    const groundingUrls: Array<{ title: string; url: string }> = []
+    const seenGroundingUrls = new Set<string>()
+    for (const chunk of groundingChunks) {
+      const uri = String(chunk?.web?.uri || '').trim()
+      if (!uri || !/^https?:\/\//i.test(uri) || seenGroundingUrls.has(uri)) continue
+      seenGroundingUrls.add(uri)
+      groundingUrls.push({
+        title: String(chunk?.web?.title || '').trim(),
+        url: uri,
+      })
+    }
+
     return {
       ok: true,
       data: parsed as T,
       model: activeModel,
       quota: getGeminiQuotaGuard(priority),
+      ...(groundingUrls.length > 0 ? { groundingUrls } : {}),
     }
   } catch (err: any) {
     recordApiUsage({

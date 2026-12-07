@@ -25,8 +25,11 @@ const BOOK_FIELD_LABELS: Record<string, string> = {
   napomena: "Napomena / Sažetak",
 };
 
+const BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
 function isPrivateOrLocalHostname(hostname: string): boolean {
-  const h = hostname.trim().toLowerCase();
+  const h = hostname.trim().replace(/^\[|\]$/g, "").toLowerCase();
   if (!h || h === "localhost" || h.endsWith(".local") || h.endsWith(".internal")) return true;
   const ipType = net.isIP(h);
   if (ipType === 4) {
@@ -36,9 +39,33 @@ function isPrivateOrLocalHostname(hostname: string): boolean {
     if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
     if (parts[0] === 192 && parts[1] === 168) return true;
   } else if (ipType === 6) {
-    if (h === "::1" || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80")) return true;
+    if (
+      h === "::" ||
+      h === "::1" ||
+      h.startsWith("fc") ||
+      h.startsWith("fd") ||
+      h.startsWith("fe80") ||
+      h.startsWith("::ffff:127.") ||
+      h.startsWith("::ffff:10.") ||
+      h.startsWith("::ffff:192.168.") ||
+      h.startsWith("::ffff:169.254.")
+    ) {
+      return true;
+    }
   }
   return false;
+}
+
+function parseSafeExternalUrl(rawUrl?: string | null): URL | null {
+  if (!rawUrl) return null;
+  try {
+    const u = new URL(String(rawUrl).trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (isPrivateOrLocalHostname(u.hostname)) return null;
+    return u;
+  } catch {
+    return null;
+  }
 }
 
 async function fetchJsonWithTimeout(url: string, init: RequestInit | undefined, timeoutMs = 8000): Promise<any | null> {
@@ -55,17 +82,277 @@ async function fetchJsonWithTimeout(url: string, init: RequestInit | undefined, 
   }
 }
 
+function decodeHtmlUrlEntities(url: string): string {
+  return url
+    .replace(/&amp;/gi, "&")
+    .replace(/&#x26;/gi, "&")
+    .replace(/&#38;/gi, "&")
+    .trim();
+}
+
 function normalizeBookCoverUrl(url?: string | null): string {
   if (!url) return "";
-  let clean = String(url).trim();
+  let clean = decodeHtmlUrlEntities(String(url));
   if (!clean) return "";
-  if (clean.startsWith("http://")) {
+  if (clean.startsWith("//")) {
+    clean = "https:" + clean;
+  } else if (clean.startsWith("http://") && (clean.includes("books.google.com") || clean.includes("openlibrary.org"))) {
     clean = "https://" + clean.slice("http://".length);
   }
   if (clean.includes("books.google.com")) {
     clean = clean.replace(/&edge=curl/gi, "");
+    clean = clean.replace(/([?&]zoom=)5\b/i, "$11");
   }
   return clean;
+}
+
+function isLikelyBadCoverUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  if (!/^https?:\/\//i.test(lower)) return true;
+  if (/\.svg(\?|$)/i.test(lower)) return true;
+  if (/(favicon|sprite|spacer|1x1|pixel|no[-_]?cover|no[-_]?image|placeholder|default[-_.]|blank\.(jpg|png|gif)|avatar|social[-_]?share|facebook[-_]?icon|twitter[-_]?icon)/i.test(lower)) {
+    return true;
+  }
+  if (/(^|[\/_-])(logo|icon|banner)([\/_.-]|$)/i.test(lower) && !/(book|knjig|cover|koric|naslov)/i.test(lower)) {
+    return true;
+  }
+  return false;
+}
+
+function detectImageMimeFromBytes(buf: Buffer): string | null {
+  if (buf.length < 12) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+function resolveMimeTypeAndExt(headerContentType: string, buf: Buffer): { mime: string; ext: string } | null {
+  const ct = headerContentType.split(";")[0].trim().toLowerCase();
+  if (ct === "image/svg+xml") return null;
+
+  const detectedMime = detectImageMimeFromBytes(buf);
+  let mime = "";
+  if (ct.startsWith("image/") && ct !== "image/svg+xml") {
+    mime = detectedMime || ct;
+  } else if ((!ct || ct === "application/octet-stream" || ct === "binary/octet-stream") && detectedMime) {
+    mime = detectedMime;
+  } else if (detectedMime && !ct.includes("html") && !ct.includes("json") && !ct.includes("xml") && !ct.includes("text/")) {
+    mime = detectedMime;
+  }
+
+  if (!mime) return null;
+  let ext = ".jpg";
+  if (mime.includes("png")) ext = ".png";
+  else if (mime.includes("webp")) ext = ".webp";
+  else if (mime.includes("gif")) ext = ".gif";
+  return { mime, ext };
+}
+
+function parseHtmlAttributes(tag: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRe = /([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+  let match: RegExpExecArray | null;
+  while ((match = attrRe.exec(tag)) !== null) {
+    attrs[match[1].toLowerCase()] = decodeHtmlUrlEntities(match[2] ?? match[3] ?? match[4] ?? "");
+  }
+  return attrs;
+}
+
+function extractImageStringsFromJsonLd(node: any, out: string[]) {
+  if (!node) return;
+  if (typeof node === "string") {
+    out.push(node);
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) extractImageStringsFromJsonLd(item, out);
+    return;
+  }
+  if (typeof node === "object") {
+    if (typeof node.url === "string") out.push(node.url);
+    if (typeof node.contentUrl === "string") out.push(node.contentUrl);
+    if (node.image) extractImageStringsFromJsonLd(node.image, out);
+    if (Array.isArray(node["@graph"])) extractImageStringsFromJsonLd(node["@graph"], out);
+  }
+}
+
+async function extractCoverUrlsFromPage(pageUrl: string): Promise<string[]> {
+  const safeStart = parseSafeExternalUrl(pageUrl);
+  if (!safeStart) return [];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(safeStart.toString(), {
+      signal: controller.signal,
+      redirect: "follow",
+      headers: {
+        "User-Agent": BROWSER_USER_AGENT,
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "hr-HR,hr;q=0.9,en-US;q=0.8,en;q=0.7",
+      },
+    });
+    if (!res.ok) return [];
+    const safeFinal = parseSafeExternalUrl(res.url || safeStart.toString());
+    if (!safeFinal) return [];
+
+    const ct = String(res.headers.get("content-type") || "").toLowerCase();
+    if (ct && !ct.includes("html") && !ct.includes("xhtml") && !ct.includes("text/plain")) return [];
+
+    const reader = res.body?.getReader();
+    let html = "";
+    if (reader) {
+      const decoder = new TextDecoder("utf-8", { fatal: false });
+      let bytesRead = 0;
+      const maxBytes = 260 * 1024;
+      while (bytesRead < maxBytes) {
+        const { value, done } = await reader.read();
+        if (done || !value) break;
+        bytesRead += value.byteLength;
+        html += decoder.decode(value, { stream: true });
+      }
+      try {
+        await reader.cancel();
+      } catch {}
+    } else {
+      html = (await res.text()).slice(0, 260 * 1024);
+    }
+
+    if (!html) return [];
+
+    const rawFound: string[] = [];
+    const metaTags = html.match(/<meta\b[^>]*>/gi) || [];
+    for (const tag of metaTags) {
+      const attrs = parseHtmlAttributes(tag);
+      const key = (attrs.property || attrs.name || attrs.itemprop || "").toLowerCase();
+      if (
+        (key === "og:image" ||
+          key === "og:image:secure_url" ||
+          key === "og:image:url" ||
+          key === "twitter:image" ||
+          key === "twitter:image:src" ||
+          key === "image") &&
+        attrs.content
+      ) {
+        rawFound.push(attrs.content);
+      }
+    }
+
+    const linkTags = html.match(/<link\b[^>]*>/gi) || [];
+    for (const tag of linkTags) {
+      const attrs = parseHtmlAttributes(tag);
+      if ((attrs.rel || "").toLowerCase() === "image_src" && attrs.href) {
+        rawFound.push(attrs.href);
+      }
+    }
+
+    const jsonLdRe = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+    let jsonMatch: RegExpExecArray | null;
+    while ((jsonMatch = jsonLdRe.exec(html)) !== null) {
+      try {
+        const parsed = JSON.parse(jsonMatch[1].trim());
+        extractImageStringsFromJsonLd(parsed, rawFound);
+      } catch {}
+    }
+
+    if (rawFound.length === 0) {
+      const imgTags = html.match(/<img\b[^>]*>/gi) || [];
+      for (const tag of imgTags.slice(0, 80)) {
+        const attrs = parseHtmlAttributes(tag);
+        const src = attrs.src || attrs["data-src"] || attrs["data-lazy-src"] || "";
+        if (!src) continue;
+        const hint = `${src} ${attrs.alt || ""} ${attrs.class || ""} ${attrs.id || ""}`.toLowerCase();
+        if (/(book|knjig|cover|koric|naslov|product|media|upload)/i.test(hint)) {
+          rawFound.push(src);
+        }
+      }
+    }
+
+    const resolved: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of rawFound) {
+      try {
+        const abs = normalizeBookCoverUrl(new URL(raw, safeFinal.toString()).toString());
+        if (!abs || isLikelyBadCoverUrl(abs) || !parseSafeExternalUrl(abs) || seen.has(abs)) continue;
+        seen.add(abs);
+        resolved.push(abs);
+      } catch {}
+    }
+    return resolved.slice(0, 4);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface VerifiedCoverCandidate {
+  url: string;
+  source: string;
+  title?: string;
+  previewDataUrl?: string;
+}
+
+async function verifyCoverCandidate(
+  rawUrl: string,
+  source: string,
+  title?: string
+): Promise<VerifiedCoverCandidate | null> {
+  const normalized = normalizeBookCoverUrl(rawUrl);
+  const safeUrl = parseSafeExternalUrl(normalized);
+  if (!safeUrl || isLikelyBadCoverUrl(normalized)) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const res = await fetch(safeUrl.toString(), {
+      signal: controller.signal,
+      redirect: "follow",
+      headers: {
+        "User-Agent": BROWSER_USER_AGENT,
+        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        Referer: `${safeUrl.origin}/`,
+      },
+    });
+    if (!res.ok) return null;
+
+    const finalUrl = res.url || safeUrl.toString();
+    if (!parseSafeExternalUrl(finalUrl) || isLikelyBadCoverUrl(finalUrl)) return null;
+
+    const arrBuf = await res.arrayBuffer();
+    if (arrBuf.byteLength < 1500 || arrBuf.byteLength > 5 * 1024 * 1024) return null;
+
+    const buf = Buffer.from(arrBuf);
+    const resolvedType = resolveMimeTypeAndExt(String(res.headers.get("content-type") || ""), buf);
+    if (!resolvedType) return null;
+
+    const previewDataUrl =
+      buf.byteLength <= 450 * 1024 ? `data:${resolvedType.mime};base64,${buf.toString("base64")}` : undefined;
+
+    return {
+      url: normalized,
+      source,
+      ...(title ? { title } : {}),
+      ...(previewDataUrl ? { previewDataUrl } : {}),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function POST(request: NextRequest) {
@@ -375,7 +662,12 @@ Vrati ISKLJUČIVO valjani JSON:
       const olData = await fetchJsonWithTimeout(`https://openlibrary.org/search.json?${olQuery}&limit=5`, undefined, 8000);
       if (Array.isArray(olData?.docs)) {
         for (const doc of olData.docs.slice(0, 4)) {
-          const coverUrl = doc?.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg` : "";
+          const docIsbn = Array.isArray(doc.isbn) ? String(doc.isbn[0] || "").replace(/[^0-9Xx]/g, "") : "";
+          const coverUrl = doc?.cover_i
+            ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg`
+            : docIsbn.length >= 10
+            ? `https://covers.openlibrary.org/b/isbn/${docIsbn}-L.jpg?default=false`
+            : "";
           candidates.push({
             source: "Open Library",
             title: String(doc.title || "").trim(),
@@ -393,24 +685,50 @@ Vrati ISKLJUČIVO valjani JSON:
         }
       }
 
-      // 3. Opcionalna web pretraga (Serper / Tavily ako su konfigurirani za domaće hrvatske naslove)
+      // 3. Opcionalna web i slikovna pretraga (Serper / Tavily ako su konfigurirani za domaće hrvatske naslove)
       const webSnippets: Array<{ title: string; snippet: string; link: string }> = [];
+      const rawCoverQueue: Array<{ url: string; source: string; title?: string }> = [];
+      const addRawCover = (url: string | undefined | null, source: string, title?: string) => {
+        const clean = normalizeBookCoverUrl(url);
+        if (!clean || isLikelyBadCoverUrl(clean) || !parseSafeExternalUrl(clean)) return;
+        rawCoverQueue.push({ url: clean, source, ...(title ? { title } : {}) });
+      };
+
+      if (cleanIsbn.length >= 10) {
+        addRawCover(`https://covers.openlibrary.org/b/isbn/${cleanIsbn}-L.jpg?default=false`, "Open Library (ISBN)", naslov);
+      }
+
       try {
         const mcSettings = getCampaignSettings();
         const searchStr = `${naslov} ${autor} ${cleanIsbn} knjiga`.trim();
+        const imgSearchStr = `${naslov ? `"${naslov}"` : ""} ${autor} ${cleanIsbn} knjiga naslovnica`.trim();
         if (mcSettings?.serper_api_key) {
-          const serper = await fetchJsonWithTimeout(
-            "https://google.serper.dev/search",
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "X-API-KEY": mcSettings.serper_api_key,
+          const [serper, serperImages] = await Promise.all([
+            fetchJsonWithTimeout(
+              "https://google.serper.dev/search",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-API-KEY": mcSettings.serper_api_key,
+                },
+                body: JSON.stringify({ q: searchStr, gl: "hr", hl: "hr", num: 5 }),
               },
-              body: JSON.stringify({ q: searchStr, gl: "hr", hl: "hr", num: 5 }),
-            },
-            7000
-          );
+              7000
+            ),
+            fetchJsonWithTimeout(
+              "https://google.serper.dev/images",
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  "X-API-KEY": mcSettings.serper_api_key,
+                },
+                body: JSON.stringify({ q: imgSearchStr, gl: "hr", hl: "hr", num: 6 }),
+              },
+              7000
+            ),
+          ]);
           if (Array.isArray(serper?.organic)) {
             for (const r of serper.organic.slice(0, 5)) {
               webSnippets.push({
@@ -418,6 +736,15 @@ Vrati ISKLJUČIVO valjani JSON:
                 snippet: String(r.snippet || ""),
                 link: String(r.link || ""),
               });
+            }
+          }
+          if (Array.isArray(serperImages?.images)) {
+            for (const img of serperImages.images.slice(0, 6)) {
+              addRawCover(
+                img?.imageUrl,
+                `Google Slike (${String(img?.source || "web").slice(0, 40)})`,
+                String(img?.title || "")
+              );
             }
           }
         } else if (mcSettings?.tavily_api_key) {
@@ -430,6 +757,7 @@ Vrati ISKLJUČIVO valjani JSON:
                 api_key: mcSettings.tavily_api_key,
                 query: searchStr,
                 max_results: 5,
+                include_images: true,
               }),
             },
             7000
@@ -443,23 +771,17 @@ Vrati ISKLJUČIVO valjani JSON:
               });
             }
           }
+          if (Array.isArray(tavily?.images)) {
+            for (const imgItem of tavily.images.slice(0, 6)) {
+              const imgUrl = typeof imgItem === "string" ? imgItem : imgItem?.url;
+              addRawCover(imgUrl, "Tavily Slike");
+            }
+          }
         }
       } catch {}
 
-      if (candidates.length === 0 && webSnippets.length === 0) {
-        return NextResponse.json({
-          success: true,
-          found: false,
-          matchConfidence: "none",
-          sourceSummary: "Na internetu (Google Books / Open Library) nije pronađen podudarajući zapis za ovu knjigu.",
-          sourceUrl: "",
-          proposals: [],
-          coverProposal: null,
-        });
-      }
-
       const prompt = `Ti si knjižničar Hrvatskog rodoslovnog društva "Pavao Ritter Vitezović".
-Provjeri pronađene internetske izvore i predloži samo PROVJERENE bibliografske podatke koji nedostaju ili ispravljaju očite tipfelere za knjigu u našem katalogu.
+Provjeri pronađene internetske izvore (i po potrebi Google pretragu) te predloži samo PROVJERENE bibliografske podatke koji nedostaju ili ispravljaju očite tipfelere za knjigu u našem katalogu.
 
 TRENUTNI ZAPIS U KATALOGU:
 ${JSON.stringify({
@@ -484,17 +806,18 @@ DODATNI WEB REZULTATI:
 ${JSON.stringify(webSnippets.slice(0, 5), null, 2)}
 
 PRAVILA:
-1. Odaberi samo kandidata koji se stvarno odnosi na traženu knjigu (ako nijedan kandidat nije ista knjiga, postavi matchConfidence: "none" i ostavi polja prazna).
-2. Ne izmišljaj podatke kojih nema u rezultatima! Ako neki podatak nije pouzdano potvrđen u rezultatima, ostavi prazan string "".
+1. Odaberi samo kandidata koji se stvarno odnosi na traženu knjigu (ako nijedan kandidat niti pretraga ne potvrđuju ovu knjigu, postavi matchConfidence: "none" i ostavi polja prazna).
+2. Ne izmišljaj podatke! Ako neki podatak nije pouzdano potvrđen, ostavi prazan string "".
 3. Za jezik koristi puni naziv na hrvatskom (npr. "Hrvatski", "Engleski", "Njemački", "Latinski") umjesto koda "hr"/"en".
 4. Za "napomena" napiši kratak objektivan opis sadržaja (1-3 rečenice na hrvatskom) samo ako postoji u opisu ili je jasno vidljiv iz bibliografskog zapisa; ako knjiga već ima dobru napomenu ili nema podataka, ostavi "".
-5. Za "cover_url" predloži najbolju pronađenu URL adresu slike korica (https://...), ako postoji među kandidatima.
+5. Za "sourceUrl" navedi URL web stranice knjige (knjižare, nakladnika, kataloga NSK/KGZ ili Google Books) ako je pronađena.
+6. Za "cover_url" predloži najbolju pronađenu URL adresu slike korica (https://...) ako postoji.
 
 Vrati ISKLJUČIVO valjani JSON:
 {
   "found": true | false,
   "matchConfidence": "high" | "medium" | "low" | "none",
-  "sourceSummary": "Kratko objašnjenje izvora (npr. Google Books / Open Library — podudaranje po ISBN-u/naslovu)",
+  "sourceSummary": "Kratko objašnjenje izvora (npr. Google Books / Web katalog — podudaranje po naslovu i autoru)",
   "sourceUrl": "URL izvora ili prazan string",
   "suggested": {
     "naslov": "",
@@ -523,7 +846,8 @@ Vrati ISKLJUČIVO valjani JSON:
         prompt,
         temperature: 0.1,
         priority: "operational",
-        timeoutMs: 25000,
+        timeoutMs: 30000,
+        useGoogleSearch: webSnippets.length === 0,
       });
 
       if (!gemini.ok) {
@@ -565,14 +889,117 @@ Vrati ISKLJUČIVO valjani JSON:
         }
       }
 
-      const coverCandidateUrl = found
-        ? normalizeBookCoverUrl(suggested.cover_url || candidates.find((c) => c.coverUrl)?.coverUrl)
-        : "";
+      let verifiedCovers: VerifiedCoverCandidate[] = [];
+      if (found) {
+        // Prikupi naslovnice iz bibliografskih kandidata, novootkrivenog ISBN-a i pronađenih web stranica
+        addRawCover(suggested.cover_url, "AI prijedlog");
+        for (const cand of candidates) {
+          if (cand.coverUrl) addRawCover(cand.coverUrl, cand.source, cand.title);
+        }
+
+        const suggestedIsbnClean = String(suggested.isbn || "").replace(/[^0-9Xx]/g, "");
+        if (suggestedIsbnClean.length >= 10 && suggestedIsbnClean !== cleanIsbn) {
+          addRawCover(
+            `https://covers.openlibrary.org/b/isbn/${suggestedIsbnClean}-L.jpg?default=false`,
+            "Open Library (pronađeni ISBN)",
+            naslov
+          );
+          const gbByFoundIsbn = await fetchJsonWithTimeout(
+            `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`isbn:${suggestedIsbnClean}`)}&maxResults=2`,
+            undefined,
+            5000
+          );
+          for (const item of Array.isArray(gbByFoundIsbn?.items) ? gbByFoundIsbn.items.slice(0, 2) : []) {
+            const imgLinks = item?.volumeInfo?.imageLinks;
+            addRawCover(
+              imgLinks?.large || imgLinks?.medium || imgLinks?.thumbnail || imgLinks?.smallThumbnail,
+              "Google Books (ISBN)",
+              String(item?.volumeInfo?.title || naslov)
+            );
+          }
+        }
+
+        const pagesToInspect: Array<{ url: string; label: string }> = [];
+        const addPage = (url: string | undefined | null, label: string) => {
+          const safe = parseSafeExternalUrl(url);
+          if (!safe) return;
+          const clean = safe.toString();
+          if (pagesToInspect.some((p) => p.url === clean)) return;
+          pagesToInspect.push({ url: clean, label });
+        };
+
+        addPage(gemini.data?.sourceUrl, "Glavni izvor");
+        for (const ws of webSnippets.slice(0, 3)) {
+          addPage(ws.link, ws.title || "Web stranica");
+        }
+        for (const gUrl of (gemini.groundingUrls || []).slice(0, 3)) {
+          addPage(gUrl.url, gUrl.title || "Google rezultat");
+        }
+        for (const cand of candidates.slice(0, 2)) {
+          addPage(cand.infoLink, cand.source);
+        }
+
+        if (pagesToInspect.length > 0) {
+          const scrapedPages = await Promise.allSettled(
+            pagesToInspect.slice(0, 5).map(async (p) => ({
+              label: p.label,
+              urls: await extractCoverUrlsFromPage(p.url),
+            }))
+          );
+          for (const res of scrapedPages) {
+            if (res.status !== "fulfilled") continue;
+            for (const u of res.value.urls) {
+              addRawCover(u, `Web stranica (${res.value.label.slice(0, 36)})`);
+            }
+          }
+        }
+
+        // Wikimedia / hr.wikipedia fallback samo ako dotad nema kandidata za naslovnicu
+        if (rawCoverQueue.length === 0 && naslov) {
+          const wikiQuery = encodeURIComponent(`${naslov} ${autor}`.trim());
+          const wikiData = await fetchJsonWithTimeout(
+            `https://hr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${wikiQuery}&gsrlimit=2&prop=pageimages&piprop=original|thumbnail&pithumbsize=600&format=json`,
+            undefined,
+            5000
+          );
+          const pages = wikiData?.query?.pages ? Object.values(wikiData.query.pages) : [];
+          for (const wp of pages as any[]) {
+            addRawCover(wp?.original?.source || wp?.thumbnail?.source, "Wikipedia", String(wp?.title || ""));
+          }
+        }
+
+        // Dedupliciraj i verificiraj do 6 najboljih kandidata paralelno
+        const dedupedQueue: Array<{ url: string; source: string; title?: string }> = [];
+        const seenCoverUrls = new Set<string>();
+        for (const item of rawCoverQueue) {
+          if (seenCoverUrls.has(item.url)) continue;
+          seenCoverUrls.add(item.url);
+          dedupedQueue.push(item);
+        }
+
+        if (dedupedQueue.length > 0) {
+          const verifiedResults = await Promise.allSettled(
+            dedupedQueue.slice(0, 6).map((c) => verifyCoverCandidate(c.url, c.source, c.title))
+          );
+          const seenVerified = new Set<string>();
+          for (const vr of verifiedResults) {
+            if (vr.status === "fulfilled" && vr.value && !seenVerified.has(vr.value.url)) {
+              seenVerified.add(vr.value.url);
+              verifiedCovers.push(vr.value);
+              if (verifiedCovers.length >= 3) break;
+            }
+          }
+        }
+      }
+
+      const bestCover = verifiedCovers[0] || null;
       const currentCover = String(b?.cover_url || "").trim();
       const coverProposal =
-        coverCandidateUrl && coverCandidateUrl !== currentCover
+        bestCover && bestCover.url !== currentCover
           ? {
-              proposedUrl: coverCandidateUrl,
+              proposedUrl: bestCover.url,
+              previewDataUrl: bestCover.previewDataUrl,
+              source: bestCover.source,
               currentUrl: currentCover,
               isMissing: !currentCover,
             }
@@ -586,9 +1013,10 @@ Vrati ISKLJUČIVO valjani JSON:
         sourceSummary:
           String(gemini.data?.sourceSummary || "").trim() ||
           (found ? "Podaci pronađeni putem internetskih bibliografskih baza" : "Nije pronađeno pouzdano podudaranje."),
-        sourceUrl: String(gemini.data?.sourceUrl || candidates[0]?.infoLink || "").trim(),
+        sourceUrl: String(gemini.data?.sourceUrl || gemini.groundingUrls?.[0]?.url || candidates[0]?.infoLink || "").trim(),
         proposals,
         coverProposal,
+        coverCandidates: verifiedCovers,
         quota: gemini.quota,
       });
     }
@@ -596,48 +1024,53 @@ Vrati ISKLJUČIVO valjani JSON:
     if (action === "download_cover") {
       const bookId = body?.bookId ? Number(body.bookId) : 0;
       const rawImageUrl = normalizeBookCoverUrl(body?.imageUrl);
-      if (!rawImageUrl || !/^https?:\/\//i.test(rawImageUrl)) {
-        return NextResponse.json({ error: "Neispravan URL slike naslovnice." }, { status: 400 });
-      }
-
-      let parsedUrl: URL;
-      try {
-        parsedUrl = new URL(rawImageUrl);
-      } catch {
-        return NextResponse.json({ error: "Neispravan format URL-a slike." }, { status: 400 });
-      }
-      if (isPrivateOrLocalHostname(parsedUrl.hostname)) {
-        return NextResponse.json({ error: "Preuzimanje s lokalnih adresa nije dopušteno." }, { status: 403 });
+      const parsedUrl = parseSafeExternalUrl(rawImageUrl);
+      if (!parsedUrl) {
+        return NextResponse.json(
+          { error: "Neispravan ili nedopušten URL slike naslovnice." },
+          { status: 400 }
+        );
       }
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const timer = setTimeout(() => controller.abort(), 14000);
       try {
-        const imgRes = await fetch(parsedUrl.toString(), { signal: controller.signal });
+        const imgRes = await fetch(parsedUrl.toString(), {
+          signal: controller.signal,
+          redirect: "follow",
+          headers: {
+            "User-Agent": BROWSER_USER_AGENT,
+            Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            Referer: `${parsedUrl.origin}/`,
+          },
+        });
         if (!imgRes.ok) {
           return NextResponse.json({ error: `Nije moguće preuzeti sliku naslovnice (${imgRes.status}).` }, { status: 502 });
         }
-        const contentType = String(imgRes.headers.get("content-type") || "").toLowerCase();
-        if (!contentType.startsWith("image/")) {
-          return NextResponse.json({ error: "Preuzeti sadržaj nije valjana slika." }, { status: 400 });
+
+        const safeFinal = parseSafeExternalUrl(imgRes.url || parsedUrl.toString());
+        if (!safeFinal) {
+          return NextResponse.json({ error: "Preusmjeravanje na nedopuštenu adresu nije dozvoljeno." }, { status: 403 });
         }
 
         const arrBuf = await imgRes.arrayBuffer();
-        if (arrBuf.byteLength === 0 || arrBuf.byteLength > 5 * 1024 * 1024) {
-          return NextResponse.json({ error: "Veličina slike mora biti između 1 B i 5 MB." }, { status: 400 });
+        if (arrBuf.byteLength < 1024 || arrBuf.byteLength > 5 * 1024 * 1024) {
+          return NextResponse.json({ error: "Veličina slike mora biti između 1 KB i 5 MB." }, { status: 400 });
         }
 
-        let ext = ".jpg";
-        if (contentType.includes("png")) ext = ".png";
-        else if (contentType.includes("webp")) ext = ".webp";
-        else if (contentType.includes("gif")) ext = ".gif";
+        const buf = Buffer.from(arrBuf);
+        const contentType = String(imgRes.headers.get("content-type") || "").toLowerCase();
+        const resolved = resolveMimeTypeAndExt(contentType, buf);
+        if (!resolved) {
+          return NextResponse.json({ error: "Preuzeti sadržaj nije valjana slika naslovnice." }, { status: 400 });
+        }
 
         const uploadDir = process.env.UPLOAD_FOLDER || path.join(process.cwd(), "data", "uploads");
         if (!existsSync(uploadDir)) {
           await mkdir(uploadDir, { recursive: true });
         }
-        const filename = `book_cover_${bookId || "new"}_${Date.now()}${ext}`;
-        await writeFile(path.join(uploadDir, filename), Buffer.from(arrBuf));
+        const filename = `book_cover_${bookId || "new"}_${Date.now()}${resolved.ext}`;
+        await writeFile(path.join(uploadDir, filename), buf);
 
         return NextResponse.json({
           success: true,
