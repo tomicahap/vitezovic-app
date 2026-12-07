@@ -14,7 +14,7 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
     version: "v07.12.2026",
     dateLabel: "07/12/2026",
-    title: "Sveobuhvatna nadogradnja modula Izvješća + Cjeloviti AI asistenti i automatizacija rada Društva (shema v36)",
+    title: "Sveobuhvatna nadogradnja Izvješća, AI asistenata, modula Financije (/finances) i stroge vidljivosti uloga (shema v37)",
     badge: "Najnovije izdanje",
     isLatest: true,
     changes: [
@@ -61,6 +61,18 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "poboljsanje",
         text: "Grupirana navigacija u 6 logičkih cjelina, očišćena gornja traka, uloge i 1-klik predlošci prava pristupa (components/app-sidebar.tsx, components/desktop-header-nav.tsx, components/global-quick-search.tsx, lib/inquiry-permissions.ts, components/access-rights-editor.tsx, components/settings-access-tab.tsx, app/members/[id]/page.tsx, components/settings-content.tsx, components/projects-content.tsx, components/meeting-detail-dialog.tsx): bočni izbornik presložen je u 6 jasnih skupina (Početak, Članstvo i tijela, Financije i donacije, Stručni rad i baština, Komunikacija i dokumenti, Izvještaji i sustav), preimenovani su Arhiv građe, E-pošta (Inbox) i Dnevnik rada, uklonjeni su duplicirani gumbi iz gornje trake i duplikat kartice Donacija iz Postavki (/settings -> /admin/donations?tab=settings) te suvišna kartica Istraživanja iz dijaloga Projekta. Uvedeno je 6 brzih 1-klik predložaka uloga (Tajnik, Blagajnik, Istraživač, Knjižničar, Član odbora, Obični član), uklonjeno mrtvo pravo notifications, spojena preklapajuća akcijska prava (uz punu unatrag kompatibilnost) te omogućeno uređivanje zapisnika i AI nacrta svim korisnicima s pravom Sjednice → Uredi."
+      },
+      {
+        type: "novo",
+        text: "Knjižnica — online AI provjera i dopuna knjiga s naslovnicom i oznakama „✨ AI” (shema v37: lib/database.ts, src/db/client.ts, src/db/schema/library.ts, lib/backup.ts, app/api/ai/library-assist/route.ts, components/library-content.tsx): pri pregledu knjige dodan je gumb „Provjeri i dopuni online (AI)” koji pretražuje Google Books, Open Library i web izvore, predlaže nedostajuće podatke i naslovnicu (uz lokalno preuzimanje u uploads/ i provjeru u Dry-Run backupu), a svako polje koje popuni AI trajno nosi oznaku „✨ AI” i žuti okvir dok se ručno ne izmijeni ili potvrdi."
+      },
+      {
+        type: "poboljsanje",
+        text: "Osobni 2. podsjetnik za donacije bez spominjanja tvrtke (lib/mailcrawl/ai.ts): prvi i završni follow-up podsjetnici (kako AI generiranje tako i pametni predložak) obraćaju se izravno kontakt osobi bez spominjanja naziva tvrtke ili organizacije u predmetu ili tekstu poruke."
+      },
+      {
+        type: "ispravak",
+        text: "Ispravak fokusa prozora „Što je novo?” i stroga vidljivost modula prema dozvolama člana (components/dashboard-content.tsx, components/dashboard-health-guardian.tsx, components/app-sidebar.tsx, components/desktop-header-nav.tsx, components/global-quick-search.tsx, components/protected-route.tsx): prozor „Što je novo?” spušten je ispod sloja modalnih dijaloga (z-[45]) te se zatvara trenutno pri odabiru bilo koje stavke ili čestitke bez zamrzavanja ekrana, sve stavke u njemu vode izravno na odredišni modul, a članovima se u izborniku, Nadzornoj ploči i brzoj pretrazi prikazuju isključivo moduli za koje imaju izričito odobrenu dozvolu."
       }
     ]
   },

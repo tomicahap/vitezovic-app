@@ -22,6 +22,9 @@ export interface Book {
   polica?: string
   napomena?: string
   cover_url?: string
+  ai_enriched_fields?: string[]
+  ai_enriched_at?: string
+  ai_enriched_source?: string
   loan_member_id?: number
   loan_member_name?: string
   loan_date?: string

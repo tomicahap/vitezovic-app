@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 36
+const DB_SCHEMA_VERSION = 37
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -971,6 +971,10 @@ db.exec(`
       signatura TEXT,
       polica TEXT,
       napomena TEXT,
+      cover_url TEXT,
+      ai_enriched_fields TEXT,
+      ai_enriched_at TEXT,
+      ai_enriched_source TEXT,
       attachments TEXT, -- JSON
       loan_member_id INTEGER,
       loan_member_name TEXT,
@@ -998,6 +1002,10 @@ db.exec(`
       izdavac TEXT,
       issn TEXT,
       napomena TEXT,
+      cover_url TEXT,
+      ai_enriched_fields TEXT,
+      ai_enriched_at TEXT,
+      ai_enriched_source TEXT,
       attachments TEXT, -- JSON
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -1636,6 +1644,10 @@ try { db.exec('ALTER TABLE lectures ADD COLUMN notification_sent_at TEXT') } cat
 try { db.exec('ALTER TABLE lectures ADD COLUMN notification_recipients TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN is_scanned INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN is_digitized INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN cover_url TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_fields TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_at TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_source TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE projects ADD COLUMN contributors TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE projects ADD COLUMN contributor_template_id TEXT') } catch (e) {}
 try { db.exec("ALTER TABLE board_announcements ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'") } catch (e) {}
@@ -2455,6 +2467,10 @@ export class DatabaseService {
         'ALTER TABLE library_books ADD COLUMN rights_response_date TEXT',
         'ALTER TABLE library_books ADD COLUMN rights_consent INTEGER DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN rights_attachment TEXT',
+        'ALTER TABLE library_books ADD COLUMN cover_url TEXT',
+        'ALTER TABLE library_books ADD COLUMN ai_enriched_fields TEXT',
+        'ALTER TABLE library_books ADD COLUMN ai_enriched_at TEXT',
+        'ALTER TABLE library_books ADD COLUMN ai_enriched_source TEXT',
         'ALTER TABLE projects ADD COLUMN contributors TEXT',
         'ALTER TABLE projects ADD COLUMN contributor_template_id TEXT',
         'ALTER TABLE research_inquiries ADD COLUMN project_id TEXT',
@@ -3033,7 +3049,23 @@ export function deserializeActivityLog(l: any): any {
   return { ...l, details }
 }
 
-function parseLib(it: any) { if (!it) return it; return { ...it, attachments: it.attachments ? JSON.parse(it.attachments) : [] } }
+function parseLib(it: any) {
+  if (!it) return it
+  let aiFields: string[] = []
+  if (Array.isArray(it.ai_enriched_fields)) {
+    aiFields = it.ai_enriched_fields
+  } else if (typeof it.ai_enriched_fields === 'string' && it.ai_enriched_fields.trim()) {
+    try {
+      const parsed = JSON.parse(it.ai_enriched_fields)
+      if (Array.isArray(parsed)) aiFields = parsed.map(String)
+    } catch {}
+  }
+  return {
+    ...it,
+    attachments: it.attachments ? JSON.parse(it.attachments) : [],
+    ai_enriched_fields: aiFields,
+  }
+}
 
 export const LibraryDB = {
   getJournal(id: number): any { return parseLib(db.prepare('SELECT * FROM library_journals WHERE id = ?').get(id)) },
@@ -3043,8 +3075,30 @@ export const LibraryDB = {
   deleteJournal(id: number): void { db.prepare('DELETE FROM library_journals WHERE id = ?').run(id) },
   getBook(id: number): any { return parseLib(db.prepare('SELECT * FROM library_books WHERE id = ?').get(id)) },
   getAllBooks(s?: string, l?: boolean): any[] { let sql = 'SELECT * FROM library_books'; const w: string[] = []; const p: any = {}; if (s) { w.push('(naslov LIKE :s OR autor LIKE :s OR napomena LIKE :s)'); p.s = `%${s}%` }; if (l) { w.push('loan_member_name IS NOT NULL AND loan_member_name != ""') }; if (w.length) sql += ' WHERE ' + w.join(' AND '); return db.prepare(sql + ' ORDER BY naslov ASC').all(p).map(parseLib) },
-  insertBook(d: any): number { const data = { ...d, attachments: JSON.stringify(d.attachments || []) }; const cols = Object.keys(data); const vals = cols.map(c => `:${c}`); return db.prepare(`INSERT INTO library_books (${cols.join(',')}) VALUES (${vals.join(',')})`).run(data).lastInsertRowid as number },
-  updateBook(id: number, d: any): void { const data = { ...d, attachments: JSON.stringify(d.attachments || []) }; const cols = Object.keys(data); const sets = cols.map(c => `${c}=:${c}`); db.prepare(`UPDATE library_books SET ${sets.join(',')} WHERE id=:id`).run({ ...data, id }) },
+  insertBook(d: any): number {
+    const clean: any = {}
+    for (const [k, v] of Object.entries(d || {})) {
+      if (v !== undefined) clean[k] = v
+    }
+    clean.attachments = JSON.stringify(clean.attachments || [])
+    if (Array.isArray(clean.ai_enriched_fields)) {
+      clean.ai_enriched_fields = JSON.stringify(clean.ai_enriched_fields)
+    }
+    const cols = Object.keys(clean); const vals = cols.map(c => `:${c}`); return db.prepare(`INSERT INTO library_books (${cols.join(',')}) VALUES (${vals.join(',')})`).run(clean).lastInsertRowid as number
+  },
+  updateBook(id: number, d: any): void {
+    const clean: any = {}
+    for (const [k, v] of Object.entries(d || {})) {
+      if (k !== 'id' && v !== undefined) clean[k] = v
+    }
+    if (clean.attachments !== undefined) {
+      clean.attachments = Array.isArray(clean.attachments) ? JSON.stringify(clean.attachments) : clean.attachments
+    }
+    if (Array.isArray(clean.ai_enriched_fields)) {
+      clean.ai_enriched_fields = JSON.stringify(clean.ai_enriched_fields)
+    }
+    const cols = Object.keys(clean); if (cols.length === 0) return; const sets = cols.map(c => `${c}=:${c}`); db.prepare(`UPDATE library_books SET ${sets.join(',')} WHERE id=:id`).run({ ...clean, id })
+  },
   deleteBook(id: number): void { db.prepare('DELETE FROM library_books WHERE id = ?').run(id) }
 }
 

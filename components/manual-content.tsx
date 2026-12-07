@@ -791,9 +791,9 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "U modulu Gmail gumb „AI Trijaža” lokalno filtrira neželjenu poštu i već poznate upite, prepoznaje rodoslovne upite te jednim klikom otvara predmet u modulu Istraživanja s predloženim istraživačem. Unutar predmeta dostupni su gumbi za keširani AI sažetak, nacrt odgovora i filter predmeta u zastoju duljem od 30 dana."
       },
       {
-        title: "2. Knjižnica (Gemini Vision) i dopisi za autorska prava",
+        title: "2. Knjižnica — Gemini Vision skeniranje, online AI dopuna s naslovnicom i dopisi za autorska prava",
         description:
-          "Pri unosu nove knjige možete skenirati fotografiju korica ili impresuma kako bi AI automatski popunio bibliografske podatke za provjeru. Na kartici „Prava korištenja” možete jednim klikom pripremiti nacrt zamolbe autoru ili nakladniku za suglasnost."
+          "Pri unosu nove knjige možete skenirati fotografiju korica ili impresuma. Unutar kartona postojeće knjige gumb „Provjeri i dopuni online (AI)” pretražuje internetske kataloge i predlaže nedostajuće podatke i naslovnicu za odobrenje, pri čemu svako AI-popunjeno polje zadržava oznaku „✨ AI” sve dok ga ručno ne potvrdite ili ispravite. Na kartici „Prava korištenja” možete jednim klikom pripremiti zamolbu autoru ili nakladniku."
       },
       {
         title: "3. Zasebni modul Financije i članarine (/finances) i uvoz bankovnog izvoda",

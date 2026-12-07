@@ -77,6 +77,14 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
       hasAccess = getInquiryPermissions(user).canViewAny
     } else if (permission === 'finances') {
       hasAccess = canAccessFinancesModule(user)
+    } else if (permission === 'meetings') {
+      hasAccess = Boolean(
+        user?.role === 'moderator' ||
+          ar.meetings?.view === true ||
+          ar.meetings?.edit === true ||
+          ar.polls?.view === true ||
+          ar.polls?.edit === true
+      )
     } else {
       const rights = ar[permission]
       hasAccess = Boolean(user?.role === 'moderator' || rights?.view || rights?.edit)
@@ -91,9 +99,9 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
         hasAccess = getInquiryPermissions(user).canViewAny
       }
 
-      // Stranica Članovi sadrži i pregled "Funkcije u društvu" (Odbor i Povijest funkcija)
+      // Stranica Članovi sadrži i pregled "Funkcije u društvu" ako je izričito odobren
       if (!hasAccess && permission === 'members') {
-        hasAccess = getFunctionsPermissions(user).view
+        hasAccess = Boolean(ar.functions?.view === true || ar.functions?.edit === true)
       }
     }
 

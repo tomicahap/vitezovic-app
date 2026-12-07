@@ -9,7 +9,7 @@ import {
   UserX, CheckCircle, Calendar, Clock, MapPin, Video, BookOpen, 
   Link as LinkIcon, Sparkles, X, ShieldAlert, Award, Euro, MessageSquare, 
   Activity, Check, Edit2, AlertTriangle, CheckSquare, FileSearch,
-  HeartHandshake, Heart, Mic, Mail, Send, Cake, History, UserCheck, CalendarClock
+  HeartHandshake, Heart, Mic, Mail, Send, Cake, History, UserCheck, CalendarClock, StickyNote
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Input } from "@/components/ui/input"
@@ -41,7 +41,7 @@ import { useActivityLog } from "@/contexts/activity-log-context"
 import { DesktopHeaderNav, HeaderUserLogout } from "@/components/desktop-header-nav"
 import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
 import { DashboardHealthGuardian } from "@/components/dashboard-health-guardian"
-import { getUserAccessRights, getInquiryPermissions, getMemberActionPermissions } from "@/lib/inquiry-permissions"
+import { getUserAccessRights, getInquiryPermissions, getMemberActionPermissions, canAccessFinancesModule } from "@/lib/inquiry-permissions"
 import { fetchPendingPollsForMember } from "@/lib/polls-client"
 import { confirmAction } from "@/components/ui/confirm-dialog"
 import { DashboardFeedbackWidget } from "@/components/inquiry-feedback-stats"
@@ -164,7 +164,22 @@ export function DashboardContent() {
     return list.sort((a, b) => a.diffDays - b.diffDays || a.name.localeCompare(b.name, 'hr'))
   }, [members])
 
-  const canEditNotice = user?.role === "admin" || user?.role === "moderator"
+  const ar = useMemo(() => getUserAccessRights(user), [user])
+  const isAdmin = user?.role === "admin"
+  const isMod = user?.role === "moderator"
+  const canEditNotice = isAdmin || isMod
+  const canViewMembers = isAdmin || isMod || Boolean(ar.members?.view || ar.members?.edit)
+  const canViewFunctionsExplicit = isAdmin || isMod || Boolean(ar.functions?.view === true || ar.functions?.edit === true)
+  const canViewFinances = canAccessFinancesModule(user)
+  const canViewMeetings = isAdmin || isMod || Boolean(ar.meetings?.view || ar.meetings?.edit || ar.polls?.view || ar.polls?.edit)
+  const canViewLectures = isAdmin || isMod || Boolean(ar.lectures?.view || ar.lectures?.edit)
+  const canViewProjects = isAdmin || isMod || Boolean(ar.projects?.view || ar.projects?.edit)
+  const canViewResearch = isAdmin || isMod || getInquiryPermissions(user).canViewAny
+  const canViewLibrary = isAdmin || isMod || Boolean(ar.library?.view || ar.library?.edit)
+  const canViewGmail = isAdmin || isMod || Boolean(ar.gmail?.view || ar.gmail?.edit)
+  const canViewLogs = isAdmin || Boolean(ar.logs?.view || ar.logs?.edit)
+  const canViewDonations = isAdmin
+  const canViewNoticeboard = isAdmin || isMod || canViewMembers || canViewFunctionsExplicit || canViewMeetings
 
   useEffect(() => {
     setMounted(true)
@@ -273,33 +288,31 @@ export function DashboardContent() {
     }
   }, [mounted, user])
 
-  const handleAcknowledgeSummary = async () => {
-    if (user) {
-      sessionStorage.setItem(`shown_login_summary_${user.id}`, 'true')
-      try {
-        await fetch('/api/dashboard/summary/acknowledge', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId: user.id })
-        })
-        setSummaryData((prev: any) => prev ? {
-          ...prev,
-          totalNew: 0,
-          newMembers: 0,
-          newMeetings: 0,
-          newLectures: 0,
-          newPaymentsCount: 0,
-          newVotesCount: 0,
-          newInquiriesCount: 0,
-          newVideos: 0,
-          newBooks: 0,
-          newProjects: 0
-        } : prev)
-      } catch (e) {
-        console.error('Failed to acknowledge summary:', e)
-      }
-    }
+  const handleAcknowledgeSummary = () => {
     setShowSummaryModal(false)
+    if (user) {
+      try {
+        sessionStorage.setItem(`shown_login_summary_${user.id}`, 'true')
+      } catch {}
+      fetch('/api/dashboard/summary/acknowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id })
+      }).catch((e) => console.error('Failed to acknowledge summary:', e))
+      setSummaryData((prev: any) => prev ? {
+        ...prev,
+        totalNew: 0,
+        newMembers: 0,
+        newMeetings: 0,
+        newLectures: 0,
+        newPaymentsCount: 0,
+        newVotesCount: 0,
+        newInquiriesCount: 0,
+        newVideos: 0,
+        newBooks: 0,
+        newProjects: 0
+      } : prev)
+    }
   }
 
   const handleCloseSummary = () => {
@@ -556,9 +569,9 @@ export function DashboardContent() {
               </p>
             </div>
 
-            {/* Quick Action Buttons */}
+            {/* Quick Action Buttons — strogo prema dozvolama člana */}
             <div className="flex flex-wrap items-center gap-2.5">
-              {(user?.role === 'admin' || user?.accessRights?.members?.edit) && (
+              {(isAdmin || ar.members?.edit) && (
                 <AddMemberDialog>
                   <Button size="sm" className="rounded-full px-4 shadow-sm hover:scale-105 transition-all text-xs font-bold">
                     <UserPlus className="mr-1.5 h-3.5 w-3.5" /> Dodaj člana
@@ -566,13 +579,29 @@ export function DashboardContent() {
                 </AddMemberDialog>
               )}
 
-              <Link href="/meetings">
+              <Link href="/personal">
                 <Button size="sm" variant="outline" className="rounded-full px-4 border-border bg-white hover:bg-muted text-xs font-bold">
-                  <Calendar className="mr-1.5 h-3.5 w-3.5" /> Sjednice
+                  <StickyNote className="mr-1.5 h-3.5 w-3.5" /> Moj kutak
                 </Button>
               </Link>
 
-              {(user?.role === 'admin' || user?.role === 'moderator' || getUserAccessRights(user).projects?.view || getUserAccessRights(user).projects?.edit) && (
+              {canViewFinances && (
+                <Link href="/finances">
+                  <Button size="sm" variant="outline" className="rounded-full px-4 border-[#CEA369]/60 bg-[#FBF9F6] hover:bg-amber-50 text-xs font-bold">
+                    <Euro className="mr-1.5 h-3.5 w-3.5 text-[#b58442]" /> Financije
+                  </Button>
+                </Link>
+              )}
+
+              {canViewMeetings && (
+                <Link href="/meetings">
+                  <Button size="sm" variant="outline" className="rounded-full px-4 border-border bg-white hover:bg-muted text-xs font-bold">
+                    <Calendar className="mr-1.5 h-3.5 w-3.5" /> Sjednice
+                  </Button>
+                </Link>
+              )}
+
+              {canViewProjects && (
                 <Link href="/projects">
                   <Button size="sm" variant="outline" className="rounded-full px-4 border-border bg-white hover:bg-muted text-xs font-bold">
                     <FolderKanban className="mr-1.5 h-3.5 w-3.5" /> Projekti
@@ -580,7 +609,7 @@ export function DashboardContent() {
                 </Link>
               )}
 
-              {getInquiryPermissions(user).canViewAny && (
+              {canViewResearch && (
                 <Link href="/research">
                   <Button size="sm" variant="outline" className="rounded-full px-4 border-border bg-white hover:bg-muted text-xs font-bold gap-1.5">
                     <FileSearch className="h-3.5 w-3.5" />
@@ -613,9 +642,11 @@ export function DashboardContent() {
 
           {user && (user.role as string) !== 'external' && <DashboardHealthGuardian />}
 
-          {/* KPI Summary Cards */}
+          {/* KPI Summary Cards — samo moduli za koje član ima dozvolu */}
+          {(canViewMembers || canViewFinances || canViewDonations || canViewFunctionsExplicit || canViewMeetings) && (
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 md:gap-4">
             {/* 1. Active Members */}
+            {canViewMembers && (
             <Link 
               href="/members?status=active" 
               className="group rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/45 via-white to-white p-4 md:p-5 shadow-sm transition-all hover:shadow-lg hover:-translate-y-0.5 block"
@@ -638,8 +669,10 @@ export function DashboardContent() {
                 </span>
               </div>
             </Link>
+            )}
 
             {/* 2. Total Members */}
+            {canViewMembers && (
             <Link 
               href="/members?status=all" 
               className="group rounded-2xl border border-border bg-white p-4 md:p-5 shadow-sm transition-all hover:shadow-lg hover:-translate-y-0.5 block"
@@ -662,10 +695,12 @@ export function DashboardContent() {
                 </span>
               </div>
             </Link>
+            )}
 
             {/* 3. Finances / Payments this Year */}
+            {canViewFinances && (
             <Link 
-              href="/members?status=all&paymentStatus=overdue" 
+              href="/finances" 
               className="group rounded-2xl border border-border bg-white p-4 md:p-5 shadow-sm transition-all hover:shadow-lg hover:-translate-y-0.5 block"
             >
               <div className="flex items-center justify-between mb-3">
@@ -684,19 +719,20 @@ export function DashboardContent() {
                 <span className="text-[10px] text-muted-foreground font-semibold">Prikupljeno</span>
               </div>
             </Link>
+            )}
 
             {/* 3. Donacije za digitalizaciju */}
+            {(canViewDonations || canViewFinances) && (
             <div 
               onClick={() => {
-                if (user?.role === 'admin') {
+                if (canViewDonations) {
                   window.location.href = '/admin/donations'
+                } else if (canViewFinances) {
+                  window.location.href = '/finances?tab=donations'
                 }
               }}
-              className={cn(
-                "group rounded-2xl border border-rose-200/80 bg-gradient-to-br from-rose-50/50 via-white to-amber-50/30 p-4 md:p-5 shadow-sm transition-all hover:shadow-lg hover:-translate-y-0.5 block",
-                user?.role === 'admin' ? "cursor-pointer" : "cursor-default"
-              )}
-              title={user?.role === 'admin' ? "Otvori modul donacija (Admin)" : "Namjenske donacije za opremu i digitalizaciju"}
+              className="group rounded-2xl border border-rose-200/80 bg-gradient-to-br from-rose-50/50 via-white to-amber-50/30 p-4 md:p-5 shadow-sm transition-all hover:shadow-lg hover:-translate-y-0.5 block cursor-pointer"
+              title={canViewDonations ? "Otvori modul donacija (Admin)" : "Sažetak donacija u Financijama"}
             >
               <div className="flex items-center justify-between mb-3">
                 <div className="p-2 rounded-xl bg-rose-50 text-rose-600 group-hover:bg-rose-600 group-hover:text-white transition-colors">
@@ -719,8 +755,10 @@ export function DashboardContent() {
                 </span>
               </div>
             </div>
+            )}
 
             {/* 5. Active Board Functions & Mandates */}
+            {canViewFunctionsExplicit && (
             <Link 
               href="/members?tab=organization" 
               className="group rounded-2xl border border-border bg-white p-4 md:p-5 shadow-sm transition-all hover:shadow-lg hover:-translate-y-0.5 block"
@@ -741,8 +779,10 @@ export function DashboardContent() {
                 <span className="text-[10px] text-muted-foreground font-semibold">Dužnosnika</span>
               </div>
             </Link>
+            )}
 
             {/* 5. Meetings & Decisions */}
+            {canViewMeetings && (
             <Link 
               href="/meetings" 
               className="group rounded-2xl border border-border bg-white p-4 md:p-5 shadow-sm transition-all hover:shadow-lg hover:-translate-y-0.5 block"
@@ -765,14 +805,32 @@ export function DashboardContent() {
                 </span>
               </div>
             </Link>
+            )}
           </div>
+          )}
+
+          {!canViewMembers && !canViewFinances && !canViewMeetings && !canViewLectures && !canViewResearch && !canViewProjects && !canViewLibrary && (
+            <div className="rounded-3xl border border-[#CEA369]/50 bg-[#FBF9F6] p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-serif text-lg font-bold text-[#1B2B36]">Dobrodošli u sustav „Rodoslovac”</h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  U lijevom izborniku prikazani su isključivo moduli za koje imate odobren pristup. Vaš osobni prostor za bilješke i zadatke uvijek je dostupan u „Mojem kutku”.
+                </p>
+              </div>
+              <Link href="/personal">
+                <Button size="sm" className="rounded-full px-5 bg-[#1B2B36] text-white border border-[#CEA369]">
+                  <StickyNote className="mr-1.5 h-3.5 w-3.5 text-[#CEA369]" /> Otvori Moj kutak
+                </Button>
+              </Link>
+            </div>
+          )}
 
           {/* Main Layout: 2 Columns */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Left Column (2 spans): Next Meeting, Lectures & Growth Chart */}
             <div className="lg:col-span-2 space-y-6">
               {/* Next Meeting Widget */}
-              {nextMeeting ? (
+              {canViewMeetings && (nextMeeting ? (
                 <div className="rounded-3xl border border-amber-200/80 bg-gradient-to-br from-amber-50/50 to-white p-5 md:p-6 shadow-sm">
                   <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
@@ -858,10 +916,10 @@ export function DashboardContent() {
                     Zakaži sjednicu →
                   </Link>
                 </div>
-              )}
+              ))}
 
               {/* Analitika Društva i trendovi */}
-              {mounted ? (
+              {canViewMembers && (mounted ? (
                 <DashboardMembersAnalytics members={members} />
               ) : (
                 <div className="rounded-3xl border border-border bg-white p-5 md:p-6 shadow-sm">
@@ -869,9 +927,10 @@ export function DashboardContent() {
                     <p className="text-xs text-muted-foreground">Učitavanje analitike društva...</p>
                   </div>
                 </div>
-              )}
+              ))}
 
               {/* Upcoming Lectures */}
+              {canViewLectures && (
               <div className="rounded-3xl border border-border bg-white p-5 md:p-6 shadow-sm">
                 <div className="mb-4 flex items-center justify-between">
                   <div>
@@ -977,11 +1036,13 @@ export function DashboardContent() {
                   )}
                 </div>
               </div>
+              )}
             </div>
 
             {/* Right Column: Board Noticeboard & Activity Stream */}
             <div className="space-y-6">
               {/* 1. Board Noticeboard (Interna oglasna ploča odbora) */}
+              {canViewNoticeboard && (
               <div className="rounded-3xl border border-amber-300/80 bg-gradient-to-br from-amber-500/10 via-amber-50/50 to-white p-5 shadow-sm">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center gap-2">
@@ -1143,11 +1204,13 @@ export function DashboardContent() {
                   </div>
                 )}
               </div>
+              )}
 
               {/* 2. Zadovoljstvo korisnika istraživanjima */}
-              <DashboardFeedbackWidget user={user} />
+              {canViewResearch && <DashboardFeedbackWidget user={user} />}
 
               {/* 3. Donacijski fond & Digitalizacija baštine */}
+              {(canViewDonations || canViewFinances) && (
               <div className="rounded-3xl border border-rose-200/80 bg-gradient-to-br from-rose-50/50 via-white to-amber-50/40 p-5 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -1211,8 +1274,10 @@ export function DashboardContent() {
                   </div>
                 </div>
               </div>
+              )}
 
               {/* 3. Activity Stream (Zadnje aktivnosti) */}
+              {canViewLogs && (
               <div className="rounded-3xl border border-border bg-white p-5 shadow-sm space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -1249,6 +1314,7 @@ export function DashboardContent() {
                   )}
                 </div>
               </div>
+              )}
             </div>
           </div>
         </div>
@@ -1257,8 +1323,8 @@ export function DashboardContent() {
       {/* Executive Briefing Modal: Što je novo od zadnje prijave */}
       {showSummaryModal && summaryData && (
         <>
-          <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm transition-opacity" onClick={handleCloseSummary} />
-          <div className="fixed left-1/2 top-1/2 z-[70] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-border bg-white p-6 md:p-8 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95">
+          <div className="fixed inset-0 z-[44] bg-black/60 backdrop-blur-sm transition-opacity" onClick={handleCloseSummary} />
+          <div className="fixed left-1/2 top-1/2 z-[45] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-border bg-white p-6 md:p-8 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95">
             <button onClick={handleCloseSummary} className="absolute right-4 top-4 rounded-full bg-secondary p-2 text-muted-foreground hover:text-foreground">
               <X className="h-4 w-4" />
             </button>
@@ -1287,7 +1353,7 @@ export function DashboardContent() {
 
             <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1">
               {/* 1. Primljeni e-mailovi */}
-              {(user?.role === 'admin' || user?.accessRights?.gmail?.view || user?.accessRights?.gmail?.edit) && (
+              {canViewGmail && (
                 summaryData.newEmailsCount > 0 ? (
                   <div className="p-3.5 rounded-2xl border border-sky-200 bg-sky-50/70 flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
@@ -1336,7 +1402,7 @@ export function DashboardContent() {
               )}
 
               {/* 2. Poslani e-mailovi */}
-              {typeof summaryData.sentEmailsCount === 'number' && summaryData.sentEmailsCount > 0 && (
+              {canViewGmail && typeof summaryData.sentEmailsCount === 'number' && summaryData.sentEmailsCount > 0 && (
                 <div className="p-3.5 rounded-2xl border border-teal-200 bg-teal-50/70 flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
                     <div className="p-2 rounded-xl bg-teal-100 text-teal-700 shrink-0 mt-0.5">
@@ -1366,7 +1432,8 @@ export function DashboardContent() {
               )}
 
               {/* 3. Neodgovorene / nepročitane poruke i upiti */}
-              {((typeof summaryData.unreadEmailsCount === 'number' && summaryData.unreadEmailsCount > 0) || (typeof summaryData.pendingInquiriesCount === 'number' && summaryData.pendingInquiriesCount > 0)) && (
+              {((canViewGmail && typeof summaryData.unreadEmailsCount === 'number' && summaryData.unreadEmailsCount > 0) ||
+                (canViewResearch && typeof summaryData.pendingInquiriesCount === 'number' && summaryData.pendingInquiriesCount > 0)) && (
                 <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/80 flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3 min-w-0">
                     <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0 mt-0.5">
@@ -1377,17 +1444,24 @@ export function DashboardContent() {
                         Stavke koje čekaju odgovor ili obradu:
                       </p>
                       <div className="mt-1 space-y-0.5 text-[11px] text-amber-900 font-medium">
-                        {summaryData.unreadEmailsCount > 0 && (
+                        {canViewGmail && summaryData.unreadEmailsCount > 0 && (
                           <p>• {summaryData.unreadEmailsCount} nepročitanih poruka u INBOX-u</p>
                         )}
-                        {summaryData.pendingInquiriesCount > 0 && (
+                        {canViewResearch && summaryData.pendingInquiriesCount > 0 && (
                           <p>• {summaryData.pendingInquiriesCount} zaprimljenih upita građana koji čekaju dodjelu i rješavanje</p>
                         )}
                       </div>
                     </div>
                   </div>
                   <div className="flex gap-1.5 shrink-0">
-                    {summaryData.pendingInquiriesCount > 0 && (
+                    {canViewGmail && summaryData.unreadEmailsCount > 0 && (
+                      <Link href="/gmail" onClick={handleAcknowledgeSummary}>
+                        <Button size="sm" variant="outline" className="h-7 rounded-full text-xs font-bold border-amber-300 bg-white text-amber-900 hover:bg-amber-100">
+                          E-pošta ({summaryData.unreadEmailsCount}) →
+                        </Button>
+                      </Link>
+                    )}
+                    {canViewResearch && summaryData.pendingInquiriesCount > 0 && (
                       <Link href="/research" onClick={handleAcknowledgeSummary}>
                         <Button size="sm" variant="outline" className="h-7 rounded-full text-xs font-bold border-amber-300 bg-white text-amber-900 hover:bg-amber-100">
                           Upiti ({summaryData.pendingInquiriesCount}) →
@@ -1412,7 +1486,7 @@ export function DashboardContent() {
               )}
 
               {/* Dopune osobnih podataka putem online forme */}
-              {((summaryData.submittedDataForms && summaryData.submittedDataForms.length > 0) ||
+              {canViewMembers && ((summaryData.submittedDataForms && summaryData.submittedDataForms.length > 0) ||
                 (summaryData.viewedDataForms && summaryData.viewedDataForms.length > 0)) && (
                 <div className="p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/60 flex items-start gap-3">
                   <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700 shrink-0 mt-0.5">
@@ -1480,7 +1554,7 @@ export function DashboardContent() {
               )}
 
               {/* Nadolazeći rođendani u sljedećih 15 dana */}
-              {upcomingBirthdays.length > 0 && (
+              {canViewMembers && upcomingBirthdays.length > 0 && (
                 <div className="p-3.5 rounded-2xl border border-pink-200 bg-pink-50/60 flex items-start gap-3">
                   <div className="p-2 rounded-xl bg-pink-100 text-pink-700 shrink-0 mt-0.5">
                     <Cake className="h-4 w-4" />
@@ -1524,7 +1598,10 @@ export function DashboardContent() {
                               ) : (user?.role === "admin" || user?.role === "moderator" || getMemberActionPermissions(user).rodjendanske_cestitke) && b.member.email ? (
                                 <button
                                   type="button"
-                                  onClick={() => setBirthdayMember(b.member)}
+                                  onClick={() => {
+                                    handleAcknowledgeSummary()
+                                    setBirthdayMember(b.member)
+                                  }}
                                   title={
                                     b.member.lastBirthdayEmailAt
                                       ? `Zadnja čestitka poslana: ${formatDateTimeDMY(b.member.lastBirthdayEmailAt)}`
@@ -1551,141 +1628,197 @@ export function DashboardContent() {
               )}
 
               {/* New Members */}
-              {summaryData.newMembers > 0 && (
-                <div className="p-3.5 rounded-2xl border border-blue-100 bg-blue-50/50 flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-blue-100 text-blue-700 shrink-0">
-                    <Users className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold text-blue-950">
-                      {summaryData.newMembers} novih članova upisano
-                    </p>
-                    {summaryData.newMemberNames && summaryData.newMemberNames.length > 0 && (
-                      <p className="text-xs text-blue-800/80 mt-0.5">
-                        {summaryData.newMemberNames.join(", ")}
+              {canViewMembers && summaryData.newMembers > 0 && (
+                <Link
+                  href="/members"
+                  onClick={handleAcknowledgeSummary}
+                  className="p-3.5 rounded-2xl border border-blue-100 bg-blue-50/50 hover:bg-blue-100/60 transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-blue-100 text-blue-700 shrink-0">
+                      <Users className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-blue-950">
+                        {summaryData.newMembers} novih članova upisano
                       </p>
-                    )}
+                      {summaryData.newMemberNames && summaryData.newMemberNames.length > 0 && (
+                        <p className="text-xs text-blue-800/80 mt-0.5">
+                          {summaryData.newMemberNames.join(", ")}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
+                  <span className="text-[11px] font-bold text-blue-700 shrink-0 self-center">Članovi →</span>
+                </Link>
               )}
 
               {/* New Lectures / Druženja */}
-              {summaryData.newLectures > 0 && (
-                <div className="p-3.5 rounded-2xl border border-indigo-100 bg-indigo-50/50 flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-indigo-100 text-indigo-700 shrink-0">
-                    <Mic className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold text-indigo-950">
-                      {summaryData.newLectures} novih predavanja / druženja najavljeno
-                    </p>
-                    {summaryData.newLectureTitles && summaryData.newLectureTitles.length > 0 && (
-                      <p className="text-xs text-indigo-800/80 mt-0.5">
-                        {summaryData.newLectureTitles.join(", ")}
+              {canViewLectures && summaryData.newLectures > 0 && (
+                <Link
+                  href="/lectures"
+                  onClick={handleAcknowledgeSummary}
+                  className="p-3.5 rounded-2xl border border-indigo-100 bg-indigo-50/50 hover:bg-indigo-100/60 transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-indigo-100 text-indigo-700 shrink-0">
+                      <Mic className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-indigo-950">
+                        {summaryData.newLectures} novih predavanja / druženja najavljeno
                       </p>
-                    )}
+                      {summaryData.newLectureTitles && summaryData.newLectureTitles.length > 0 && (
+                        <p className="text-xs text-indigo-800/80 mt-0.5">
+                          {summaryData.newLectureTitles.join(", ")}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
+                  <span className="text-[11px] font-bold text-indigo-700 shrink-0 self-center">Predavanja →</span>
+                </Link>
               )}
 
               {/* New Payments */}
-              {summaryData.newPaymentsCount > 0 && (
-                <div className="p-3.5 rounded-2xl border border-emerald-100 bg-emerald-50/50 flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700 shrink-0">
-                    <Euro className="h-4 w-4" />
+              {canViewFinances && summaryData.newPaymentsCount > 0 && (
+                <Link
+                  href="/finances"
+                  onClick={handleAcknowledgeSummary}
+                  className="p-3.5 rounded-2xl border border-emerald-100 bg-emerald-50/50 hover:bg-emerald-100/60 transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-emerald-100 text-emerald-700 shrink-0">
+                      <Euro className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-emerald-950">
+                        Zabilježeno {summaryData.newPaymentsCount} uplata članarina
+                      </p>
+                      <p className="text-xs text-emerald-800/80 mt-0.5">
+                        Ukupno prikupljeno: <strong>{summaryData.newPaymentsTotal} €</strong>
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-xs font-bold text-emerald-950">
-                      Zabilježeno {summaryData.newPaymentsCount} uplata članarina
-                    </p>
-                    <p className="text-xs text-emerald-800/80 mt-0.5">
-                      Ukupno prikupljeno: <strong>{summaryData.newPaymentsTotal} €</strong>
-                    </p>
-                  </div>
-                </div>
+                  <span className="text-[11px] font-bold text-emerald-700 shrink-0 self-center">Financije →</span>
+                </Link>
               )}
 
               {/* New Meetings */}
-              {summaryData.newMeetings > 0 && (
-                <div className="p-3.5 rounded-2xl border border-purple-100 bg-purple-50/50 flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-purple-100 text-purple-700 shrink-0">
-                    <Calendar className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold text-purple-950">
-                      {summaryData.newMeetings} novih sjednica zakazano
-                    </p>
-                    {summaryData.newMeetingTitles && summaryData.newMeetingTitles.length > 0 && (
-                      <p className="text-xs text-purple-800/80 mt-0.5">
-                        {summaryData.newMeetingTitles.join(", ")}
+              {canViewMeetings && summaryData.newMeetings > 0 && (
+                <Link
+                  href="/meetings"
+                  onClick={handleAcknowledgeSummary}
+                  className="p-3.5 rounded-2xl border border-purple-100 bg-purple-50/50 hover:bg-purple-100/60 transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-purple-100 text-purple-700 shrink-0">
+                      <Calendar className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-purple-950">
+                        {summaryData.newMeetings} novih sjednica zakazano
                       </p>
-                    )}
+                      {summaryData.newMeetingTitles && summaryData.newMeetingTitles.length > 0 && (
+                        <p className="text-xs text-purple-800/80 mt-0.5">
+                          {summaryData.newMeetingTitles.join(", ")}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
+                  <span className="text-[11px] font-bold text-purple-700 shrink-0 self-center">Sjednice →</span>
+                </Link>
               )}
 
               {/* New Votes / Polls */}
-              {summaryData.newVotesCount > 0 && (
-                <div className="p-3.5 rounded-2xl border border-amber-100 bg-amber-50/50 flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
-                    <CheckSquare className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold text-amber-950">
-                      {summaryData.newVotesCount} novih glasovanja za odbor
-                    </p>
-                    {summaryData.newVoteTitles && summaryData.newVoteTitles.length > 0 && (
-                      <p className="text-xs text-amber-800/80 mt-0.5">
-                        {summaryData.newVoteTitles.join(", ")}
+              {canViewMeetings && summaryData.newVotesCount > 0 && (
+                <Link
+                  href="/meetings"
+                  onClick={handleAcknowledgeSummary}
+                  className="p-3.5 rounded-2xl border border-amber-100 bg-amber-50/50 hover:bg-amber-100/60 transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                      <CheckSquare className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-amber-950">
+                        {summaryData.newVotesCount} novih glasovanja za odbor
                       </p>
-                    )}
+                      {summaryData.newVoteTitles && summaryData.newVoteTitles.length > 0 && (
+                        <p className="text-xs text-amber-800/80 mt-0.5">
+                          {summaryData.newVoteTitles.join(", ")}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                </div>
+                  <span className="text-[11px] font-bold text-amber-700 shrink-0 self-center">Glasovanja →</span>
+                </Link>
               )}
 
               {/* New Projects */}
-              {summaryData.newProjects > 0 && (
-                <div className="p-3.5 rounded-2xl border border-amber-100 bg-amber-50/50 flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
-                    <FolderKanban className="h-4 w-4" />
+              {canViewProjects && summaryData.newProjects > 0 && (
+                <Link
+                  href="/projects"
+                  onClick={handleAcknowledgeSummary}
+                  className="p-3.5 rounded-2xl border border-amber-100 bg-amber-50/50 hover:bg-amber-100/60 transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-amber-100 text-amber-700 shrink-0">
+                      <FolderKanban className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-amber-950">
+                        {summaryData.newProjects} novih projekata
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-xs font-bold text-amber-950">
-                      {summaryData.newProjects} novih projekata
-                    </p>
-                  </div>
-                </div>
+                  <span className="text-[11px] font-bold text-amber-700 shrink-0 self-center">Projekti →</span>
+                </Link>
               )}
 
               {/* New Inquiries */}
-              {summaryData.newInquiriesCount > 0 && (
-                <div className="p-3.5 rounded-2xl border border-orange-100 bg-orange-50/50 flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-orange-100 text-orange-700 shrink-0">
-                    <FileText className="h-4 w-4" />
+              {canViewResearch && summaryData.newInquiriesCount > 0 && (
+                <Link
+                  href="/research"
+                  onClick={handleAcknowledgeSummary}
+                  className="p-3.5 rounded-2xl border border-orange-100 bg-orange-50/50 hover:bg-orange-100/60 transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-orange-100 text-orange-700 shrink-0">
+                      <FileText className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-orange-950">
+                        {summaryData.newInquiriesCount} novih rodoslovnih upita građana
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-xs font-bold text-orange-950">
-                      {summaryData.newInquiriesCount} novih rodoslovnih upita građana
-                    </p>
-                  </div>
-                </div>
+                  <span className="text-[11px] font-bold text-orange-700 shrink-0 self-center">Istraživanja →</span>
+                </Link>
               )}
 
               {/* Books & Videos */}
-              {(summaryData.newBooks > 0 || summaryData.updatedBooks > 0 || summaryData.newVideos > 0) && (
-                <div className="p-3.5 rounded-2xl border border-slate-100 bg-slate-50/50 flex items-start gap-3">
-                  <div className="p-2 rounded-xl bg-slate-100 text-slate-700 shrink-0">
-                    <BookOpen className="h-4 w-4" />
+              {canViewLibrary && (summaryData.newBooks > 0 || summaryData.updatedBooks > 0 || summaryData.newVideos > 0) && (
+                <Link
+                  href="/library"
+                  onClick={handleAcknowledgeSummary}
+                  className="p-3.5 rounded-2xl border border-slate-100 bg-slate-50/50 hover:bg-slate-100/70 transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-xl bg-slate-100 text-slate-700 shrink-0">
+                      <BookOpen className="h-4 w-4" />
+                    </div>
+                    <div className="text-xs text-slate-800">
+                      <p className="font-bold">Knjižnica i multimedija:</p>
+                      <p className="mt-0.5">
+                        {summaryData.newBooks > 0 && `${summaryData.newBooks} novih knjiga. `}
+                        {summaryData.updatedBooks > 0 && `${summaryData.updatedBooks} ažuriranih zapisa. `}
+                        {summaryData.newVideos > 0 && `${summaryData.newVideos} novih video zapisa.`}
+                      </p>
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-800">
-                    <p className="font-bold">Knjižnica i multimedija:</p>
-                    <p className="mt-0.5">
-                      {summaryData.newBooks > 0 && `${summaryData.newBooks} novih knjiga. `}
-                      {summaryData.updatedBooks > 0 && `${summaryData.updatedBooks} ažuriranih zapisa. `}
-                      {summaryData.newVideos > 0 && `${summaryData.newVideos} novih video zapisa.`}
-                    </p>
-                  </div>
-                </div>
+                  <span className="text-[11px] font-bold text-slate-700 shrink-0 self-center">Knjižnica →</span>
+                </Link>
               )}
             </div>
 

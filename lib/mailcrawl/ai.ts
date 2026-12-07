@@ -189,6 +189,34 @@ function resolveFollowUpProgressSentence(
   return { sentence: '', groundingNumbers: groundingParts.join(' ') }
 }
 
+function stripCompanyFromFollowUpSubject(rawSubject: string, rawCompany: string, cleanCompany: string): string {
+  let s = (rawSubject || '')
+    .replace(/^(\[Podsjetnik\]|Kratki podsjetnik:|Posljednje kratko javljanje[^:—]*[:—])\s*/gi, '')
+    .trim()
+  if (!s) return 'Podrška očuvanju hrvatskih matičnih knjiga'
+  const variants = [rawCompany, cleanCompany]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v.length >= 3)
+  const lowerS = s.toLowerCase()
+  for (const v of variants) {
+    if (lowerS.includes(v.toLowerCase())) {
+      return 'Podrška očuvanju hrvatskih matičnih knjiga'
+    }
+  }
+  return s
+}
+
+function containsCompanyReference(subject: string, body: string, rawCompany: string, cleanCompany: string): boolean {
+  const combined = `${subject}\n${body}`.toLowerCase()
+  const candidates = [rawCompany, cleanCompany]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v.length >= 4 && v.toLowerCase() !== 'vaša organizacija')
+  for (const c of candidates) {
+    if (combined.includes(c.toLowerCase())) return true
+  }
+  return false
+}
+
 export function buildSmartFollowUpEmail(
   item: Partial<SentRegistryItem>,
   settings: CampaignSettings,
@@ -219,9 +247,7 @@ export function buildSmartFollowUpEmail(
   const sentDateDMY = formatFollowUpDateDMY(item)
   const datePhrase = sentDateDMY ? ` od ${sentDateDMY}` : ''
 
-  const cleanBaseSubject = (item.subject || 'Podrška očuvanju hrvatskih matičnih knjiga')
-    .replace(/^(\[Podsjetnik\]|Kratki podsjetnik:|Posljednje kratko javljanje[^:—]*[:—])\s*/gi, '')
-    .trim()
+  const safeBaseSubject = stripCompanyFromFollowUpSubject(item.subject || '', rawCompany, cleanCompany)
 
   const goalText =
     String(settings.campaign_goal || '').trim() ||
@@ -230,7 +256,7 @@ export function buildSmartFollowUpEmail(
   const { sentence: progressSentence } = resolveFollowUpProgressSentence(settings, stats)
   const includeTax = String(settings.include_tax_deduction_note ?? 'true') !== 'false'
   const taxNote = includeTax
-    ? 'Podsjećamo da je donacija porezno priznati rashod (do 2% prihoda) te na zahtjev izdajemo službenu potvrdu za Vaše knjigovodstvo. '
+    ? 'Podsjećamo da je donacija porezno priznati rashod (do 2% prihoda) te na zahtjev izdajemo službenu potvrdu za knjigovodstvo. '
     : ''
 
   let subject: string
@@ -238,34 +264,30 @@ export function buildSmartFollowUpEmail(
   let note: string
 
   if (isFinalStage) {
-    subject = cleanCompany && cleanCompany.length <= 32
-      ? `Posljednje javljanje — HRD „Pavao Ritter Vitezović” (${cleanCompany})`
-      : 'Posljednje kratko javljanje — HRD „Pavao Ritter Vitezović”'
+    subject = 'Posljednje kratko javljanje — HRD „Pavao Ritter Vitezović”'
 
     body = `${greeting}
 
 javljamo Vam se još jednom, ujedno i posljednji put, vezano uz našu akciju za ${goalText.replace(/\.$/, '')}, jer ne želimo dodatno opterećivati Vaš sandučić.${progressSentence}
 
-Ako u ${cleanCompany ? `organizaciji ${cleanCompany}` : 'Vašoj organizaciji'} sada nije prilika za ovakvu podršku, potpuno razumijemo — više Vam nećemo slati podsjetnike. ${taxNote}Ukoliko pak poželite podržati očuvanje hrvatskih matičnih knjiga, podaci za uplatu i 2D barkod nalaze se u nastavku.
+Ako trenutno nije prilika za ovakvu podršku, potpuno razumijemo — više Vam nećemo slati podsjetnike. ${taxNote}Ukoliko pak poželite podržati očuvanje hrvatskih matičnih knjiga, podaci za uplatu i 2D barkod nalaze se u nastavku.
 
 Od srca Vam zahvaljujemo na vremenu i srdačno Vas pozdravljamo.`
-    note = `Završni ljudski podsjetnik (${stage}/${maxResends}) bez pritiska — predložak bez AI poziva.`
+    note = `Završni ljudski podsjetnik (${stage}/${maxResends}) upućen osobi (bez spominjanja tvrtke) — predložak bez AI poziva.`
   } else {
     subject =
-      cleanBaseSubject.length <= 48
-        ? `Kratko javljanje: ${cleanBaseSubject}`
-        : cleanCompany && cleanCompany.length <= 34
-        ? `Kratko javljanje za ${cleanCompany} — HRD Vitezović`
+      safeBaseSubject.length <= 48
+        ? `Kratko javljanje: ${safeBaseSubject}`
         : 'Kratko javljanje — podrška očuvanju matičnih knjiga'
 
     body = `${greeting}
 
-kratko i ljubazno provjeravamo je li naša prethodna zamolba${datePhrase}${cleanCompany ? ` za ${cleanCompany}` : ''} stigla do Vas u moru svakodnevne pošte.
+kratko i ljubazno provjeravamo je li naša prethodna zamolba${datePhrase} stigla do Vas u moru svakodnevne pošte.
 
 Naša akcija za ${goalText.replace(/\.$/, '')} je u tijeku.${progressSentence} ${taxNote}Ako ste u mogućnosti podržati očuvanje ove građe bilo kojim iznosom, podaci za uplatu i 2D barkod nalaze se u nastavku.
 
 Unaprijed Vam zahvaljujemo na pažnji i vremenu.`
-    note = `Prvi osobni podsjetnik (${stage}/${maxResends})${sentDateDMY ? ` uz datum ${sentDateDMY}` : ''} — predložak bez AI poziva.`
+    note = `Prvi osobni podsjetnik (${stage}/${maxResends})${sentDateDMY ? ` uz datum ${sentDateDMY}` : ''} (bez spominjanja tvrtke) — predložak bez AI poziva.`
   }
 
   return {
@@ -884,7 +906,11 @@ export async function generatePersonalizedFollowUpEmail(
     'nabava profesionalnog knjižnog skenera i opreme za digitalizaciju starih matičnih knjiga i hrvatskih rodoslovlja'
   const senderPerson = String(settings.sender_person_name || settings.sender_name || '').trim()
   const includeTax = String(settings.include_tax_deduction_note ?? 'true') !== 'false'
-  const origSubject = String(item.subject || '').trim()
+  const origSubject = stripCompanyFromFollowUpSubject(
+    String(item.subject || '').trim(),
+    item.company_name || lead?.name || '',
+    facts.cleanName
+  )
 
   const groundingCorpus = [
     facts.groundingCorpus,
@@ -901,9 +927,7 @@ export async function generatePersonalizedFollowUpEmail(
   const buildPrompt = (correctionHint?: string) => `Pišeš KRATAK, TOPAO, OSOBAN LJUDSKI PODSJETNIK (follow-up) u ime neprofitne kulturne udruge Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”${senderPerson ? ` (pošiljatelj: ${senderPerson})` : ''}.
 
 PODACI O PRIMATELJU (koristi ISKLJUČIVO ove provjerene činjenice):
-- Naziv organizacije: ${facts.cleanName} (${facts.entityLabel})
-- Kontakt osoba: ${item.contact_person || lead?.contact_person || 'nije navedeno'}
-- Djelatnost: ${facts.hasVerifiedActivity ? facts.verifiedActivity : 'nije detaljno navedeno'}
+- Kontakt osoba: ${item.contact_person || lead?.contact_person || 'nije navedeno (obraćaš se pristojno s Vi)'}
 - Predmet prvog pisma: ${origSubject || 'Poziv za podršku digitalizaciji matičnih knjiga'}
 - Datum zadnjeg slanja: ${sentDateDMY || 'nedavno'}
 - Faza podsjetnika: ${stage} od ${maxResends}${isFinalStage ? ' (ZAVRŠNI — POSLJEDNJE JAVLJANJE)' : ' (prvi ljubazni podsjetnik)'}
@@ -915,15 +939,16 @@ KONTEKST KAMPANJE:
 ${customInstruction ? `POSEBNA UPUTA ADMINISTRATORA (prioritet): ${customInstruction}\n` : ''}${correctionHint ? `ISPRAVAK PRETHODNOG POKUŠAJA: ${correctionHint}\n` : ''}
 STROGA PRAVILA KVALITETE I ZABRANE:
 1. Zvuči kao stvarna osoba koja se kratko, srdačno i pristojno javlja — NIKAKO kao automatska poruka ni kopija prvog dugačkog pisma.
-2. ${isFinalStage
-    ? 'OBAVEZNO za završni podsjetnik: mirno i s puno poštovanja naglasi da je ovo naš POSLJEDNJI podsjetnik i da im više nećemo puniti sandučić ako im sada nije prilika.'
+2. ZABRANA SPOMINJANJA TVRTKE/ORGANIZACIJE: NIKADA ne spominji naziv tvrtke, obrta, udruge ni bilo koje organizacije primatelja niti u predmetu niti u tekstu poruke! Obraćaj se izravno osobi (pozdrav s imenom osobe automatski se dodaje na početak) toplo i osobno u 2. licu množine (Vi/Vas/Vam/Vaš).
+3. ${isFinalStage
+    ? 'OBAVEZNO za završni podsjetnik: mirno i s puno poštovanja naglasi da je ovo naš POSLJEDNJI podsjetnik i da Vam više nećemo puniti sandučić ako trenutno nije prilika.'
     : 'Ljubazno i kratko provjeri je li naša prethodna zamolba promaknula u svakodnevnoj pošti, prirodno podsjeti na konkretan cilj i da se podaci za uplatu nalaze odmah u nastavku.'}
-3. Duljina: STROGO 45 do 95 riječi (3 kratka odlomka, lako čitljivo u 15 sekundi).
-4. ZABRANA LOKACIJA: Nikada ne spominji gradove, mjesta niti regije (osim ako je grad dio naziva organizacije).
-5. ZABRANA IZMIŠLJANJA: Ne izmišljaj godine, statistike ni nagrade izvan gore navedenih podataka.
-6. BEZ pozdrava na početku („Poštovani...”) i BEZ potpisa na kraju („Srdačan pozdrav...”) — oni se dodaju automatski.
-7. BEZ riječi „subjekt”, BEZ fraze „Prateći rad...”, BEZ fraze „Nadam se da ste dobro”, BEZ emojija i BEZ uskličnika pretjerivanja.
-8. Hrvatski jezik (č, ć, ž, š, đ), zamjenice iz poštovanja (Vi, Vas, Vam, Vaš…) uvijek velikim početnim slovom.
+4. Duljina: STROGO 45 do 95 riječi (3 kratka odlomka, lako čitljivo u 15 sekundi).
+5. ZABRANA LOKACIJA: Nikada ne spominji gradove, mjesta niti regije.
+6. ZABRANA IZMIŠLJANJA: Ne izmišljaj godine, statistike ni nagrade izvan gore navedenih podataka.
+7. BEZ pozdrava na početku („Poštovani...”) i BEZ potpisa na kraju („Srdačan pozdrav...”) — oni se dodaju automatski.
+8. BEZ riječi „subjekt”, BEZ fraze „Prateći rad...”, BEZ fraze „Nadam se da ste dobro”, BEZ emojija i BEZ uskličnika pretjerivanja.
+9. Hrvatski jezik (č, ć, ž, š, đ), zamjenice iz poštovanja (Vi, Vas, Vam, Vaš…) uvijek velikim početnim slovom.
 
 Vrati ISKLJUČIVO valjani JSON:
 {
@@ -974,14 +999,17 @@ Vrati ISKLJUČIVO valjani JSON:
     minWords: 20,
     maxWords: 135,
   })
+  if (containsCompanyReference(subj, rawBody, item.company_name || lead?.name || '', facts.cleanName)) {
+    validation = { valid: false, issues: [...validation.issues, 'Podsjetnik ne smije spominjati naziv tvrtke/organizacije'] }
+  }
 
   if (!parsed || !rawBody || !validation.valid) {
-    const hint = validation.issues.length > 0 ? validation.issues.join('; ') : 'Tekst mora biti 45-95 riječi, u valjanom JSON formatu.'
+    const hint = validation.issues.length > 0 ? validation.issues.join('; ') : 'Tekst mora biti 45-95 riječi, bez spominjanja naziva tvrtke.'
     const retryParsed = await runOnce(buildPrompt(hint))
     if (retryParsed) {
       const retrySubj = String(retryParsed.subject || '').trim() || subj
       const retryBody = stripDuplicateGreetingAndSignoff(String(retryParsed.body || '').trim())
-      const retryVal = validateAiDraft({
+      let retryVal = validateAiDraft({
         subject: retrySubj,
         text: retryBody,
         leadName: facts.cleanName,
@@ -990,6 +1018,9 @@ Vrati ISKLJUČIVO valjani JSON:
         minWords: 20,
         maxWords: 135,
       })
+      if (containsCompanyReference(retrySubj, retryBody, item.company_name || lead?.name || '', facts.cleanName)) {
+        retryVal = { valid: false, issues: [...retryVal.issues, 'Podsjetnik ne smije spominjati naziv tvrtke/organizacije'] }
+      }
       if (retryBody && retryVal.valid) {
         subj = retrySubj
         rawBody = retryBody
@@ -1009,7 +1040,7 @@ Vrati ISKLJUČIVO valjani JSON:
     }
   }
 
-  const finalSubj = subj || (isFinalStage ? 'Posljednje kratko javljanje — HRD Vitezović' : `Kratko javljanje — ${facts.cleanName}`)
+  const finalSubj = subj || (isFinalStage ? 'Posljednje kratko javljanje — HRD Vitezović' : 'Kratko javljanje — podrška očuvanju matičnih knjiga')
   const fullBody = assembleFinalFollowUpBody(item.contact_person || lead?.contact_person, rawBody)
 
   return {
@@ -1092,11 +1123,12 @@ export async function generatePersonalizedFollowUpsBatch(
       facts,
       descriptor: {
         id: Number(item.id),
-        name: facts.cleanName,
-        entity_type: facts.entityLabel,
         contact_person: item.contact_person || lead?.contact_person || '',
-        activity: facts.hasVerifiedActivity ? facts.verifiedActivity : 'Nije detaljno navedeno',
-        first_subject: String(item.subject || '').trim() || 'Poziv za podršku očuvanju matičnih knjiga',
+        first_subject: stripCompanyFromFollowUpSubject(
+          String(item.subject || '').trim(),
+          item.company_name || lead?.name || '',
+          facts.cleanName
+        ),
         last_sent_date: sentDateDMY || 'nedavno',
         stage: `${stage}/${maxResends}${isFinalStage ? ' (ZAVRŠNI PODSJETNIK — posljednje javljanje)' : ''}`,
       },
@@ -1106,15 +1138,16 @@ export async function generatePersonalizedFollowUpsBatch(
   const prompt = `Uloga: Predstavnik udruge Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”${senderPerson ? ` (${senderPerson})` : ''}.
 Zadatak: Za SVAKI od sljedećih ${payloadItems.length} primatelja (koji još nisu donirali) napiši KRATAK, TOPAO, OSOBAN LJUDSKI PODSJETNIK (3 kratka odlomka, 45–95 riječi) i kratak ljudski predmet (bez oznake [Podsjetnik]).
 Kontekst kampanje: ${goalContext}.${progressSentence}${includeTax ? ' Donacije su porezno priznati rashod (do 2% prihoda) uz potvrdu za knjigovodstvo.' : ''}
-Napomena: podaci za uplatu, HUB-3A 2D barkod i potpis dodaju se automatski ispod teksta.
+Napomena: pozdrav s imenom osobe na početku te podaci za uplatu, HUB-3A 2D barkod i potpis na kraju dodaju se automatski.
 ${options?.customInstruction ? `Dodatna uputa administratora: ${options.customInstruction}\n` : ''}
 STROGA PRAVILA ZA SVAKI ZAPIS:
 1. Zvuči kao stvarna osoba koja prijateljski i nenametljivo provjerava je li prethodna poruka stigla; nemoj ponavljati cijelo prvo pismo.
-2. Za zapise s oznakom „ZAVRŠNI PODSJETNIK”, obavezno mirno naglasi da je ovo zadnje javljanje i da primatelja više nećemo uznemiravati.
-3. ZABRANA LOKACIJA: Nikada ne spominji gradove/mjesta/regije (osim ako je dio naziva tvrtke).
-4. ZABRANA IZMIŠLJANJA: Koristi isključivo navedene podatke i datume.
-5. BEZ pozdrava na početku („Poštovani”) i BEZ potpisa na kraju („Srdačan pozdrav”).
-6. BEZ riječi „subjekt”, BEZ „Prateći rad…”, BEZ emojija, veliko početno slovo za Vi/Vas/Vam/Vaš.
+2. ZABRANA SPOMINJANJA TVRTKE/ORGANIZACIJE: NIKADA ne spominji naziv tvrtke, obrta, udruge ni bilo koje organizacije primatelja niti u predmetu niti u tekstu poruke! Obraćaj se izravno osobi u 2. licu množine (Vi/Vas/Vam/Vaš).
+3. Za zapise s oznakom „ZAVRŠNI PODSJETNIK”, obavezno mirno naglasi da je ovo zadnje javljanje i da primatelja više nećemo uznemiravati.
+4. ZABRANA LOKACIJA: Nikada ne spominji gradove/mjesta/regije.
+5. ZABRANA IZMIŠLJANJA: Koristi isključivo navedene podatke i datume.
+6. BEZ pozdrava na početku („Poštovani”) i BEZ potpisa na kraju („Srdačan pozdrav”).
+7. BEZ riječi „subjekt”, BEZ „Prateći rad…”, BEZ emojija, veliko početno slovo za Vi/Vas/Vam/Vaš.
 
 Ulazni primatelji (JSON):
 ${JSON.stringify(payloadItems.map((x) => x.descriptor), null, 2)}
@@ -1184,7 +1217,7 @@ Vrati ISKLJUČIVO valjani JSON objekt:
     const rawBody = stripDuplicateGreetingAndSignoff(String(rawItem.body || rawItem.personalized_intro || '').trim())
     const subj =
       String(rawItem.subject || '').trim() ||
-      (isFinalStage ? 'Posljednje kratko javljanje — HRD Vitezović' : `Kratko javljanje — ${facts.cleanName.slice(0, 32)}`)
+      (isFinalStage ? 'Posljednje kratko javljanje — HRD Vitezović' : 'Kratko javljanje — podrška očuvanju matičnih knjiga')
     const note = String(rawItem.personalization_note || '').trim() || `Osobni AI podsjetnik (${stage}/${maxResends})`
 
     const groundingCorpus = [
@@ -1199,7 +1232,7 @@ Vrati ISKLJUČIVO valjani JSON objekt:
       .filter(Boolean)
       .join(' ')
 
-    const validation = validateAiDraft({
+    let validation = validateAiDraft({
       subject: subj,
       text: rawBody,
       leadName: facts.cleanName,
@@ -1208,6 +1241,9 @@ Vrati ISKLJUČIVO valjani JSON objekt:
       minWords: 20,
       maxWords: 135,
     })
+    if (containsCompanyReference(subj, rawBody, item.company_name || lead?.name || '', facts.cleanName)) {
+      validation = { valid: false, issues: [...validation.issues, 'Podsjetnik ne smije spominjati naziv tvrtke'] }
+    }
 
     if (!rawBody || !validation.valid) {
       const fb = buildSmartFollowUpEmail(item, settings, options?.stats, lead, stage)

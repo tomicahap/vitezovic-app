@@ -225,38 +225,43 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
       return ALL_SIDEBAR_ITEMS.filter(item => item.id === 'research')
     }
     const inqPerms = getInquiryPermissions(user)
-    const fnPerms = getFunctionsPermissions(user)
     const ar = getUserAccessRights(user)
     const canFinances = canAccessFinancesModule(user)
+    const isAdmin = user?.role === 'admin'
+    const isMod = user?.role === 'moderator'
+    const canViewFunctionsExplicit = Boolean(ar.functions?.view === true || ar.functions?.edit === true)
 
     return ALL_SIDEBAR_ITEMS.filter(item => {
-      if (user?.role === 'admin') return true
+      if (isAdmin) return true
       if (item.id === 'donations' || item.id === 'trash' || item.id === 'settings') return false
-      if (item.id === 'dashboard' || item.id === 'personal' || item.id === 'meetings') return true
+      if (item.id === 'dashboard' || item.id === 'personal') return true
+      if (item.id === 'meetings') {
+        return Boolean(isMod || ar.meetings?.view === true || ar.meetings?.edit === true || ar.polls?.view === true || ar.polls?.edit === true)
+      }
       if (item.id === 'finances') return canFinances
       if (item.id === 'projects') {
         const rights = ar.projects
-        return Boolean(user?.role === 'moderator' || rights?.view || rights?.edit)
+        return Boolean(isMod || rights?.view === true || rights?.edit === true)
       }
       if (item.id === 'research') {
         return Boolean(inqPerms.canViewAny)
       }
       if (item.id === 'members') {
         const rights = ar.members
-        return Boolean(user?.role === 'moderator' || rights?.view || rights?.edit || fnPerms.view)
+        return Boolean(isMod || rights?.view === true || rights?.edit === true || canViewFunctionsExplicit)
       }
       if (item.id === 'reports' || item.id === 'logs' || item.id === 'chronicle') {
         if (!user) return false
         const rights = ar[item.id]
         return Boolean(rights?.view === true || rights?.edit === true)
       }
-      if (user?.role === 'moderator') return true
+      if (isMod) return true
       const rights = ar[item.id]
       return rights?.view === true || rights?.edit === true
     }).map(item => {
-      if (user?.role !== 'admin' && item.id === 'members') {
+      if (!isAdmin && !isMod && item.id === 'members') {
         const rights = ar.members
-        if (!rights?.view && !rights?.edit && fnPerms.view) {
+        if (rights?.view !== true && rights?.edit !== true && canViewFunctionsExplicit) {
           return { ...item, label: "FUNKCIJE U DRUŠTVU", href: "/members?tab=organization" }
         }
       }

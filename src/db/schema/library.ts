@@ -17,6 +17,10 @@ export const libraryBooks = sqliteTable('library_books', {
   signatura: text('signatura'),
   polica: text('polica'),
   napomena: text('napomena'),
+  coverUrl: text('cover_url'),
+  aiEnrichedFields: text('ai_enriched_fields'),
+  aiEnrichedAt: text('ai_enriched_at'),
+  aiEnrichedSource: text('ai_enriched_source'),
   attachments: text('attachments'), // JSON
   loanMemberId: integer('loan_member_id'),
   loanMemberName: text('loan_member_name'),
@@ -44,6 +48,10 @@ export const libraryJournals = sqliteTable('library_journals', {
   izdavac: text('izdavac'),
   issn: text('issn'),
   napomena: text('napomena'),
+  coverUrl: text('cover_url'),
+  aiEnrichedFields: text('ai_enriched_fields'),
+  aiEnrichedAt: text('ai_enriched_at'),
+  aiEnrichedSource: text('ai_enriched_source'),
   attachments: text('attachments'), // JSON
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),

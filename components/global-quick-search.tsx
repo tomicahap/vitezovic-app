@@ -200,7 +200,9 @@ function GlobalQuickSearchDialog({
     }
 
     const canViewMembers = isAdmin || isMod || ar.members?.view === true || ar.members?.edit === true
+    const canViewFunctionsExplicit = Boolean(ar.functions?.view === true || ar.functions?.edit === true)
     const canViewFinances = canAccessFinancesModule(user)
+    const canViewMeetings = isAdmin || isMod || ar.meetings?.view === true || ar.meetings?.edit === true || ar.polls?.view === true || ar.polls?.edit === true
     const canViewLibrary = isAdmin || isMod || ar.library?.view === true || ar.library?.edit === true
     const canViewLectures = isAdmin || isMod || ar.lectures?.view === true || ar.lectures?.edit === true
     const canViewProjects = isAdmin || isMod || ar.projects?.view === true || ar.projects?.edit === true
@@ -210,9 +212,10 @@ function GlobalQuickSearchDialog({
       if (isAdmin) return true
       if (item.adminOnly) return false
       if (item.modOrAdmin && !isMod) return false
-      if (item.id === "dashboard" || item.id === "personal" || item.id === "meetings") return true
+      if (item.id === "dashboard" || item.id === "personal") return true
+      if (item.id === "meetings") return canViewMeetings
       if (item.id === "finances") return canViewFinances
-      if (item.id === "members") return Boolean(canViewMembers || fn.view)
+      if (item.id === "members") return Boolean(canViewMembers || canViewFunctionsExplicit)
       if (item.id === "projects") return canViewProjects
       if (item.id === "research") return canViewResearch
       if (item.id === "reports" || item.id === "logs" || item.id === "chronicle") {

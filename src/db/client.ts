@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 36
+const DRIZZLE_SCHEMA_VERSION = 37
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -156,6 +156,10 @@ try {
   ensureColumn('library_books', 'rights_response_date', 'TEXT');
   ensureColumn('library_books', 'rights_consent', 'INTEGER DEFAULT 0');
   ensureColumn('library_books', 'rights_attachment', 'TEXT');
+  ensureColumn('library_books', 'cover_url', 'TEXT');
+  ensureColumn('library_books', 'ai_enriched_fields', 'TEXT');
+  ensureColumn('library_books', 'ai_enriched_at', 'TEXT');
+  ensureColumn('library_books', 'ai_enriched_source', 'TEXT');
 
   // Projects
   ensureColumn('projects', 'contributors', 'TEXT');

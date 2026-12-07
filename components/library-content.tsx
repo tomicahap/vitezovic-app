@@ -10,7 +10,8 @@ import {
   User, BookCopy, ArrowLeftRight, Check, Filter, Download, 
   Paperclip, Image, File, FileType2, ZoomIn, Lock, 
   Mail, MessageSquare, ScanLine, HardDrive, Landmark,
-  FileSpreadsheet, FileText, ChevronDown, Sparkles, Camera, Copy
+  FileSpreadsheet, FileText, ChevronDown, Sparkles, Camera, Copy,
+  Globe, CheckCircle2, ExternalLink
 } from "lucide-react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -110,7 +111,153 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
   const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null)
   const [aiLetter, setAiLetter] = useState<{ subject: string; body: string; usedFallback?: boolean } | null>(null)
   const [generatingLetter, setGeneratingLetter] = useState(false)
+  const [enrichingOnline, setEnrichingOnline] = useState(false)
+  const [applyingProposals, setApplyingProposals] = useState(false)
+  const [onlineEnrichResult, setOnlineEnrichResult] = useState<{
+    found: boolean
+    matchConfidence: string
+    sourceSummary: string
+    sourceUrl: string
+    proposals: Array<{
+      field: string
+      label: string
+      currentValue: string
+      proposedValue: string
+      isMissing: boolean
+    }>
+    coverProposal: {
+      proposedUrl: string
+      currentUrl: string
+      isMissing: boolean
+    } | null
+  } | null>(null)
+  const [selectedProposalFields, setSelectedProposalFields] = useState<Record<string, boolean>>({})
+  const [acceptCoverProposal, setAcceptCoverProposal] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  const aiFieldsList: string[] = Array.isArray(book.ai_enriched_fields) ? book.ai_enriched_fields : []
+
+  function patchManualField(fieldKey: string, value: any) {
+    const nextAiFields = aiFieldsList.filter((f) => f !== fieldKey)
+    patch({
+      [fieldKey]: value,
+      ...(nextAiFields.length !== aiFieldsList.length ? { ai_enriched_fields: nextAiFields } : {}),
+    } as Partial<Book>)
+  }
+
+  function confirmAiField(fieldKey: string) {
+    const nextAiFields = aiFieldsList.filter((f) => f !== fieldKey)
+    patch({ ai_enriched_fields: nextAiFields })
+    toast.success("Podatak označen kao ručno potvrđen.")
+  }
+
+  async function handleEnrichOnline() {
+    if (!book.naslov?.trim() && !book.isbn?.trim()) {
+      toast.error("Unesite barem naslov ili ISBN prije internetske provjere.")
+      return
+    }
+    setEnrichingOnline(true)
+    setOnlineEnrichResult(null)
+    try {
+      const res = await fetch("/api/ai/library-assist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "enrich_online",
+          bookId: book.id,
+          book,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || "Online provjera knjige trenutno nije uspjela.")
+        return
+      }
+      setOnlineEnrichResult({
+        found: Boolean(data.found),
+        matchConfidence: data.matchConfidence || "none",
+        sourceSummary: data.sourceSummary || "",
+        sourceUrl: data.sourceUrl || "",
+        proposals: Array.isArray(data.proposals) ? data.proposals : [],
+        coverProposal: data.coverProposal || null,
+      })
+      const initialSelected: Record<string, boolean> = {}
+      for (const p of data.proposals || []) {
+        initialSelected[p.field] = Boolean(p.isMissing)
+      }
+      setSelectedProposalFields(initialSelected)
+      setAcceptCoverProposal(Boolean(data.coverProposal?.isMissing))
+
+      if (!data.found || ((data.proposals || []).length === 0 && !data.coverProposal)) {
+        toast.info(data.sourceSummary || "Nisu pronađeni dodatni podaci na internetu.")
+      } else {
+        toast.success(`Pronađeno ${data.proposals?.length || 0} prijedloga dopune${data.coverProposal ? " + naslovnica" : ""}.`)
+      }
+    } catch {
+      toast.error("Mrežna greška pri online provjeri knjige.")
+    } finally {
+      setEnrichingOnline(false)
+    }
+  }
+
+  async function handleApplyOnlineProposals() {
+    if (!onlineEnrichResult) return
+    const chosenProposals = onlineEnrichResult.proposals.filter((p) => selectedProposalFields[p.field])
+    const wantCover = Boolean(acceptCoverProposal && onlineEnrichResult.coverProposal?.proposedUrl)
+
+    if (chosenProposals.length === 0 && !wantCover) {
+      toast.warning("Odaberite barem jedan predloženi podatak ili naslovnicu.")
+      return
+    }
+
+    setApplyingProposals(true)
+    try {
+      const updates: Partial<Book> = {}
+      const newlyEnrichedKeys = new Set<string>(aiFieldsList)
+
+      for (const prop of chosenProposals) {
+        if (prop.field === "stranice") {
+          const parsedNum = parseInt(prop.proposedValue, 10)
+          if (Number.isFinite(parsedNum) && parsedNum > 0) {
+            updates.stranice = parsedNum
+            newlyEnrichedKeys.add("stranice")
+          }
+        } else {
+          ;(updates as any)[prop.field] = prop.proposedValue
+          newlyEnrichedKeys.add(prop.field)
+        }
+      }
+
+      if (wantCover && onlineEnrichResult.coverProposal?.proposedUrl) {
+        const coverRes = await fetch("/api/ai/library-assist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "download_cover",
+            bookId: book.id,
+            imageUrl: onlineEnrichResult.coverProposal.proposedUrl,
+          }),
+        })
+        const coverData = await coverRes.json()
+        if (coverRes.ok && coverData.url) {
+          updates.cover_url = coverData.url
+          newlyEnrichedKeys.add("cover_url")
+        } else {
+          toast.warning(coverData.error || "Slika naslovnice se nije mogla preuzeti, ostala polja su primijenjena.")
+        }
+      }
+
+      updates.ai_enriched_fields = Array.from(newlyEnrichedKeys)
+      updates.ai_enriched_at = new Date().toISOString()
+      updates.ai_enriched_source = onlineEnrichResult.sourceSummary || "Online AI provjera"
+
+      patch(updates)
+      setOnlineEnrichResult(null)
+      toast.success("Odabrani AI podaci su umetnuti i označeni oznakom ✨ AI. Provjerite ih i kliknite Spremi.")
+    } finally {
+      setApplyingProposals(false)
+    }
+  }
 
   async function handleGenerateCopyrightLetter(forceRefresh = false) {
     setGeneratingLetter(true)
@@ -210,13 +357,58 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
       <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xl flex-col bg-background shadow-2xl">
         {/* Header */}
         <div className="flex items-start gap-3 sm:gap-4 border-b border-border bg-card p-4 sm:p-6">
-          <div className="flex h-11 w-9 sm:h-12 sm:w-10 flex-shrink-0 items-center justify-center rounded bg-accent/10 text-accent">
-            <BookOpen className="h-5 w-5" />
-          </div>
+          {book.cover_url ? (
+            <div className="relative shrink-0 group">
+              <button
+                type="button"
+                onClick={() => setLightbox({ url: book.cover_url!, name: book.naslov })}
+                className="block h-16 w-12 sm:h-20 sm:w-14 overflow-hidden rounded-lg border border-border bg-white shadow-xs hover:ring-2 hover:ring-accent transition-all"
+                title="Klikni za povećani prikaz naslovnice"
+              >
+                <img src={book.cover_url} alt={book.naslov} className="h-full w-full object-cover" />
+              </button>
+              {aiFieldsList.includes("cover_url") && (
+                <span
+                  className="absolute -top-1.5 -right-1.5 inline-flex items-center gap-0.5 rounded-full bg-amber-100 border border-amber-400 px-1.5 py-0.5 text-[9px] font-bold text-amber-900 shadow-2xs"
+                  title="Naslovnicu preuzeo AI — provjerite je li točna"
+                >
+                  AI
+                </span>
+              )}
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    patch({
+                      cover_url: "",
+                      ai_enriched_fields: aiFieldsList.filter((f) => f !== "cover_url"),
+                    })
+                  }}
+                  title="Ukloni naslovnicu"
+                  className="absolute -bottom-1.5 -right-1.5 hidden group-hover:flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow-xs"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex h-11 w-9 sm:h-12 sm:w-10 flex-shrink-0 items-center justify-center rounded bg-accent/10 text-accent">
+              <BookOpen className="h-5 w-5" />
+            </div>
+          )}
           <div className="flex-1 min-w-0">
-            <div className="mb-1 flex items-center gap-2">
+            <div className="mb-1 flex flex-wrap items-center gap-2">
               {book.broj && <span className="text-xs font-mono text-muted-foreground">#{book.broj}</span>}
               {isLoaned && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700">POSUDBA</span>}
+              {aiFieldsList.length > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+                  title={`Polja popunjena AI provjerom (${aiFieldsList.length}). Označena su radi ručne kontrole.`}
+                >
+                  <Sparkles className="h-2.5 w-2.5 text-[#D97706]" />
+                  AI dopuna ({aiFieldsList.length})
+                </span>
+              )}
             </div>
             <h2 className="font-serif text-lg sm:text-xl font-bold leading-tight">{book.naslov}</h2>
             {book.autor && <p className="mt-0.5 text-sm text-muted-foreground">{book.autor}</p>}
@@ -255,6 +447,159 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6">
           {tab === "info" && (
             <div className="space-y-4">
+              {canEdit && (
+                <div className="rounded-xl border border-[#CEA369]/60 bg-[#FBF9F6] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-xs font-bold text-[#1B2B36] flex items-center gap-1.5">
+                      <Globe className="h-3.5 w-3.5 text-[#D97706]" />
+                      Internetska AI provjera i dopuna knjige
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Pretražuje online kataloge i web, predlaže nedostajuće podatke i naslovnicu te označava AI dopune za provjeru.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={enrichingOnline}
+                    onClick={handleEnrichOnline}
+                    className="shrink-0 gap-1.5 rounded-full border-[#CEA369] bg-white text-[#1B2B36] hover:bg-amber-50"
+                  >
+                    {enrichingOnline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#D97706]" />}
+                    {enrichingOnline ? "Pretražujem..." : "Provjeri i dopuni online (AI)"}
+                  </Button>
+                </div>
+              )}
+
+              {onlineEnrichResult && (
+                <div className="rounded-xl border-2 border-[#CEA369] bg-amber-50/40 p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-amber-200/80 pb-2.5">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-[#1B2B36] flex items-center gap-1.5">
+                          <Sparkles className="h-3.5 w-3.5 text-[#D97706]" />
+                          Prijedlog online dopune
+                        </span>
+                        <Badge variant="outline" className="text-[10px] bg-white">
+                          Pouzdanost:{" "}
+                          {onlineEnrichResult.matchConfidence === "high"
+                            ? "Visoka"
+                            : onlineEnrichResult.matchConfidence === "medium"
+                            ? "Srednja"
+                            : onlineEnrichResult.matchConfidence === "low"
+                            ? "Niska"
+                            : "Bez podudaranja"}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">{onlineEnrichResult.sourceSummary}</p>
+                      {onlineEnrichResult.sourceUrl && (
+                        <a
+                          href={onlineEnrichResult.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
+                        >
+                          Otvori izvor <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
+                    <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setOnlineEnrichResult(null)}>
+                      Zatvori prijedlog
+                    </Button>
+                  </div>
+
+                  {onlineEnrichResult.coverProposal && (
+                    <label className="flex items-start gap-3 rounded-lg border border-amber-200 bg-white p-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={acceptCoverProposal}
+                        onChange={(e) => setAcceptCoverProposal(e.target.checked)}
+                        className="mt-1 h-4 w-4 accent-emerald-700"
+                      />
+                      <img
+                        src={onlineEnrichResult.coverProposal.proposedUrl}
+                        alt="Predložena naslovnica"
+                        className="h-16 w-12 rounded border object-cover shrink-0 bg-slate-100"
+                      />
+                      <div className="min-w-0 text-xs space-y-0.5">
+                        <p className="font-semibold text-[#1B2B36]">
+                          Preuzmi i spremi naslovnicu knjige
+                          {onlineEnrichResult.coverProposal.isMissing ? " (nedostaje)" : " (zamijeni postojeću)"}
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Slika će biti lokalno preuzeta u mapu privitaka i označena kao ✨ AI.
+                        </p>
+                      </div>
+                    </label>
+                  )}
+
+                  {onlineEnrichResult.proposals.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {onlineEnrichResult.proposals.map((prop) => (
+                        <label
+                          key={prop.field}
+                          className="flex items-start gap-2.5 rounded-lg border border-border bg-white p-2.5 cursor-pointer hover:bg-slate-50"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedProposalFields[prop.field])}
+                            onChange={(e) =>
+                              setSelectedProposalFields((prev) => ({
+                                ...prev,
+                                [prop.field]: e.target.checked,
+                              }))
+                            }
+                            className="mt-0.5 h-4 w-4 accent-emerald-700 shrink-0"
+                          />
+                          <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-[#1B2B36]">{prop.label}</span>
+                              <Badge
+                                variant="outline"
+                                className={`text-[9px] ${
+                                  prop.isMissing
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                    : "bg-amber-50 text-amber-800 border-amber-200"
+                                }`}
+                              >
+                                {prop.isMissing ? "Novo (nedostaje)" : "Prijedlog izmjene"}
+                              </Badge>
+                            </div>
+                            {prop.currentValue && (
+                              <p className="text-[11px] text-muted-foreground line-through">
+                                Trenutno: {prop.currentValue}
+                              </p>
+                            )}
+                            <p className="text-xs font-medium text-emerald-900 break-words">
+                              AI prijedlog: {prop.proposedValue}
+                            </p>
+                          </div>
+                        </label>
+                      ))}
+                    </div>
+                  ) : (
+                    !onlineEnrichResult.coverProposal && (
+                      <p className="text-xs text-muted-foreground italic">
+                        Svi dostupni podaci već su popunjeni ili nije pronađeno pouzdano proširenje.
+                      </p>
+                    )
+                  )}
+
+                  {(onlineEnrichResult.proposals.length > 0 || onlineEnrichResult.coverProposal) && (
+                    <div className="flex flex-wrap justify-end gap-2 pt-1">
+                      <CloseActionButton label="Odustani" size="sm" onClick={() => setOnlineEnrichResult(null)} />
+                      <SaveActionButton
+                        label="Primijeni odabrane prijedloge"
+                        size="sm"
+                        loading={applyingProposals}
+                        onClick={handleApplyOnlineProposals}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 {[
                   { label: "Naslov", key: "naslov", full: true },
@@ -269,23 +614,82 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                   { label: "Jezik", key: "jezik" },
                   { label: "Signatura", key: "signatura" },
                   { label: "Polica", key: "polica" },
-                ].map(({ label, key, full }) => (
-                  <div key={key} className={full ? "col-span-2" : ""}>
-                    <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{label}</label>
-                    {canEdit ? (
-                      <input value={(book as any)[key] ?? ""} onChange={e => patch({ [key]: e.target.value } as any)}
-                        className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
-                    ) : (
-                      <p className="text-sm text-foreground">{(book as any)[key] || <span className="text-muted-foreground/50 italic">—</span>}</p>
-                    )}
-                  </div>
-                ))}
+                ].map(({ label, key, full }) => {
+                  const isAiFilled = aiFieldsList.includes(key)
+                  return (
+                    <div key={key} className={full ? "col-span-2" : ""}>
+                      <div className="mb-1 flex items-center justify-between gap-1.5">
+                        <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                          <span>{label}</span>
+                          {isAiFilled && (
+                            <span
+                              className="inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.2 text-[9px] font-bold text-amber-900 normal-case"
+                              title="Ovaj podatak popunio je AI. Ručnom izmjenom ili potvrdom oznaka se uklanja."
+                            >
+                              <Sparkles className="h-2.5 w-2.5 text-[#D97706]" />
+                              AI
+                            </span>
+                          )}
+                        </label>
+                        {isAiFilled && canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => confirmAiField(key)}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 hover:underline"
+                            title="Potvrdi podatak kao točan i ukloni AI oznaku"
+                          >
+                            <CheckCircle2 className="h-2.5 w-2.5" /> Potvrdi
+                          </button>
+                        )}
+                      </div>
+                      {canEdit ? (
+                        <input
+                          value={(book as any)[key] ?? ""}
+                          onChange={e => patchManualField(key, e.target.value)}
+                          className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent ${
+                            isAiFilled ? "border-amber-300 bg-amber-50/40" : "border-border bg-background"
+                          }`}
+                        />
+                      ) : (
+                        <p className="text-sm text-foreground">{(book as any)[key] || <span className="text-muted-foreground/50 italic">—</span>}</p>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
               <div>
-                <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Napomena</label>
+                <div className="mb-1 flex items-center justify-between gap-1.5">
+                  <label className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                    <span>Napomena</span>
+                    {aiFieldsList.includes("napomena") && (
+                      <span
+                        className="inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.2 text-[9px] font-bold text-amber-900 normal-case"
+                        title="Ovaj podatak popunio je AI. Ručnom izmjenom ili potvrdom oznaka se uklanja."
+                      >
+                        <Sparkles className="h-2.5 w-2.5 text-[#D97706]" />
+                        AI
+                      </span>
+                    )}
+                  </label>
+                  {aiFieldsList.includes("napomena") && canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => confirmAiField("napomena")}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      <CheckCircle2 className="h-2.5 w-2.5" /> Potvrdi
+                    </button>
+                  )}
+                </div>
                 {canEdit ? (
-                  <textarea value={book.napomena ?? ""} onChange={e => patch({ napomena: e.target.value })} rows={3}
-                    className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
+                  <textarea
+                    value={book.napomena ?? ""}
+                    onChange={e => patchManualField("napomena", e.target.value)}
+                    rows={3}
+                    className={`w-full resize-none rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent ${
+                      aiFieldsList.includes("napomena") ? "border-amber-300 bg-amber-50/40" : "border-border bg-background"
+                    }`}
+                  />
                 ) : (
                   <p className="text-sm text-muted-foreground whitespace-pre-wrap">
                     {book.napomena ? <Linkify text={book.napomena} /> : <span className="italic">Bez napomene.</span>}
@@ -1511,7 +1915,17 @@ export function LibraryContent() {
                           <td className="px-4 py-3">
                             <div className="flex items-center justify-between gap-2">
                               <div>
-                                <p className="font-medium text-foreground line-clamp-1">{book.naslov}</p>
+                                <p className="font-medium text-foreground line-clamp-1 flex items-center gap-1.5">
+                                  <span className="truncate">{book.naslov}</span>
+                                  {Array.isArray(book.ai_enriched_fields) && book.ai_enriched_fields.length > 0 && (
+                                    <span
+                                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.2 text-[9px] font-bold text-amber-900"
+                                      title={`Sadrži podatke koje je dopunio AI (${book.ai_enriched_fields.length})`}
+                                    >
+                                      AI
+                                    </span>
+                                  )}
+                                </p>
                                 {book.isbn && <p className="text-xs text-muted-foreground/70">ISBN: {book.isbn}</p>}
                               </div>
                               

@@ -651,6 +651,7 @@ export async function simulateBackupRestore(
       projects: ["contributors", "contributor_template_id"],
       meetings: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url"],
       lectures: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url", "date_tbd", "planned_month"],
+      library_books: ["cover_url", "ai_enriched_fields", "ai_enriched_at", "ai_enriched_source"],
     }
     const missingColumns: string[] = []
     for (const [tbl, cols] of Object.entries(criticalColumnsSpec)) {
@@ -923,10 +924,11 @@ export async function simulateBackupRestore(
 
     if (tablesFound.includes('library_books')) {
       try {
-        const rightsRows = testDb.prepare(`SELECT rights_attachment FROM library_books WHERE rights_attachment IS NOT NULL`).all() as any[]
+        const rightsRows = testDb.prepare(`SELECT rights_attachment, cover_url FROM library_books WHERE rights_attachment IS NOT NULL OR cover_url IS NOT NULL`).all() as any[]
         for (const r of rightsRows) {
           try {
-            checkAttachmentRaw(r.rights_attachment)
+            if (r.rights_attachment) checkAttachmentRaw(r.rights_attachment)
+            if (r.cover_url) checkAttachmentRaw(r.cover_url)
           } catch {}
         }
       } catch {}
