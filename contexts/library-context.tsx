@@ -25,6 +25,7 @@ export interface Book {
   ai_enriched_fields?: string[]
   ai_enriched_at?: string
   ai_enriched_source?: string
+  source_url?: string
   loan_member_id?: number
   loan_member_name?: string
   loan_date?: string

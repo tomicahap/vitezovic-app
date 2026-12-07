@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 38
+const DRIZZLE_SCHEMA_VERSION = 39
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -162,6 +162,7 @@ try {
   ensureColumn('library_books', 'ai_enriched_source', 'TEXT');
   ensureColumn('library_books', 'missing_from_collection', 'INTEGER DEFAULT 0');
   ensureColumn('library_books', 'missing_location_note', 'TEXT');
+  ensureColumn('library_books', 'source_url', 'TEXT');
 
   // Projects
   ensureColumn('projects', 'contributors', 'TEXT');

@@ -658,6 +658,7 @@ export async function simulateBackupRestore(
         "ai_enriched_source",
         "missing_from_collection",
         "missing_location_note",
+        "source_url",
       ],
     }
     const missingColumns: string[] = []

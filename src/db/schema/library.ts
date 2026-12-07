@@ -21,6 +21,7 @@ export const libraryBooks = sqliteTable('library_books', {
   aiEnrichedFields: text('ai_enriched_fields'),
   aiEnrichedAt: text('ai_enriched_at'),
   aiEnrichedSource: text('ai_enriched_source'),
+  sourceUrl: text('source_url'),
   attachments: text('attachments'), // JSON
   loanMemberId: integer('loan_member_id'),
   loanMemberName: text('loan_member_name'),

@@ -82,6 +82,7 @@ export function buildLibraryBooksExportRows(books: Book[]): Record<string, strin
       "Skenirano": b.is_scanned === 1 ? "Da" : "Ne",
       "Digitalizirano": b.is_digitized === 1 ? "Da" : "Ne",
       "Broj priloga": attachmentsCount,
+      "Web izvor (URL)": b.source_url || "",
       "Napomena": b.napomena || "",
     }
   })
@@ -126,6 +127,7 @@ export async function exportLibraryBooksToExcel(books: Book[], isFiltered: boole
     { wch: 11 }, // Skenirano
     { wch: 13 }, // Digitalizirano
     { wch: 12 }, // Broj priloga
+    { wch: 34 }, // Web izvor (URL)
     { wch: 36 }, // Napomena
   ]
 

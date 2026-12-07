@@ -189,12 +189,48 @@ function extractImageStringsFromJsonLd(node: any, out: string[]) {
   }
 }
 
-async function extractCoverUrlsFromPage(pageUrl: string): Promise<string[]> {
-  const safeStart = parseSafeExternalUrl(pageUrl);
-  if (!safeStart) return [];
+interface ExtractedPageData {
+  finalUrl: string;
+  pageTitle: string;
+  metaDescription: string;
+  jsonLdBlocks: string[];
+  textSnippet: string;
+  coverUrls: string[];
+}
 
+function htmlToReadableText(html: string, maxLen = 6000): string {
+  const withoutBlocks = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<nav\b[^>]*>[\s\S]*?<\/nav>/gi, " ")
+    .replace(/<footer\b[^>]*>[\s\S]*?<\/footer>/gi, " ");
+  const withBreaks = withoutBlocks.replace(/<\/(p|div|li|tr|h1|h2|h3|h4|td|th|dd|dt|br)>/gi, "\n");
+  const stripped = withBreaks
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/[ \t\f\v]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
+  return stripped.slice(0, maxLen);
+}
+
+async function fetchAndExtractPageData(
+  pageUrl: string,
+  opts?: { includeText?: boolean }
+): Promise<ExtractedPageData | null> {
+  const safeStart = parseSafeExternalUrl(pageUrl);
+  if (!safeStart) return null;
+
+  const includeText = Boolean(opts?.includeText);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
+  const timer = setTimeout(() => controller.abort(), includeText ? 10000 : 6000);
   try {
     const res = await fetch(safeStart.toString(), {
       signal: controller.signal,
@@ -205,19 +241,19 @@ async function extractCoverUrlsFromPage(pageUrl: string): Promise<string[]> {
         "Accept-Language": "hr-HR,hr;q=0.9,en-US;q=0.8,en;q=0.7",
       },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const safeFinal = parseSafeExternalUrl(res.url || safeStart.toString());
-    if (!safeFinal) return [];
+    if (!safeFinal) return null;
 
     const ct = String(res.headers.get("content-type") || "").toLowerCase();
-    if (ct && !ct.includes("html") && !ct.includes("xhtml") && !ct.includes("text/plain")) return [];
+    if (ct && !ct.includes("html") && !ct.includes("xhtml") && !ct.includes("text/plain")) return null;
 
     const reader = res.body?.getReader();
     let html = "";
+    const maxBytes = includeText ? 360 * 1024 : 260 * 1024;
     if (reader) {
       const decoder = new TextDecoder("utf-8", { fatal: false });
       let bytesRead = 0;
-      const maxBytes = 260 * 1024;
       while (bytesRead < maxBytes) {
         const { value, done } = await reader.read();
         if (done || !value) break;
@@ -228,12 +264,13 @@ async function extractCoverUrlsFromPage(pageUrl: string): Promise<string[]> {
         await reader.cancel();
       } catch {}
     } else {
-      html = (await res.text()).slice(0, 260 * 1024);
+      html = (await res.text()).slice(0, maxBytes);
     }
 
-    if (!html) return [];
+    if (!html) return null;
 
     const rawFound: string[] = [];
+    let metaDescription = "";
     const metaTags = html.match(/<meta\b[^>]*>/gi) || [];
     for (const tag of metaTags) {
       const attrs = parseHtmlAttributes(tag);
@@ -248,6 +285,8 @@ async function extractCoverUrlsFromPage(pageUrl: string): Promise<string[]> {
         attrs.content
       ) {
         rawFound.push(attrs.content);
+      } else if ((key === "description" || key === "og:description") && attrs.content && !metaDescription) {
+        metaDescription = attrs.content.slice(0, 800);
       }
     }
 
@@ -259,16 +298,21 @@ async function extractCoverUrlsFromPage(pageUrl: string): Promise<string[]> {
       }
     }
 
+    const jsonLdBlocks: string[] = [];
     const jsonLdRe = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
     let jsonMatch: RegExpExecArray | null;
     while ((jsonMatch = jsonLdRe.exec(html)) !== null) {
+      const rawJson = jsonMatch[1].trim();
+      if (includeText && rawJson && jsonLdBlocks.length < 3) {
+        jsonLdBlocks.push(rawJson.slice(0, 2500));
+      }
       try {
-        const parsed = JSON.parse(jsonMatch[1].trim());
+        const parsed = JSON.parse(rawJson);
         extractImageStringsFromJsonLd(parsed, rawFound);
       } catch {}
     }
 
-    if (rawFound.length === 0) {
+    if (rawFound.length === 0 || includeText) {
       const imgTags = html.match(/<img\b[^>]*>/gi) || [];
       for (const tag of imgTags.slice(0, 80)) {
         const attrs = parseHtmlAttributes(tag);
@@ -291,12 +335,28 @@ async function extractCoverUrlsFromPage(pageUrl: string): Promise<string[]> {
         resolved.push(abs);
       } catch {}
     }
-    return resolved.slice(0, 4);
+
+    const titleMatch = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+    const pageTitle = titleMatch ? decodeHtmlUrlEntities(titleMatch[1].replace(/\s+/g, " ")) : "";
+
+    return {
+      finalUrl: safeFinal.toString(),
+      pageTitle: pageTitle.slice(0, 300),
+      metaDescription,
+      jsonLdBlocks,
+      textSnippet: includeText ? htmlToReadableText(html, 6000) : "",
+      coverUrls: resolved.slice(0, includeText ? 6 : 4),
+    };
   } catch {
-    return [];
+    return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function extractCoverUrlsFromPage(pageUrl: string): Promise<string[]> {
+  const data = await fetchAndExtractPageData(pageUrl, { includeText: false });
+  return data ? data.coverUrls : [];
 }
 
 interface VerifiedCoverCandidate {
@@ -594,13 +654,54 @@ Vrati ISKLJUČIVO valjani JSON:
       const autor = String(b?.autor || "").trim();
       const isbnRaw = String(b?.isbn || "").trim();
       const cleanIsbn = isbnRaw.replace(/[^0-9Xx]/g, "");
+      const explicitSourceProvided = body?.sourceUrl !== undefined && String(body.sourceUrl || "").trim().length > 0;
+      const customSourceUrl = String(body?.sourceUrl ?? b?.source_url ?? "").trim();
+      const parsedCustomSource = customSourceUrl ? parseSafeExternalUrl(customSourceUrl) : null;
 
-      if (!naslov && !cleanIsbn) {
+      if (explicitSourceProvided && !parsedCustomSource) {
         return NextResponse.json(
-          { error: "Potrebno je upisati barem naslov ili ISBN za internetsku provjeru knjige." },
+          { error: "Unesena web adresa nije valjana (mora započinjati s http:// ili https://)." },
           { status: 400 }
         );
       }
+
+      if (!naslov && !cleanIsbn && !parsedCustomSource) {
+        return NextResponse.json(
+          { error: "Potrebno je upisati barem naslov, ISBN ili web stranicu izvora." },
+          { status: 400 }
+        );
+      }
+
+      const rawCoverQueue: Array<{ url: string; source: string; title?: string }> = [];
+      const addRawCover = (url: string | undefined | null, source: string, title?: string) => {
+        const clean = normalizeBookCoverUrl(url);
+        if (!clean || isLikelyBadCoverUrl(clean) || !parseSafeExternalUrl(clean)) return;
+        rawCoverQueue.push({ url: clean, source, ...(title ? { title } : {}) });
+      };
+
+      // 0. Ako je korisnik zadao web stranicu izvora, izvuci podatke i naslovnicu izravno s nje
+      let customPageData: ExtractedPageData | null = null;
+      let customPageFetchFailed = false;
+      if (parsedCustomSource) {
+        customPageData = await fetchAndExtractPageData(parsedCustomSource.toString(), { includeText: true });
+        if (customPageData && customPageData.coverUrls.length > 0) {
+          for (const cu of customPageData.coverUrls) {
+            addRawCover(cu, "Zadana web stranica", customPageData.pageTitle || naslov);
+          }
+        }
+        if (!customPageData || (!customPageData.textSnippet && customPageData.jsonLdBlocks.length === 0)) {
+          customPageFetchFailed = true;
+          if (!naslov && !cleanIsbn) {
+            return NextResponse.json(
+              { error: "Zadana web stranica se nije mogla učitati ili ne sadrži čitljive podatke, a naslov i ISBN nisu upisani." },
+              { status: 502 }
+            );
+          }
+        }
+      }
+      const hasCustomPageContent = Boolean(
+        customPageData && (customPageData.textSnippet || customPageData.jsonLdBlocks.length > 0 || customPageData.metaDescription)
+      );
 
       const candidates: Array<{
         source: string;
@@ -685,100 +786,108 @@ Vrati ISKLJUČIVO valjani JSON:
         }
       }
 
-      // 3. Opcionalna web i slikovna pretraga (Serper / Tavily ako su konfigurirani za domaće hrvatske naslove)
+      // 3. Opcionalna web i slikovna pretraga (preskače se ako imamo uspješno učitanu zadanu web stranicu)
       const webSnippets: Array<{ title: string; snippet: string; link: string }> = [];
-      const rawCoverQueue: Array<{ url: string; source: string; title?: string }> = [];
-      const addRawCover = (url: string | undefined | null, source: string, title?: string) => {
-        const clean = normalizeBookCoverUrl(url);
-        if (!clean || isLikelyBadCoverUrl(clean) || !parseSafeExternalUrl(clean)) return;
-        rawCoverQueue.push({ url: clean, source, ...(title ? { title } : {}) });
-      };
 
       if (cleanIsbn.length >= 10) {
         addRawCover(`https://covers.openlibrary.org/b/isbn/${cleanIsbn}-L.jpg?default=false`, "Open Library (ISBN)", naslov);
       }
 
-      try {
-        const mcSettings = getCampaignSettings();
-        const searchStr = `${naslov} ${autor} ${cleanIsbn} knjiga`.trim();
-        const imgSearchStr = `${naslov ? `"${naslov}"` : ""} ${autor} ${cleanIsbn} knjiga naslovnica`.trim();
-        if (mcSettings?.serper_api_key) {
-          const [serper, serperImages] = await Promise.all([
-            fetchJsonWithTimeout(
-              "https://google.serper.dev/search",
+      if (!hasCustomPageContent) {
+        try {
+          const mcSettings = getCampaignSettings();
+          const searchStr = `${naslov} ${autor} ${cleanIsbn} knjiga`.trim();
+          const imgSearchStr = `${naslov ? `"${naslov}"` : ""} ${autor} ${cleanIsbn} knjiga naslovnica`.trim();
+          if (mcSettings?.serper_api_key) {
+            const [serper, serperImages] = await Promise.all([
+              fetchJsonWithTimeout(
+                "https://google.serper.dev/search",
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-API-KEY": mcSettings.serper_api_key,
+                  },
+                  body: JSON.stringify({ q: searchStr, gl: "hr", hl: "hr", num: 5 }),
+                },
+                7000
+              ),
+              fetchJsonWithTimeout(
+                "https://google.serper.dev/images",
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "X-API-KEY": mcSettings.serper_api_key,
+                  },
+                  body: JSON.stringify({ q: imgSearchStr, gl: "hr", hl: "hr", num: 6 }),
+                },
+                7000
+              ),
+            ]);
+            if (Array.isArray(serper?.organic)) {
+              for (const r of serper.organic.slice(0, 5)) {
+                webSnippets.push({
+                  title: String(r.title || ""),
+                  snippet: String(r.snippet || ""),
+                  link: String(r.link || ""),
+                });
+              }
+            }
+            if (Array.isArray(serperImages?.images)) {
+              for (const img of serperImages.images.slice(0, 6)) {
+                addRawCover(
+                  img?.imageUrl,
+                  `Google Slike (${String(img?.source || "web").slice(0, 40)})`,
+                  String(img?.title || "")
+                );
+              }
+            }
+          } else if (mcSettings?.tavily_api_key) {
+            const tavily = await fetchJsonWithTimeout(
+              "https://api.tavily.com/search",
               {
                 method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-API-KEY": mcSettings.serper_api_key,
-                },
-                body: JSON.stringify({ q: searchStr, gl: "hr", hl: "hr", num: 5 }),
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  api_key: mcSettings.tavily_api_key,
+                  query: searchStr,
+                  max_results: 5,
+                  include_images: true,
+                }),
               },
               7000
-            ),
-            fetchJsonWithTimeout(
-              "https://google.serper.dev/images",
-              {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  "X-API-KEY": mcSettings.serper_api_key,
-                },
-                body: JSON.stringify({ q: imgSearchStr, gl: "hr", hl: "hr", num: 6 }),
-              },
-              7000
-            ),
-          ]);
-          if (Array.isArray(serper?.organic)) {
-            for (const r of serper.organic.slice(0, 5)) {
-              webSnippets.push({
-                title: String(r.title || ""),
-                snippet: String(r.snippet || ""),
-                link: String(r.link || ""),
-              });
+            );
+            if (Array.isArray(tavily?.results)) {
+              for (const r of tavily.results.slice(0, 5)) {
+                webSnippets.push({
+                  title: String(r.title || ""),
+                  snippet: String(r.content || "").slice(0, 400),
+                  link: String(r.url || ""),
+                });
+              }
+            }
+            if (Array.isArray(tavily?.images)) {
+              for (const imgItem of tavily.images.slice(0, 6)) {
+                const imgUrl = typeof imgItem === "string" ? imgItem : imgItem?.url;
+                addRawCover(imgUrl, "Tavily Slike");
+              }
             }
           }
-          if (Array.isArray(serperImages?.images)) {
-            for (const img of serperImages.images.slice(0, 6)) {
-              addRawCover(
-                img?.imageUrl,
-                `Google Slike (${String(img?.source || "web").slice(0, 40)})`,
-                String(img?.title || "")
-              );
-            }
-          }
-        } else if (mcSettings?.tavily_api_key) {
-          const tavily = await fetchJsonWithTimeout(
-            "https://api.tavily.com/search",
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                api_key: mcSettings.tavily_api_key,
-                query: searchStr,
-                max_results: 5,
-                include_images: true,
-              }),
-            },
-            7000
-          );
-          if (Array.isArray(tavily?.results)) {
-            for (const r of tavily.results.slice(0, 5)) {
-              webSnippets.push({
-                title: String(r.title || ""),
-                snippet: String(r.content || "").slice(0, 400),
-                link: String(r.url || ""),
-              });
-            }
-          }
-          if (Array.isArray(tavily?.images)) {
-            for (const imgItem of tavily.images.slice(0, 6)) {
-              const imgUrl = typeof imgItem === "string" ? imgItem : imgItem?.url;
-              addRawCover(imgUrl, "Tavily Slike");
-            }
-          }
-        }
-      } catch {}
+        } catch {}
+      }
+
+      const customSourcePromptBlock = hasCustomPageContent && customPageData
+        ? `\nPRIMARNI ZADANI WEB IZVOR (URL koji je odabrao korisnik: ${customPageData.finalUrl}):
+Naslov stranice: ${customPageData.pageTitle}
+Meta opis: ${customPageData.metaDescription}
+JSON-LD podaci: ${customPageData.jsonLdBlocks.join("\n").slice(0, 3000)}
+Tekst stranice:
+${customPageData.textSnippet}
+NAPUTAK ZA ZADANI IZVOR: Podatke primarno izvuci s ove stranice. U "sourceUrl" obavezno stavi "${customPageData.finalUrl}".\n`
+        : customPageFetchFailed && parsedCustomSource
+        ? `\nNAPOMENA: Korisnikova zadana stranica (${parsedCustomSource.toString()}) nije bila izravno dostupna (zaštita poslužitelja ili istek vremena), pa koristi ostale izvore.\n`
+        : "";
 
       const prompt = `Ti si knjižničar Hrvatskog rodoslovnog društva "Pavao Ritter Vitezović".
 Provjeri pronađene internetske izvore (i po potrebi Google pretragu) te predloži samo PROVJERENE bibliografske podatke koji nedostaju ili ispravljaju očite tipfelere za knjigu u našem katalogu.
@@ -797,8 +906,9 @@ ${JSON.stringify({
   jezik: b?.jezik || "",
   napomena: b?.napomena || "",
   cover_url: b?.cover_url || "",
+  source_url: customSourceUrl || b?.source_url || "",
 })}
-
+${customSourcePromptBlock}
 KANDIDATI IZ BIBLIOGRAFSKIH BAZA (Google Books / Open Library):
 ${JSON.stringify(candidates.slice(0, 8), null, 2)}
 
@@ -806,18 +916,18 @@ DODATNI WEB REZULTATI:
 ${JSON.stringify(webSnippets.slice(0, 5), null, 2)}
 
 PRAVILA:
-1. Odaberi samo kandidata koji se stvarno odnosi na traženu knjigu (ako nijedan kandidat niti pretraga ne potvrđuju ovu knjigu, postavi matchConfidence: "none" i ostavi polja prazna).
+1. Odaberi samo kandidata ili sadržaj zadane web stranice koji se stvarno odnosi na traženu knjigu (ako nijedan izvor ne potvrđuje ovu knjigu, postavi matchConfidence: "none" i ostavi polja prazna).
 2. Ne izmišljaj podatke! Ako neki podatak nije pouzdano potvrđen, ostavi prazan string "".
 3. Za jezik koristi puni naziv na hrvatskom (npr. "Hrvatski", "Engleski", "Njemački", "Latinski") umjesto koda "hr"/"en".
 4. Za "napomena" napiši kratak objektivan opis sadržaja (1-3 rečenice na hrvatskom) samo ako postoji u opisu ili je jasno vidljiv iz bibliografskog zapisa; ako knjiga već ima dobru napomenu ili nema podataka, ostavi "".
-5. Za "sourceUrl" navedi URL web stranice knjige (knjižare, nakladnika, kataloga NSK/KGZ ili Google Books) ako je pronađena.
+5. Za "sourceUrl" navedi URL web stranice knjige (prednost ima zadani web izvor korisnika ako je uspješno učitan, inače knjižara, nakladnik, katalog NSK/KGZ ili Google Books).
 6. Za "cover_url" predloži najbolju pronađenu URL adresu slike korica (https://...) ako postoji.
 
 Vrati ISKLJUČIVO valjani JSON:
 {
   "found": true | false,
   "matchConfidence": "high" | "medium" | "low" | "none",
-  "sourceSummary": "Kratko objašnjenje izvora (npr. Google Books / Web katalog — podudaranje po naslovu i autoru)",
+  "sourceSummary": "Kratko objašnjenje izvora (npr. Zadana web stranica / Google Books / Web katalog — podudaranje po naslovu i autoru)",
   "sourceUrl": "URL izvora ili prazan string",
   "suggested": {
     "naslov": "",
@@ -847,7 +957,7 @@ Vrati ISKLJUČIVO valjani JSON:
         temperature: 0.1,
         priority: "operational",
         timeoutMs: 30000,
-        useGoogleSearch: webSnippets.length === 0,
+        useGoogleSearch: !hasCustomPageContent && webSnippets.length === 0,
       });
 
       if (!gemini.ok) {
@@ -1005,15 +1115,28 @@ Vrati ISKLJUČIVO valjani JSON:
             }
           : null;
 
+      const rawSummary =
+        String(gemini.data?.sourceSummary || "").trim() ||
+        (found ? "Podaci pronađeni putem internetskih bibliografskih baza" : "Nije pronađeno pouzdano podudaranje.");
+      const finalSummary =
+        customPageFetchFailed && parsedCustomSource
+          ? `${rawSummary} (Napomena: zadana stranica ${parsedCustomSource.hostname} nije bila izravno dostupna, pa su pretraženi drugi izvori.)`
+          : rawSummary;
+
       return NextResponse.json({
         success: true,
         bookId,
         found,
         matchConfidence: gemini.data?.matchConfidence || (found ? "medium" : "none"),
-        sourceSummary:
-          String(gemini.data?.sourceSummary || "").trim() ||
-          (found ? "Podaci pronađeni putem internetskih bibliografskih baza" : "Nije pronađeno pouzdano podudaranje."),
-        sourceUrl: String(gemini.data?.sourceUrl || gemini.groundingUrls?.[0]?.url || candidates[0]?.infoLink || "").trim(),
+        sourceSummary: finalSummary,
+        sourceUrl: String(
+          (hasCustomPageContent && customPageData?.finalUrl) ||
+            gemini.data?.sourceUrl ||
+            customSourceUrl ||
+            gemini.groundingUrls?.[0]?.url ||
+            candidates[0]?.infoLink ||
+            ""
+        ).trim(),
         proposals,
         coverProposal,
         coverCandidates: verifiedCovers,

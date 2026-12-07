@@ -14,7 +14,7 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
     version: "v07.12.2026",
     dateLabel: "07/12/2026",
-    title: "Sveobuhvatna nadogradnja Izvješća, AI asistenata, modula Financije (/finances) i stroge vidljivosti uloga (shema v38)",
+    title: "Sveobuhvatna nadogradnja Izvješća, AI asistenata, modula Financije (/finances) i stroge vidljivosti uloga (shema v39)",
     badge: "Najnovije izdanje",
     isLatest: true,
     changes: [
@@ -85,6 +85,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "novo",
         text: "Knjižnica — evidencija knjiga koje više nisu u fondu Društva s opcionalnom napomenom lokacije (shema v38: lib/database.ts, src/db/schema/library.ts, src/db/client.ts, lib/backup.ts, contexts/library-context.tsx, components/library-content.tsx, lib/library-export.ts, lib/library-pdf.ts): u kartonu knjige dodana je opcija „Knjige više nema u fondu Društva” (`missing_from_collection`) s opcionalnim poljem za upis gdje se knjiga nalazi (`missing_location_note`, prazno ako nije poznato), uz crvenu oznaku „Nije u fondu”, posebnu karticu i filter „Nije u fondu” u pregledu knjižnice, pretragu po napomeni lokacije te prikaz u Excel, CSV i PDF izvozima i provjeru u Dry-Run backupu."
+      },
+      {
+        type: "novo",
+        text: "Knjižnica — web stranica izvora po knjizi, skupna AI dopuna više knjiga i novi kartični prikaz s većim naslovnicama (shema v39: lib/database.ts, src/db/schema/library.ts, src/db/client.ts, lib/backup.ts, contexts/library-context.tsx, lib/library-export.ts, app/api/ai/library-assist/route.ts, components/library-batch-enrich-dialog.tsx, components/library-content.tsx): dodan je stupac source_url kako bi se za svaku knjigu mogla spremiti web stranica (knjižara, nakladnik, katalog) s koje AI izravno povlači tekst, JSON-LD i sliku naslovnice; uveden je modal za skupnu AI dopunu do 15 knjiga odjednom s obveznom ljudskom potvrdom prije spremanja; katalog knjiga presložen je u zadani kartični prikaz s znatno većim naslovnicama (uz izravno povećanje klikom i preklopnik na tablični prikaz sa sličicama naslovnica)."
       }
     ]
   },

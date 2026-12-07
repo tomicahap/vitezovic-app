@@ -432,7 +432,8 @@ const MANUAL_SECTIONS: ManualSection[] = [
         description:
           "Modul Knjižnica podijeljen je u pregledne kartice:",
         bullets: [
-          "Knjige: popis svih monografija, rodoslovlja i priručnika s autorom, godinom izdanja, izdavačem, signaturom/lokacijom, brojem primjeraka i dostupnošću.",
+          "Knjige: zadani kartični prikaz s većim naslovnicama (te mogućnost prebacivanja u tablični prikaz sa sličicama), autorom, godinom izdanja, izdavačem, signaturom/lokacijom, web izvorom i dostupnošću.",
+          "Web stranica izvora i skupna AI dopuna: za svaku knjigu možete upisati URL web stranice s koje AI povlači podatke i naslovnicu, odnosno označiti više knjiga odjednom i pokrenuti skupnu AI dopunu s potvrdom prije spremanja.",
           "Izvoz knjiga (Excel, CSV, PDF): u zaglavlju Knjižnice gumb „Izvezi knjige” omogućuje preuzimanje trenutno filtriranih knjiga ili cijelog kataloga u Excel (.xlsx), CSV (.csv) ili službeni A4 PDF katalog.",
           "Časopisi i periodika: evidencija izdanja glasila „Rodoslovlje” i drugih stručnih časopisa.",
           "Oznake „Skenirano” i „Digitalizirano”: svaka publikacija može imati oznaku je li skenirana i/ili digitalizirana (OCR), uz mogućnost prilaganja digitalnih datoteka (PDF).",

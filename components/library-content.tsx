@@ -11,7 +11,7 @@ import {
   Paperclip, Image, File, FileType2, ZoomIn, Lock, 
   Mail, MessageSquare, ScanLine, HardDrive, Landmark,
   FileSpreadsheet, FileText, ChevronDown, Sparkles, Camera, Copy,
-  Globe, CheckCircle2, ExternalLink, AlertTriangle
+  Globe, CheckCircle2, ExternalLink, AlertTriangle, LayoutGrid, List
 } from "lucide-react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -40,6 +40,7 @@ import { confirmAction } from "@/components/ui/confirm-dialog"
 import { Linkify } from "./linkify"
 import { ExternalLibrariesContent } from "./external-libraries-content"
 import { LibraryContactLogsDialog } from "./library-contact-logs-dialog"
+import { BatchLibraryEnrichDialog } from "./library-batch-enrich-dialog"
 import { ExternalLibrary } from "@/types/external-library"
 import { UnsavedChangesGuard } from "@/components/unsaved-changes-guard"
 import {
@@ -77,7 +78,7 @@ function Lightbox({ url, name, onClose }: { url: string; name: string; onClose: 
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-const PAGE_SIZE = 15
+const PAGE_SIZE = 18
 
 // ─── Book Detail Dialog ───────────────────────────────────────────────────────
 
@@ -161,8 +162,8 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
   }
 
   async function handleEnrichOnline() {
-    if (!book.naslov?.trim() && !book.isbn?.trim()) {
-      toast.error("Unesite barem naslov ili ISBN prije internetske provjere.")
+    if (!book.naslov?.trim() && !book.isbn?.trim() && !book.source_url?.trim()) {
+      toast.error("Unesite barem naslov, ISBN ili web stranicu izvora prije provjere.")
       return
     }
     setEnrichingOnline(true)
@@ -175,6 +176,7 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
           action: "enrich_online",
           bookId: book.id,
           book,
+          sourceUrl: book.source_url?.trim() || undefined,
         }),
       })
       const data = await res.json()
@@ -274,6 +276,9 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
       updates.ai_enriched_fields = Array.from(newlyEnrichedKeys)
       updates.ai_enriched_at = new Date().toISOString()
       updates.ai_enriched_source = onlineEnrichResult.sourceSummary || "Online AI provjera"
+      if (!String(book.source_url || "").trim() && onlineEnrichResult.sourceUrl) {
+        updates.source_url = onlineEnrichResult.sourceUrl
+      }
 
       patch(updates)
       setOnlineEnrichResult(null)
@@ -378,7 +383,7 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
     <>
       {lightbox && <Lightbox url={lightbox.url} name={lightbox.name} onClose={() => setLightbox(null)} />}
       <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={handleSafeClose} />
-      <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xl flex-col bg-background shadow-2xl">
+      <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col bg-background shadow-2xl">
         {/* Header */}
         <div className="flex items-start gap-3 sm:gap-4 border-b border-border bg-card p-4 sm:p-6">
           {book.cover_url ? (
@@ -386,10 +391,13 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
               <button
                 type="button"
                 onClick={() => setLightbox({ url: book.cover_url!, name: book.naslov })}
-                className="block h-16 w-12 sm:h-20 sm:w-14 overflow-hidden rounded-lg border border-border bg-white shadow-xs hover:ring-2 hover:ring-accent transition-all"
+                className="relative block h-28 w-20 sm:h-36 sm:w-24 overflow-hidden rounded-xl border border-border bg-white shadow-md hover:ring-2 hover:ring-accent transition-all"
                 title="Klikni za povećani prikaz naslovnice"
               >
                 <img src={book.cover_url} alt={book.naslov} referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+                <span className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </span>
               </button>
               {aiFieldsList.includes("cover_url") && (
                 <span
@@ -409,15 +417,17 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                     })
                   }}
                   title="Ukloni naslovnicu"
-                  className="absolute -bottom-1.5 -right-1.5 hidden group-hover:flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow-xs"
+                  className="absolute -bottom-1.5 -left-1.5 hidden group-hover:flex h-5 w-5 items-center justify-center rounded-full bg-red-600 text-white shadow-xs"
                 >
                   <X className="h-3 w-3" />
                 </button>
               )}
             </div>
           ) : (
-            <div className="flex h-11 w-9 sm:h-12 sm:w-10 flex-shrink-0 items-center justify-center rounded bg-accent/10 text-accent">
-              <BookOpen className="h-5 w-5" />
+            <div className="relative flex h-28 w-20 sm:h-36 sm:w-24 flex-shrink-0 flex-col items-center justify-center rounded-xl border border-[#CEA369]/50 bg-[#1B2B36] text-[#CEA369] shadow-sm overflow-hidden">
+              <div className="absolute inset-y-0 left-0 w-1.5 bg-[#CEA369]/80" />
+              <BookOpen className="h-6 w-6 opacity-85" />
+              {book.broj && <span className="mt-1 text-[10px] font-mono text-[#F2EFE9]/80">#{book.broj}</span>}
             </div>
           )}
           <div className="flex-1 min-w-0">
@@ -480,27 +490,76 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
           {tab === "info" && (
             <div className="space-y-4">
               {canEdit && (
-                <div className="rounded-xl border border-[#CEA369]/60 bg-[#FBF9F6] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-0.5 min-w-0">
-                    <p className="text-xs font-bold text-[#1B2B36] flex items-center gap-1.5">
-                      <Globe className="h-3.5 w-3.5 text-[#D97706]" />
-                      Internetska AI provjera i dopuna knjige
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Pretražuje online kataloge i web, predlaže nedostajuće podatke i naslovnicu te označava AI dopune za provjeru.
-                    </p>
+                <div className="rounded-xl border border-[#CEA369]/60 bg-[#FBF9F6] p-3.5 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs font-bold text-[#1B2B36] flex items-center gap-1.5">
+                        <Globe className="h-3.5 w-3.5 text-[#D97706]" />
+                        Internetska AI provjera i dopuna knjige
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Pretražuje online kataloge i web (ili izravno zadanu web stranicu ispod) te predlaže podatke i naslovnicu.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={enrichingOnline}
+                      onClick={handleEnrichOnline}
+                      className="shrink-0 gap-1.5 rounded-full border-[#CEA369] bg-white text-[#1B2B36] hover:bg-amber-50"
+                    >
+                      {enrichingOnline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#D97706]" />}
+                      {enrichingOnline
+                        ? "Pretražujem..."
+                        : book.source_url?.trim()
+                        ? "Povuci podatke s weba (AI)"
+                        : "Provjeri i dopuni online (AI)"}
+                    </Button>
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={enrichingOnline}
-                    onClick={handleEnrichOnline}
-                    className="shrink-0 gap-1.5 rounded-full border-[#CEA369] bg-white text-[#1B2B36] hover:bg-amber-50"
+
+                  <div className="space-y-1 border-t border-[#CEA369]/25 pt-2.5">
+                    <label className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      Web stranica izvora za povlačenje podataka (opcionalno)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        value={book.source_url ?? ""}
+                        onChange={e => patch({ source_url: e.target.value })}
+                        placeholder="https://www.superknjizara.hr/... ili drugi katalog/knjižara"
+                        className="w-full rounded-lg border border-border bg-white px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-accent"
+                      />
+                      {book.source_url?.trim() && /^https?:\/\//i.test(book.source_url.trim()) && (
+                        <a
+                          href={book.source_url.trim()}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Otvori web stranicu u novoj kartici"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-white text-blue-700 hover:bg-slate-50"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {!canEdit && book.source_url?.trim() && (
+                <div className="rounded-xl border border-border bg-card/60 p-3 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-muted-foreground flex items-center gap-1.5">
+                    <Globe className="h-3.5 w-3.5 text-[#D97706]" />
+                    Web izvor knjige:
+                  </span>
+                  <a
+                    href={book.source_url.trim()}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline truncate max-w-xs"
                   >
-                    {enrichingOnline ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#D97706]" />}
-                    {enrichingOnline ? "Pretražujem..." : "Provjeri i dopuni online (AI)"}
-                  </Button>
+                    {book.source_url.trim()} <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
                 </div>
               )}
 
@@ -569,7 +628,7 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                             src={activePreviewSrc}
                             alt="Predložena naslovnica"
                             referrerPolicy="no-referrer"
-                            className="h-20 w-14 rounded border object-cover shrink-0 bg-slate-100 shadow-2xs"
+                            className="h-28 w-20 rounded-md border object-cover shrink-0 bg-slate-100 shadow-xs"
                           />
                           <div className="min-w-0 text-xs space-y-0.5 flex-1">
                             <p className="font-semibold text-[#1B2B36]">
@@ -602,7 +661,7 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                                     setAcceptCoverProposal(true)
                                   }}
                                   title={cand.source}
-                                  className={`relative h-12 w-9 overflow-hidden rounded border-2 transition-all bg-slate-100 ${
+                                  className={`relative h-16 w-12 overflow-hidden rounded border-2 transition-all bg-slate-100 ${
                                     isSelected
                                       ? "border-[#1B2B36] ring-2 ring-[#CEA369]"
                                       : "border-border opacity-80 hover:opacity-100"
@@ -1460,6 +1519,7 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
     isbn: "",
     stranice: "",
     jezik: "",
+    source_url: "",
     napomena: "",
   })
   const [submitting, setSubmitting] = useState(false)
@@ -1571,6 +1631,10 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
               <input value={form.jezik} onChange={e => patch({ jezik: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
           </div>
           <div>
+            <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Web stranica izvora (URL — opcionalno)</label>
+            <input type="url" value={form.source_url} onChange={e => patch({ source_url: e.target.value })} placeholder="https://www.superknjizara.hr/..." className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
+          </div>
+          <div>
             <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Napomena</label>
             <textarea rows={2} value={form.napomena} onChange={e => patch({ napomena: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
           </div>
@@ -1598,6 +1662,7 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
                     isbn: form.isbn.trim() || undefined,
                     stranice: form.stranice ? parseInt(form.stranice, 10) || undefined : undefined,
                     jezik: form.jezik.trim() || undefined,
+                    source_url: form.source_url.trim() || undefined,
                     napomena: form.napomena.trim() || undefined,
                   })
                   setSubmitting(false)
@@ -1690,6 +1755,10 @@ export function LibraryContent() {
   const [showAddBook, setShowAddBook] = useState(false)
   const [showAddJournal, setShowAddJournal] = useState(false)
   const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized' | 'missing'>('all')
+  const [booksViewMode, setBooksViewMode] = useState<"cards" | "table">("cards")
+  const [selectedBookIds, setSelectedBookIds] = useState<number[]>([])
+  const [showBatchEnrich, setShowBatchEnrich] = useState(false)
+  const [coverLightbox, setCoverLightbox] = useState<{ url: string; name: string } | null>(null)
   const [exportingFormat, setExportingFormat] = useState<null | "xlsx" | "csv" | "pdf">(null)
 
   const filteredBooks = useMemo(() => books.filter(b => {
@@ -1730,6 +1799,22 @@ export function LibraryContent() {
   const loanedCount = books.filter(b => !!b.loan_member_name).length
   const missingCount = books.filter(b => b.missing_from_collection === 1).length
   const hasActiveBookFilter = filteredBooks.length !== books.length
+
+  const toggleBookSelection = (bookId: number) => {
+    setSelectedBookIds(prev =>
+      prev.includes(bookId) ? prev.filter(id => id !== bookId) : [...prev, bookId]
+    )
+  }
+
+  const batchTargetBooks = useMemo(() => {
+    if (selectedBookIds.length > 0) {
+      return books.filter(b => selectedBookIds.includes(b.id)).slice(0, 15)
+    }
+    const incomplete = filteredBooks.filter(
+      b => !b.cover_url || !b.izdavac || !b.godina || !b.isbn || !b.napomena
+    )
+    return (incomplete.length > 0 ? incomplete : filteredBooks).slice(0, 15)
+  }, [books, filteredBooks, selectedBookIds])
 
   const handleExportBooks = async (format: "xlsx" | "csv" | "pdf", scope: "filtered" | "all") => {
     const targetBooks = scope === "filtered" ? filteredBooks : books
@@ -1922,6 +2007,25 @@ export function LibraryContent() {
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            {canEdit && activeTab === "books" && books.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowBatchEnrich(true)}
+                className="gap-1.5 border-[#CEA369] bg-card text-[#1B2B36] hover:bg-amber-50 font-semibold"
+                title="Odaberi više knjiga i dopuni podatke te naslovnice jednim potezom putem AI"
+              >
+                <Sparkles className="h-4 w-4 text-[#D97706]" />
+                <span className="hidden sm:inline">
+                  {selectedBookIds.length > 0
+                    ? `Skupna AI dopuna (${selectedBookIds.length})`
+                    : "Skupna AI dopuna"}
+                </span>
+                <span className="sm:hidden">
+                  AI ({selectedBookIds.length > 0 ? selectedBookIds.length : "skupno"})
+                </span>
+              </Button>
+            )}
             {canEdit && (
               <Button className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
                 onClick={() => activeTab === "books" ? setShowAddBook(true) : setShowAddJournal(true)}>
@@ -1995,6 +2099,34 @@ export function LibraryContent() {
                   </button>
                 ))}
               </div>
+              <div className="flex rounded-lg border border-border bg-card p-1 gap-0.5" title="Način prikaza knjiga">
+                <button
+                  type="button"
+                  onClick={() => setBooksViewMode("cards")}
+                  className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-all ${
+                    booksViewMode === "cards"
+                      ? "bg-[#1B2B36] text-[#F2EFE9] shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  title="Kartični prikaz s većim naslovnicama"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Kartice</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBooksViewMode("table")}
+                  className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-all ${
+                    booksViewMode === "table"
+                      ? "bg-[#1B2B36] text-[#F2EFE9] shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                  title="Tablični prikaz"
+                >
+                  <List className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Tablica</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -2009,202 +2141,431 @@ export function LibraryContent() {
               </div>
             ) : (
               <>
-                {/* Mobilne kartice knjiga */}
-                <div className="md:hidden space-y-2.5">
-                  {pagedBooks.length === 0 ? (
-                    <div className="rounded-xl border border-border py-12 text-center text-muted-foreground">
-                      <BookOpen className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                      <p className="text-sm">Nema rezultata</p>
+                {/* Traka za skupni odabir knjiga (AI dopuna) */}
+                {canEdit && filteredBooks.length > 0 && (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#CEA369]/40 bg-[#FBF9F6] px-3.5 py-2.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {selectedBookIds.length > 0 ? (
+                        <span className="font-semibold text-[#1B2B36]">
+                          Odabrano: <span className="text-[#D97706]">{selectedBookIds.length}</span> knjiga
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">
+                          Označite knjige za skupnu AI dopunu podataka i naslovnica:
+                        </span>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs bg-white"
+                        onClick={() => {
+                          const pageIds = pagedBooks.map(b => b.id)
+                          setSelectedBookIds(prev => Array.from(new Set([...prev, ...pageIds])).slice(0, 15))
+                        }}
+                      >
+                        Odaberi sve na stranici
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-xs bg-white"
+                        onClick={() => {
+                          const noCoverIds = filteredBooks.filter(b => !b.cover_url).slice(0, 15).map(b => b.id)
+                          if (noCoverIds.length === 0) {
+                            toast.info("Sve knjige u ovom filtru već imaju naslovnicu.")
+                            return
+                          }
+                          setSelectedBookIds(noCoverIds)
+                        }}
+                      >
+                        Odaberi bez naslovnice (do 15)
+                      </Button>
+                      {selectedBookIds.length > 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-2 text-xs text-muted-foreground"
+                          onClick={() => setSelectedBookIds([])}
+                        >
+                          Poništi odabir
+                        </Button>
+                      )}
                     </div>
-                  ) : pagedBooks.map(book => (
-                    <div
-                      key={`mb-${book.id}`}
-                      onClick={() => setSelectedBook(book)}
-                      className={`rounded-xl border p-3.5 shadow-2xs active:bg-secondary/40 cursor-pointer space-y-2 ${
-                        book.missing_from_collection === 1 ? "border-red-200 bg-red-50/40" : "border-border bg-card"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-[11px] font-mono text-muted-foreground">
-                            <span>#{book.broj ?? "—"}</span>
-                            {book.isbn && <span className="truncate">· ISBN: {book.isbn}</span>}
-                          </div>
-                          <p className="font-semibold text-sm text-foreground leading-snug">{book.naslov}</p>
-                          {book.autor && <p className="text-xs text-muted-foreground mt-0.5 truncate">{book.autor}</p>}
-                          {book.missing_from_collection === 1 && book.missing_location_note?.trim() && (
-                            <p className="text-[11px] text-red-800 mt-0.5 line-clamp-1">
-                              Gdje je: {book.missing_location_note}
-                            </p>
-                          )}
-                        </div>
-                        {book.loan_member_name ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 shrink-0">
-                            <ArrowLeftRight className="h-2.5 w-2.5" /> {book.loan_member_name.split(" ")[0]}
-                          </span>
-                        ) : book.missing_from_collection === 1 ? (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800 shrink-0"
-                            title={book.missing_location_note || "Knjige više nema u fondu Društva"}
-                          >
-                            <AlertTriangle className="h-2.5 w-2.5" /> Nije u fondu
-                          </span>
-                        ) : (
-                          <span className="text-[10px] font-medium text-green-600 shrink-0">Dostupno</span>
-                        )}
-                      </div>
 
-                      <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
-                        <div className="flex items-center gap-1.5">
-                          <span title="Kontaktiran" className={`flex h-5 w-5 items-center justify-center rounded border ${book.rights_contacted === 1 ? "border-blue-200 bg-blue-50 text-blue-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
-                            <Mail className="h-3 w-3" />
-                          </span>
-                          <span title="Odgovoreno" className={`flex h-5 w-5 items-center justify-center rounded border ${book.rights_responded === 1 ? "border-purple-200 bg-purple-50 text-purple-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
-                            <MessageSquare className="h-3 w-3" />
-                          </span>
-                          <span title="Dozvola za posudbu" className={`flex h-5 w-5 items-center justify-center rounded border ${book.rights_consent === 1 ? "border-green-200 bg-green-50 text-green-600" : "border-red-50 bg-red-50/50 text-red-200"}`}>
-                            {book.rights_consent === 1 ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
-                          </span>
-                          <span title="Skenirano" className={`flex h-5 w-5 items-center justify-center rounded border ${book.is_scanned === 1 ? "border-orange-200 bg-orange-50 text-orange-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
-                            <ScanLine className="h-3 w-3" />
-                          </span>
-                          <span title="Digitalizirano" className={`flex h-5 w-5 items-center justify-center rounded border ${book.is_digitized === 1 ? "border-teal-200 bg-teal-50 text-teal-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
-                            <HardDrive className="h-3 w-3" />
-                          </span>
-                        </div>
-                        {book.izdavac && (
-                          <span className="text-[11px] text-muted-foreground truncate max-w-[140px]">{book.izdavac}</span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                    {selectedBookIds.length > 0 && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setShowBatchEnrich(true)}
+                        className="h-8 gap-1.5 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] hover:bg-[#1B2B36]/90 px-3.5 text-xs font-semibold"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-[#CEA369]" />
+                        AI dopuni odabrane ({Math.min(selectedBookIds.length, 15)})
+                      </Button>
+                    )}
+                  </div>
+                )}
 
-                {/* Desktop tablica knjiga */}
-                <div className="hidden md:block overflow-x-auto rounded-xl border border-border">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-border bg-muted/50 text-left">
-                        <th className="px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground w-12">Br.</th>
-                        <th className="px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Naslov</th>
-                        <th className="hidden px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground md:table-cell">Autor(i)</th>
-                        <th className="hidden px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground lg:table-cell">Izdavač</th>
-                        <th className="px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground w-40 text-center">Status / Prava</th>
-                        <th className="px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground w-24">Posudba</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
-                      {pagedBooks.length === 0 ? (
-                        <tr><td colSpan={6} className="py-16 text-center text-muted-foreground">
-                          <BookOpen className="mx-auto mb-2 h-8 w-8 opacity-30" />
-                          <p>Nema rezultata</p>
-                        </td></tr>
-                      ) : pagedBooks.map(book => (
-                        <tr
-                          key={book.id}
+                {/* Kartični prikaz s većim naslovnicama (zadano) */}
+                {booksViewMode === "cards" && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {pagedBooks.length === 0 ? (
+                      <div className="col-span-full rounded-xl border border-border py-16 text-center text-muted-foreground">
+                        <BookOpen className="mx-auto mb-2 h-8 w-8 opacity-30" />
+                        <p className="text-sm">Nema rezultata</p>
+                      </div>
+                    ) : pagedBooks.map(book => {
+                      const isSelected = selectedBookIds.includes(book.id)
+                      const isMissing = book.missing_from_collection === 1
+                      const imgCount = (book.attachments || []).filter(a => a.fileType === 'image').length
+                      const docCount = (book.attachments || []).filter(a => a.fileType !== 'image').length
+
+                      return (
+                        <div
+                          key={`card-${book.id}`}
                           onClick={() => setSelectedBook(book)}
-                          className={`cursor-pointer transition-colors ${
-                            book.missing_from_collection === 1
-                              ? "bg-red-50/40 hover:bg-red-50/70"
-                              : "hover:bg-secondary/30"
+                          className={`group relative rounded-2xl border p-3.5 sm:p-4 shadow-2xs transition-all cursor-pointer flex gap-3.5 sm:gap-4 ${
+                            isMissing
+                              ? "border-red-200 bg-red-50/40 hover:border-red-300 hover:bg-red-50/70"
+                              : isSelected
+                              ? "border-[#CEA369] bg-amber-50/35 ring-1 ring-[#CEA369]/60"
+                              : "border-border bg-card hover:border-[#CEA369]/80 hover:shadow-md"
                           }`}
                         >
-                          <td className="px-4 py-3 text-xs font-mono text-muted-foreground">{book.broj ?? "—"}</td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <div>
-                                <p className="font-medium text-foreground line-clamp-1 flex items-center gap-1.5">
-                                  <span className="truncate">{book.naslov}</span>
+                          {canEdit && (
+                            <div
+                              onClick={e => e.stopPropagation()}
+                              className="absolute top-2.5 left-2.5 z-10"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleBookSelection(book.id)}
+                                title="Označi knjigu za skupnu AI dopunu"
+                                className="h-4 w-4 rounded border-slate-300 bg-white/95 accent-[#1B2B36] shadow-xs cursor-pointer"
+                              />
+                            </div>
+                          )}
+
+                          {/* Velika naslovnica knjige */}
+                          <div className="relative shrink-0">
+                            {book.cover_url ? (
+                              <div className="relative h-36 w-24 sm:h-40 sm:w-28 overflow-hidden rounded-xl border border-border bg-white shadow-sm">
+                                <img
+                                  src={book.cover_url}
+                                  alt={book.naslov}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    setCoverLightbox({ url: book.cover_url!, name: book.naslov })
+                                  }}
+                                  title="Povećaj naslovnicu"
+                                  className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-black"
+                                >
+                                  <ZoomIn className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="relative flex h-36 w-24 sm:h-40 sm:w-28 flex-col items-center justify-center rounded-xl border border-[#CEA369]/45 bg-[#1B2B36] text-[#CEA369] shadow-sm overflow-hidden px-2 text-center">
+                                <div className="absolute inset-y-0 left-0 w-1.5 bg-[#CEA369]/80" />
+                                <BookOpen className="h-7 w-7 opacity-85" />
+                                <span className="mt-1.5 text-[10px] font-mono text-[#F2EFE9]/80">
+                                  #{book.broj ?? "—"}
+                                </span>
+                                <span className="mt-0.5 text-[9px] text-[#F2EFE9]/50">
+                                  Bez naslovnice
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Detalji knjige */}
+                          <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[11px] font-mono font-semibold text-muted-foreground">
+                                    #{book.broj ?? "—"}
+                                  </span>
                                   {Array.isArray(book.ai_enriched_fields) && book.ai_enriched_fields.length > 0 && (
                                     <span
-                                      className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.2 text-[9px] font-bold text-amber-900"
-                                      title={`Sadrži podatke koje je dopunio AI (${book.ai_enriched_fields.length})`}
+                                      className="inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.2 text-[9px] font-bold text-amber-900"
+                                      title={`AI dopunio ${book.ai_enriched_fields.length} polja`}
                                     >
+                                      <Sparkles className="h-2.5 w-2.5 text-[#D97706]" />
                                       AI
                                     </span>
                                   )}
-                                </p>
-                                {book.isbn && <p className="text-xs text-muted-foreground/70">ISBN: {book.isbn}</p>}
-                                {book.missing_from_collection === 1 && book.missing_location_note?.trim() && (
-                                  <p className="text-[11px] text-red-800/90 mt-0.5 line-clamp-1">
-                                    Gdje je: {book.missing_location_note}
-                                  </p>
-                                )}
-                              </div>
-                              
-                              {/* Attachments Indicators */}
-                              {(book.attachments || []).length > 0 && (
-                                <div className="flex items-center gap-2 pr-2">
-                                  {(book.attachments || []).filter(a => a.fileType === 'image').length > 0 && (
-                                    <span className="flex items-center gap-1 text-[9px] font-bold text-blue-600 bg-blue-50 border border-blue-100 px-1 rounded" title="Slike">
-                                      <Image className="h-2.5 w-2.5" /> {(book.attachments || []).filter(a => a.fileType === 'image').length}
+                                  {book.source_url?.trim() && (
+                                    <span title={`Web izvor: ${book.source_url}`} className="text-blue-600">
+                                      <Globe className="h-3 w-3" />
                                     </span>
                                   )}
-                                  {(book.attachments || []).filter(a => a.fileType !== 'image').length > 0 && (
-                                    <span className="flex items-center gap-1 text-[9px] font-bold text-amber-600 bg-amber-50 border border-amber-100 px-1 rounded" title="Dokumenti">
-                                      <Paperclip className="h-2.5 w-2.5" /> {(book.attachments || []).filter(a => a.fileType !== 'image').length}
+                                </div>
+                                {book.loan_member_name ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800 shrink-0">
+                                    <ArrowLeftRight className="h-2.5 w-2.5" /> {book.loan_member_name.split(" ")[0]}
+                                  </span>
+                                ) : isMissing ? (
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800 shrink-0"
+                                    title={book.missing_location_note || "Knjige više nema u fondu Društva"}
+                                  >
+                                    <AlertTriangle className="h-2.5 w-2.5" /> Nije u fondu
+                                  </span>
+                                ) : (
+                                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-medium text-emerald-700 shrink-0">
+                                    Dostupno
+                                  </span>
+                                )}
+                              </div>
+
+                              <h3 className="font-serif text-sm sm:text-base font-bold text-[#1B2B36] leading-snug line-clamp-2">
+                                {book.naslov}
+                              </h3>
+                              {book.autor && (
+                                <p className="text-xs font-medium text-muted-foreground truncate">
+                                  {book.autor}
+                                </p>
+                              )}
+                              {(book.izdavac || book.godina) && (
+                                <p className="text-[11px] text-muted-foreground/85 truncate">
+                                  {[book.izdavac, book.godina].filter(Boolean).join(" · ")}
+                                </p>
+                              )}
+                              {book.isbn && (
+                                <p className="text-[10px] font-mono text-muted-foreground/75 truncate">
+                                  ISBN: {book.isbn}
+                                </p>
+                              )}
+                              {isMissing && book.missing_location_note?.trim() && (
+                                <p className="text-[11px] text-red-800 line-clamp-1 font-medium">
+                                  Gdje je: {book.missing_location_note}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 border-t border-border/70 pt-2">
+                              <div className="flex items-center gap-1">
+                                <span title={book.rights_contacted === 1 ? `Kontaktiran: ${book.rights_contact_date || '?'}` : "Nije kontaktiran"}
+                                  className={`flex h-5 w-5 items-center justify-center rounded border ${book.rights_contacted === 1 ? "border-blue-200 bg-blue-50 text-blue-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
+                                  <Mail className="h-3 w-3" />
+                                </span>
+                                <span title={book.rights_responded === 1 ? `Odgovoreno: ${book.rights_response_date || '?'}` : "Nema odgovora"}
+                                  className={`flex h-5 w-5 items-center justify-center rounded border ${book.rights_responded === 1 ? "border-purple-200 bg-purple-50 text-purple-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
+                                  <MessageSquare className="h-3 w-3" />
+                                </span>
+                                <span title={book.rights_consent === 1 ? "Dopuštena posudba" : "Nema dozvole"}
+                                  className={`flex h-5 w-5 items-center justify-center rounded border ${book.rights_consent === 1 ? "border-green-200 bg-green-50 text-green-600" : "border-red-50 bg-red-50/50 text-red-200"}`}>
+                                  {book.rights_consent === 1 ? <Check className="h-3 w-3" /> : <X className="h-3 w-3" />}
+                                </span>
+                                <span title={book.is_scanned === 1 ? "Skenirano" : "Nije skenirano"}
+                                  className={`flex h-5 w-5 items-center justify-center rounded border ${book.is_scanned === 1 ? "border-orange-200 bg-orange-50 text-orange-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
+                                  <ScanLine className="h-3 w-3" />
+                                </span>
+                                <span title={book.is_digitized === 1 ? "Digitalizirano" : "Nije digitalizirano"}
+                                  className={`flex h-5 w-5 items-center justify-center rounded border ${book.is_digitized === 1 ? "border-teal-200 bg-teal-50 text-teal-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
+                                  <HardDrive className="h-3 w-3" />
+                                </span>
+                              </div>
+                              {(imgCount > 0 || docCount > 0) && (
+                                <div className="flex items-center gap-1.5">
+                                  {imgCount > 0 && (
+                                    <span className="flex items-center gap-0.5 text-[9px] font-bold text-blue-600 bg-blue-50 border border-blue-100 px-1 rounded">
+                                      <Image className="h-2.5 w-2.5" /> {imgCount}
+                                    </span>
+                                  )}
+                                  {docCount > 0 && (
+                                    <span className="flex items-center gap-0.5 text-[9px] font-bold text-amber-600 bg-amber-50 border border-amber-100 px-1 rounded">
+                                      <Paperclip className="h-2.5 w-2.5" /> {docCount}
                                     </span>
                                   )}
                                 </div>
                               )}
                             </div>
-                          </td>
-                          <td className="hidden px-4 py-3 text-muted-foreground md:table-cell">{book.autor ?? "—"}</td>
-                          <td className="hidden px-4 py-3 text-muted-foreground lg:table-cell">{book.izdavac ?? "—"}</td>
-                          <td className="px-4 py-3">
-                            <div className="flex items-center justify-center gap-2">
-                              {/* 1. Kontaktiran */}
-                              <div title={book.rights_contacted === 1 ? `Kontaktiran: ${book.rights_contact_date || '?'}` : "Nije kontaktiran"} 
-                                className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.rights_contacted === 1 ? "border-blue-200 bg-blue-50 text-blue-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
-                                <Mail className="h-3.5 w-3.5" />
-                              </div>
-                              
-                              {/* 2. Odgovoreno */}
-                              <div title={book.rights_responded === 1 ? `Odgovoreno: ${book.rights_response_date || '?'}` : "Nema odgovora"} 
-                                className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.rights_responded === 1 ? "border-purple-200 bg-purple-50 text-purple-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
-                                <MessageSquare className="h-3.5 w-3.5" />
-                              </div>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
 
-                              {/* 3. Dozvola / Pristanak */}
-                              <div title={book.rights_consent === 1 ? "Dopuštena posudba" : "Nema dozvole"} 
-                                className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.rights_consent === 1 ? "border-green-200 bg-green-50 text-green-600" : "border-red-50 bg-red-50/50 text-red-200"}`}>
-                                {book.rights_consent === 1 ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />}
-                              </div>
-
-                              {/* 4. Skenirano */}
-                              <div title={book.is_scanned === 1 ? "Skenirano" : "Nije skenirano"} 
-                                className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.is_scanned === 1 ? "border-orange-200 bg-orange-50 text-orange-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
-                                <ScanLine className="h-3.5 w-3.5" />
-                              </div>
-
-                              {/* 5. Digitalizirano */}
-                              <div title={book.is_digitized === 1 ? "Digitalizirano" : "Nije digitalizirano"} 
-                                className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.is_digitized === 1 ? "border-teal-200 bg-teal-50 text-teal-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
-                                <HardDrive className="h-3.5 w-3.5" />
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3">
-                            {book.loan_member_name ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700">
-                                <ArrowLeftRight className="h-2.5 w-2.5" /> {book.loan_member_name.split(" ")[0]}
-                              </span>
-                            ) : book.missing_from_collection === 1 ? (
-                              <span
-                                className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800 whitespace-nowrap"
-                                title={book.missing_location_note || "Knjige više nema u fondu Društva"}
-                              >
-                                <AlertTriangle className="h-2.5 w-2.5" /> Nije u fondu
-                              </span>
-                            ) : (
-                              <span className="text-[10px] text-green-600">Dostupno</span>
-                            )}
-                          </td>
+                {/* Tablični prikaz knjiga (sekundarni prikaz sa sličicama naslovnica) */}
+                {booksViewMode === "table" && (
+                  <div className="overflow-x-auto rounded-xl border border-border">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-border bg-muted/50 text-left">
+                          {canEdit && (
+                            <th className="px-3 py-3 w-9">
+                              <input
+                                type="checkbox"
+                                checked={pagedBooks.length > 0 && pagedBooks.every(b => selectedBookIds.includes(b.id))}
+                                onChange={e => {
+                                  const pageIds = pagedBooks.map(b => b.id)
+                                  if (e.target.checked) {
+                                    setSelectedBookIds(prev => Array.from(new Set([...prev, ...pageIds])).slice(0, 15))
+                                  } else {
+                                    setSelectedBookIds(prev => prev.filter(id => !pageIds.includes(id)))
+                                  }
+                                }}
+                                title="Odaberi stranicu za skupnu AI dopunu"
+                                className="h-4 w-4 accent-[#1B2B36]"
+                              />
+                            </th>
+                          )}
+                          <th className="px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground w-12">Br.</th>
+                          <th className="px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Naslov</th>
+                          <th className="hidden px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground md:table-cell">Autor(i)</th>
+                          <th className="hidden px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground lg:table-cell">Izdavač</th>
+                          <th className="px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground w-40 text-center">Status / Prava</th>
+                          <th className="px-4 py-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground w-24">Posudba</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {pagedBooks.length === 0 ? (
+                          <tr><td colSpan={canEdit ? 7 : 6} className="py-16 text-center text-muted-foreground">
+                            <BookOpen className="mx-auto mb-2 h-8 w-8 opacity-30" />
+                            <p>Nema rezultata</p>
+                          </td></tr>
+                        ) : pagedBooks.map(book => (
+                          <tr
+                            key={book.id}
+                            onClick={() => setSelectedBook(book)}
+                            className={`cursor-pointer transition-colors ${
+                              book.missing_from_collection === 1
+                                ? "bg-red-50/40 hover:bg-red-50/70"
+                                : "hover:bg-secondary/30"
+                            }`}
+                          >
+                            {canEdit && (
+                              <td className="px-3 py-3" onClick={e => e.stopPropagation()}>
+                                <input
+                                  type="checkbox"
+                                  checked={selectedBookIds.includes(book.id)}
+                                  onChange={() => toggleBookSelection(book.id)}
+                                  className="h-4 w-4 accent-[#1B2B36]"
+                                />
+                              </td>
+                            )}
+                            <td className="px-4 py-3 text-xs font-mono text-muted-foreground">{book.broj ?? "—"}</td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center justify-between gap-2.5">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  {book.cover_url ? (
+                                    <img
+                                      src={book.cover_url}
+                                      alt={book.naslov}
+                                      referrerPolicy="no-referrer"
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        setCoverLightbox({ url: book.cover_url!, name: book.naslov })
+                                      }}
+                                      className="h-16 w-11 rounded border border-border object-cover shrink-0 bg-white shadow-2xs hover:ring-2 hover:ring-[#CEA369]"
+                                      title="Klikni za povećanje naslovnice"
+                                    />
+                                  ) : (
+                                    <div className="h-16 w-11 rounded border border-[#CEA369]/40 bg-[#1B2B36] text-[#CEA369] flex items-center justify-center shrink-0">
+                                      <BookOpen className="h-4 w-4" />
+                                    </div>
+                                  )}
+                                  <div className="min-w-0">
+                                    <p className="font-medium text-foreground line-clamp-1 flex items-center gap-1.5">
+                                      <span className="truncate">{book.naslov}</span>
+                                      {Array.isArray(book.ai_enriched_fields) && book.ai_enriched_fields.length > 0 && (
+                                        <span
+                                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.2 text-[9px] font-bold text-amber-900"
+                                          title={`Sadrži podatke koje je dopunio AI (${book.ai_enriched_fields.length})`}
+                                        >
+                                          AI
+                                        </span>
+                                      )}
+                                      {book.source_url?.trim() && (
+                                        <span title={`Web izvor: ${book.source_url}`} className="text-blue-600 shrink-0">
+                                          <Globe className="h-3 w-3" />
+                                        </span>
+                                      )}
+                                    </p>
+                                    {book.isbn && <p className="text-xs text-muted-foreground/70">ISBN: {book.isbn}</p>}
+                                    {book.missing_from_collection === 1 && book.missing_location_note?.trim() && (
+                                      <p className="text-[11px] text-red-800/90 mt-0.5 line-clamp-1">
+                                        Gdje je: {book.missing_location_note}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {(book.attachments || []).length > 0 && (
+                                  <div className="flex items-center gap-2 pr-2 shrink-0">
+                                    {(book.attachments || []).filter(a => a.fileType === 'image').length > 0 && (
+                                      <span className="flex items-center gap-1 text-[9px] font-bold text-blue-600 bg-blue-50 border border-blue-100 px-1 rounded" title="Slike">
+                                        <Image className="h-2.5 w-2.5" /> {(book.attachments || []).filter(a => a.fileType === 'image').length}
+                                      </span>
+                                    )}
+                                    {(book.attachments || []).filter(a => a.fileType !== 'image').length > 0 && (
+                                      <span className="flex items-center gap-1 text-[9px] font-bold text-amber-600 bg-amber-50 border border-amber-100 px-1 rounded" title="Dokumenti">
+                                        <Paperclip className="h-2.5 w-2.5" /> {(book.attachments || []).filter(a => a.fileType !== 'image').length}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td className="hidden px-4 py-3 text-muted-foreground md:table-cell">{book.autor ?? "—"}</td>
+                            <td className="hidden px-4 py-3 text-muted-foreground lg:table-cell">{book.izdavac ?? "—"}</td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center justify-center gap-2">
+                                <div title={book.rights_contacted === 1 ? `Kontaktiran: ${book.rights_contact_date || '?'}` : "Nije kontaktiran"}
+                                  className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.rights_contacted === 1 ? "border-blue-200 bg-blue-50 text-blue-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
+                                  <Mail className="h-3.5 w-3.5" />
+                                </div>
+                                <div title={book.rights_responded === 1 ? `Odgovoreno: ${book.rights_response_date || '?'}` : "Nema odgovora"}
+                                  className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.rights_responded === 1 ? "border-purple-200 bg-purple-50 text-purple-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                </div>
+                                <div title={book.rights_consent === 1 ? "Dopuštena posudba" : "Nema dozvole"}
+                                  className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.rights_consent === 1 ? "border-green-200 bg-green-50 text-green-600" : "border-red-50 bg-red-50/50 text-red-200"}`}>
+                                  {book.rights_consent === 1 ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />}
+                                </div>
+                                <div title={book.is_scanned === 1 ? "Skenirano" : "Nije skenirano"}
+                                  className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.is_scanned === 1 ? "border-orange-200 bg-orange-50 text-orange-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
+                                  <ScanLine className="h-3.5 w-3.5" />
+                                </div>
+                                <div title={book.is_digitized === 1 ? "Digitalizirano" : "Nije digitalizirano"}
+                                  className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${book.is_digitized === 1 ? "border-teal-200 bg-teal-50 text-teal-600" : "border-slate-100 bg-slate-50 text-slate-300"}`}>
+                                  <HardDrive className="h-3.5 w-3.5" />
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              {book.loan_member_name ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700">
+                                  <ArrowLeftRight className="h-2.5 w-2.5" /> {book.loan_member_name.split(" ")[0]}
+                                </span>
+                              ) : book.missing_from_collection === 1 ? (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-800 whitespace-nowrap"
+                                  title={book.missing_location_note || "Knjige više nema u fondu Društva"}
+                                >
+                                  <AlertTriangle className="h-2.5 w-2.5" /> Nije u fondu
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-green-600">Dostupno</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
 
                 {/* Pagination books */}
                 {totalBookPages > 1 && (
@@ -2353,6 +2714,20 @@ export function LibraryContent() {
       </div>
 
       {/* Dialogs */}
+      {coverLightbox && (
+        <Lightbox
+          url={coverLightbox.url}
+          name={coverLightbox.name}
+          onClose={() => setCoverLightbox(null)}
+        />
+      )}
+      {showBatchEnrich && (
+        <BatchLibraryEnrichDialog
+          books={batchTargetBooks}
+          onClose={() => setShowBatchEnrich(false)}
+          onCompleted={() => setSelectedBookIds([])}
+        />
+      )}
       {liveBook && <BookDetailDialog book={liveBook} onClose={() => setSelectedBook(null)} />}
       {liveJournal && <JournalDetailDialog journal={liveJournal} onClose={() => setSelectedJournal(null)} />}
       {showAddBook && <AddBookDialog onClose={() => setShowAddBook(false)} />}

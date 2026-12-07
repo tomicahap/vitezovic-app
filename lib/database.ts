@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 38
+const DB_SCHEMA_VERSION = 39
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -975,6 +975,7 @@ db.exec(`
       ai_enriched_fields TEXT,
       ai_enriched_at TEXT,
       ai_enriched_source TEXT,
+      source_url TEXT,
       attachments TEXT, -- JSON
       loan_member_id INTEGER,
       loan_member_name TEXT,
@@ -1008,6 +1009,7 @@ db.exec(`
       ai_enriched_fields TEXT,
       ai_enriched_at TEXT,
       ai_enriched_source TEXT,
+      source_url TEXT,
       attachments TEXT, -- JSON
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -1652,6 +1654,7 @@ try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_at TEXT') } catc
 try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_source TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN missing_from_collection INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN missing_location_note TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN source_url TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE projects ADD COLUMN contributors TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE projects ADD COLUMN contributor_template_id TEXT') } catch (e) {}
 try { db.exec("ALTER TABLE board_announcements ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'") } catch (e) {}
@@ -2477,6 +2480,7 @@ export class DatabaseService {
         'ALTER TABLE library_books ADD COLUMN ai_enriched_source TEXT',
         'ALTER TABLE library_books ADD COLUMN missing_from_collection INTEGER DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN missing_location_note TEXT',
+        'ALTER TABLE library_books ADD COLUMN source_url TEXT',
         'ALTER TABLE projects ADD COLUMN contributors TEXT',
         'ALTER TABLE projects ADD COLUMN contributor_template_id TEXT',
         'ALTER TABLE research_inquiries ADD COLUMN project_id TEXT',
