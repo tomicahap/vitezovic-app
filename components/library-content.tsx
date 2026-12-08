@@ -111,6 +111,21 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
     matchConfidence: string
     sourceSummary: string
     sourceUrl: string
+    matchReasoning: string
+    matchedCriteria: Array<{
+      field: string
+      label: string
+      catalogValue: string
+      onlineValue: string
+      matchType: "exact" | "partial" | "source_url"
+    }>
+    discrepancies: Array<{
+      field: string
+      label: string
+      catalogValue: string
+      onlineValue: string
+      note?: string
+    }>
     proposals: Array<{
       field: string
       label: string
@@ -181,6 +196,9 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
         matchConfidence: data.matchConfidence || "none",
         sourceSummary: data.sourceSummary || "",
         sourceUrl: data.sourceUrl || "",
+        matchReasoning: String(data.matchReasoning || ""),
+        matchedCriteria: Array.isArray(data.matchedCriteria) ? data.matchedCriteria : [],
+        discrepancies: Array.isArray(data.discrepancies) ? data.discrepancies : [],
         proposals: Array.isArray(data.proposals) ? data.proposals : [],
         coverProposal: data.coverProposal || null,
         coverCandidates: Array.isArray(data.coverCandidates) ? data.coverCandidates : [],
@@ -704,6 +722,79 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                     <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setOnlineEnrichResult(null)}>
                       Zatvori prijedlog
                     </Button>
+                  </div>
+
+                  {/* Objašnjenje podudaranja i usporedba kriterija */}
+                  <div className="rounded-lg border border-emerald-200/80 bg-white/95 p-3 space-y-2.5 text-xs">
+                    <div className="space-y-1">
+                      <p className="font-bold text-[#1B2B36] flex items-center gap-1.5">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                        Po čemu je AI zaključio da je to ova knjiga
+                      </p>
+                      <p className="text-[11px] leading-relaxed text-slate-700">
+                        {onlineEnrichResult.matchReasoning || "Podaci su uspoređeni s pronađenim bibliografskim izvorima."}
+                      </p>
+                    </div>
+
+                    {onlineEnrichResult.matchedCriteria.length > 0 && (
+                      <div className="space-y-1.5 border-t border-slate-100 pt-2">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Podudarajući podaci ({onlineEnrichResult.matchedCriteria.length})
+                        </p>
+                        <div className="space-y-1">
+                          {onlineEnrichResult.matchedCriteria.map((mc, idx) => (
+                            <div
+                              key={`${mc.field}-${idx}`}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 rounded-md border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 text-[11px]"
+                            >
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`rounded-full px-1.5 py-0.2 text-[9px] font-bold border ${
+                                    mc.matchType === "exact"
+                                      ? "bg-emerald-100 text-emerald-800 border-emerald-200"
+                                      : mc.matchType === "source_url"
+                                      ? "bg-amber-100 text-amber-900 border-amber-300"
+                                      : "bg-blue-100 text-blue-800 border-blue-200"
+                                  }`}
+                                >
+                                  {mc.matchType === "exact"
+                                    ? "Točno podudaranje"
+                                    : mc.matchType === "source_url"
+                                    ? "Zadani URL"
+                                    : "Djelomično"}
+                                </span>
+                                <span className="font-semibold text-[#1B2B36]">{mc.label}:</span>
+                              </div>
+                              <div className="min-w-0 flex-1 sm:text-right text-slate-700 break-words">
+                                <span>Katalog: „{mc.catalogValue}”</span>
+                                <span className="mx-1.5 text-muted-foreground">↔</span>
+                                <span className="font-medium text-emerald-900">Online: „{mc.onlineValue}”</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {onlineEnrichResult.discrepancies.length > 0 && (
+                      <div className="space-y-1.5 rounded-md border border-amber-300 bg-amber-50/70 p-2.5">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1">
+                          <AlertTriangle className="h-3 w-3 text-[#D97706]" />
+                          Uočene razlike (provjerite radi li se o istom izdanju)
+                        </p>
+                        <div className="space-y-1">
+                          {onlineEnrichResult.discrepancies.map((d, idx) => (
+                            <div key={`${d.field}-${idx}`} className="text-[11px] text-amber-950">
+                              <span className="font-semibold">{d.label}: </span>
+                              <span>Katalog „{d.catalogValue}”</span>
+                              <span className="mx-1">≠</span>
+                              <span>Online „{d.onlineValue}”</span>
+                              {d.note && <span className="text-amber-800"> ({d.note})</span>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {onlineEnrichResult.coverProposal && (() => {

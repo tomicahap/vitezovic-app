@@ -48,6 +48,22 @@ interface BatchBookItem {
   customSourceUrl: string
 }
 
+interface MatchCriterion {
+  field: string
+  label: string
+  catalogValue: string
+  onlineValue: string
+  matchType: "exact" | "partial" | "source_url"
+}
+
+interface MatchDiscrepancy {
+  field: string
+  label: string
+  catalogValue: string
+  onlineValue: string
+  note?: string
+}
+
 interface BatchBookReview {
   book: Book
   customTitle: string
@@ -58,6 +74,9 @@ interface BatchBookReview {
   matchConfidence: string
   sourceSummary: string
   resultSourceUrl: string
+  matchReasoning: string
+  matchedCriteria: MatchCriterion[]
+  discrepancies: MatchDiscrepancy[]
   proposals: EnrichProposalField[]
   coverProposal: {
     proposedUrl: string
@@ -178,6 +197,9 @@ export function BatchLibraryEnrichDialog({
             matchConfidence: "none",
             sourceSummary: "",
             resultSourceUrl: item.customSourceUrl.trim(),
+            matchReasoning: "",
+            matchedCriteria: [],
+            discrepancies: [],
             proposals: [],
             coverProposal: null,
             coverCandidates: [],
@@ -200,6 +222,9 @@ export function BatchLibraryEnrichDialog({
             matchConfidence: "none",
             sourceSummary: "",
             resultSourceUrl: item.customSourceUrl.trim(),
+            matchReasoning: "",
+            matchedCriteria: [],
+            discrepancies: [],
             proposals: [],
             coverProposal: null,
             coverCandidates: [],
@@ -247,6 +272,9 @@ export function BatchLibraryEnrichDialog({
           matchConfidence: String(data.matchConfidence || "none"),
           sourceSummary: String(data.sourceSummary || ""),
           resultSourceUrl: String(data.sourceUrl || item.customSourceUrl.trim() || ""),
+          matchReasoning: String(data.matchReasoning || ""),
+          matchedCriteria: Array.isArray(data.matchedCriteria) ? data.matchedCriteria : [],
+          discrepancies: Array.isArray(data.discrepancies) ? data.discrepancies : [],
           proposals,
           coverProposal: coverProp,
           coverCandidates: coverCands,
@@ -268,6 +296,9 @@ export function BatchLibraryEnrichDialog({
           matchConfidence: "none",
           sourceSummary: "",
           resultSourceUrl: item.customSourceUrl.trim(),
+          matchReasoning: "",
+          matchedCriteria: [],
+          discrepancies: [],
           proposals: [],
           coverProposal: null,
           coverCandidates: [],
@@ -718,6 +749,53 @@ export function BatchLibraryEnrichDialog({
                         </a>
                       )}
                     </div>
+
+                    {(rev.matchReasoning || rev.matchedCriteria.length > 0 || rev.discrepancies.length > 0) && (
+                      <div className="rounded-lg border border-emerald-200/80 bg-white/95 p-2.5 space-y-1.5 text-[11px]">
+                        <p className="font-bold text-[#1B2B36] flex items-center gap-1.5">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                          Po čemu je AI prepoznao ovu knjigu
+                        </p>
+                        {rev.matchReasoning && (
+                          <p className="text-slate-700 leading-relaxed">{rev.matchReasoning}</p>
+                        )}
+                        {rev.matchedCriteria.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {rev.matchedCriteria.map((mc, idx) => (
+                              <span
+                                key={`${mc.field}-${idx}`}
+                                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] ${
+                                  mc.matchType === "exact"
+                                    ? "bg-emerald-50 text-emerald-900 border-emerald-200"
+                                    : mc.matchType === "source_url"
+                                    ? "bg-amber-50 text-amber-900 border-amber-300"
+                                    : "bg-blue-50 text-blue-900 border-blue-200"
+                                }`}
+                                title={`Katalog: ${mc.catalogValue} | Online: ${mc.onlineValue}`}
+                              >
+                                <strong className="font-semibold">
+                                  {mc.matchType === "exact"
+                                    ? "Točno"
+                                    : mc.matchType === "source_url"
+                                    ? "URL"
+                                    : "Djelomično"}
+                                  :
+                                </strong>{" "}
+                                {mc.label} ({mc.catalogValue} ↔ {mc.onlineValue})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {rev.discrepancies.length > 0 && (
+                          <div className="rounded border border-amber-300 bg-amber-50/70 px-2 py-1 text-[10px] text-amber-950">
+                            <span className="font-bold">Razlike: </span>
+                            {rev.discrepancies
+                              .map((d) => `${d.label}: „${d.catalogValue}” ≠ „${d.onlineValue}”`)
+                              .join(" · ")}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {rev.coverProposal && activeCover && (() => {
                       const activePreviewSrc = activeCover.previewDataUrl || activeCover.url

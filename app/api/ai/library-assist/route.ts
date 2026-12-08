@@ -25,6 +25,52 @@ const BOOK_FIELD_LABELS: Record<string, string> = {
   napomena: "Napomena / Sažetak",
 };
 
+interface MatchCriterion {
+  field: string;
+  label: string;
+  catalogValue: string;
+  onlineValue: string;
+  matchType: "exact" | "partial" | "source_url";
+}
+
+interface MatchDiscrepancy {
+  field: string;
+  label: string;
+  catalogValue: string;
+  onlineValue: string;
+  note?: string;
+}
+
+function normalizeCompareText(val: string): string {
+  return String(val || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeIsbnCompare(val: string): string {
+  return String(val || "")
+    .replace(/[^0-9Xx]/g, "")
+    .toUpperCase();
+}
+
+function isPartialTextMatch(aNorm: string, bNorm: string): boolean {
+  if (!aNorm || !bNorm) return false;
+  if (aNorm.includes(bNorm) || bNorm.includes(aNorm)) return true;
+  const wordsA = aNorm.split(" ").filter((w) => w.length > 2);
+  const wordsB = new Set(bNorm.split(" ").filter((w) => w.length > 2));
+  if (wordsA.length === 0 || wordsB.size === 0) return false;
+  let shared = 0;
+  for (const w of wordsA) {
+    if (wordsB.has(w)) shared++;
+  }
+  const minLen = Math.min(wordsA.length, wordsB.size);
+  return shared > 0 && shared / minLen >= 0.5;
+}
+
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
@@ -922,6 +968,7 @@ PRAVILA:
 4. Za "napomena" napiši kratak objektivan opis sadržaja (1-3 rečenice na hrvatskom) samo ako postoji u opisu ili je jasno vidljiv iz bibliografskog zapisa; ako knjiga već ima dobru napomenu ili nema podataka, ostavi "".
 5. Za "sourceUrl" navedi URL web stranice knjige (prednost ima zadani web izvor korisnika ako je uspješno učitan, inače knjižara, nakladnik, katalog NSK/KGZ ili Google Books).
 6. Za "cover_url" predloži najbolju pronađenu URL adresu slike korica (https://...) ako postoji.
+7. OBAVEZNO u "matchReasoning" jasno na hrvatskom napiši po kojim konkretnim podacima si zaključio da je to ista knjiga (ili zašto podudaranje nije pouzdano), u "matchedCriteria" navedi sva polja koja se podudaraju (katalog vs. online izvor), a u "discrepancies" navedi eventualne razlike (npr. druga godina izdanja, drugi izdavač ili razlika u naslovu/autoru).
 
 Vrati ISKLJUČIVO valjani JSON:
 {
@@ -929,6 +976,25 @@ Vrati ISKLJUČIVO valjani JSON:
   "matchConfidence": "high" | "medium" | "low" | "none",
   "sourceSummary": "Kratko objašnjenje izvora (npr. Zadana web stranica / Google Books / Web katalog — podudaranje po naslovu i autoru)",
   "sourceUrl": "URL izvora ili prazan string",
+  "matchReasoning": "Jasno objašnjenje na hrvatskom po kojim podacima je zaključeno da je riječ o ovoj knjizi",
+  "matchedCriteria": [
+    {
+      "field": "naslov | autor | isbn | izdavac | godina | mjesto | stranice | source_url",
+      "label": "Hrvatski naziv polja (npr. Naslov, Autor(i), Godina)",
+      "catalogValue": "Vrijednost u našem katalogu",
+      "onlineValue": "Vrijednost pronađena online",
+      "matchType": "exact" | "partial" | "source_url"
+    }
+  ],
+  "discrepancies": [
+    {
+      "field": "naziv_polja",
+      "label": "Hrvatski naziv polja",
+      "catalogValue": "Vrijednost u našem katalogu",
+      "onlineValue": "Vrijednost pronađena online",
+      "note": "Kratko objašnjenje razlike (npr. novije izdanje ili drukčiji zapis)"
+    }
+  ],
   "suggested": {
     "naslov": "",
     "podnaslov": "",
@@ -950,6 +1016,9 @@ Vrati ISKLJUČIVO valjani JSON:
         matchConfidence?: "high" | "medium" | "low" | "none";
         sourceSummary?: string;
         sourceUrl?: string;
+        matchReasoning?: string;
+        matchedCriteria?: Array<Partial<MatchCriterion>>;
+        discrepancies?: Array<Partial<MatchDiscrepancy>>;
         suggested?: Record<string, any>;
       }>({
         operation: "library_enrich_online",
@@ -969,6 +1038,135 @@ Vrati ISKLJUČIVO valjani JSON:
 
       const found = Boolean(gemini.data?.found && gemini.data?.matchConfidence !== "none");
       const suggested = gemini.data?.suggested || {};
+
+      // Deterministička i AI provjera podudaranja te razlika (uvijek vidljivo korisniku)
+      const matchedCriteria: MatchCriterion[] = [];
+      const discrepancies: MatchDiscrepancy[] = [];
+      const seenMatchedFields = new Set<string>();
+      const seenDiscrepancyFields = new Set<string>();
+
+      const pushCriterion = (item: MatchCriterion) => {
+        if (!item.catalogValue || !item.onlineValue) return;
+        const key = item.field.toLowerCase();
+        if (seenMatchedFields.has(key)) return;
+        seenMatchedFields.add(key);
+        matchedCriteria.push(item);
+      };
+
+      const pushDiscrepancy = (item: MatchDiscrepancy) => {
+        if (!item.catalogValue || !item.onlineValue) return;
+        const key = item.field.toLowerCase();
+        if (seenDiscrepancyFields.has(key)) return;
+        seenDiscrepancyFields.add(key);
+        discrepancies.push(item);
+      };
+
+      if (hasCustomPageContent && customPageData) {
+        pushCriterion({
+          field: "source_url",
+          label: "Zadana web stranica",
+          catalogValue: customSourceUrl,
+          onlineValue: customPageData.pageTitle || customPageData.finalUrl,
+          matchType: "source_url",
+        });
+      }
+
+      if (Array.isArray(gemini.data?.matchedCriteria)) {
+        for (const mc of gemini.data.matchedCriteria) {
+          const field = String(mc?.field || "").trim() || "info";
+          const label = String(mc?.label || BOOK_FIELD_LABELS[field] || field).trim();
+          const catalogValue = String(mc?.catalogValue || "").trim();
+          const onlineValue = String(mc?.onlineValue || "").trim();
+          const matchType =
+            mc?.matchType === "exact" || mc?.matchType === "partial" || mc?.matchType === "source_url"
+              ? mc.matchType
+              : "partial";
+          pushCriterion({ field, label, catalogValue, onlineValue, matchType });
+        }
+      }
+
+      if (Array.isArray(gemini.data?.discrepancies)) {
+        for (const disc of gemini.data.discrepancies) {
+          const field = String(disc?.field || "").trim() || "info";
+          const label = String(disc?.label || BOOK_FIELD_LABELS[field] || field).trim();
+          const catalogValue = String(disc?.catalogValue || "").trim();
+          const onlineValue = String(disc?.onlineValue || "").trim();
+          const note = disc?.note ? String(disc.note).trim() : undefined;
+          pushDiscrepancy({ field, label, catalogValue, onlineValue, ...(note ? { note } : {}) });
+        }
+      }
+
+      // Poslužiteljska provjera postojećih polja u katalogu naspram predloženih/pronađenih vrijednosti
+      const fallbackOnlineMap: Record<string, string> = {};
+      if (candidates.length > 0) {
+        const primaryCand = candidates[0];
+        if (primaryCand.title) fallbackOnlineMap.naslov = primaryCand.title;
+        if (primaryCand.subtitle) fallbackOnlineMap.podnaslov = primaryCand.subtitle;
+        if (primaryCand.authors) fallbackOnlineMap.autor = primaryCand.authors;
+        if (primaryCand.publisher) fallbackOnlineMap.izdavac = primaryCand.publisher;
+        if (primaryCand.place) fallbackOnlineMap.mjesto = primaryCand.place;
+        if (primaryCand.year) fallbackOnlineMap.godina = primaryCand.year;
+        if (primaryCand.isbn) fallbackOnlineMap.isbn = primaryCand.isbn;
+        if (primaryCand.pages) fallbackOnlineMap.stranice = primaryCand.pages;
+      }
+
+      for (const [field, label] of Object.entries(BOOK_FIELD_LABELS)) {
+        if (field === "napomena") continue;
+        const curVal = b?.[field] !== undefined && b?.[field] !== null ? String(b[field]).trim() : "";
+        if (!curVal) continue;
+
+        const suggestedVal = String(suggested[field] ?? "").trim();
+        const onlineVal = suggestedVal || (found ? String(fallbackOnlineMap[field] || "").trim() : "");
+        if (!onlineVal) continue;
+
+        if (field === "isbn") {
+          const aIsbn = normalizeIsbnCompare(curVal);
+          const bIsbn = normalizeIsbnCompare(onlineVal);
+          if (aIsbn && bIsbn && aIsbn === bIsbn) {
+            pushCriterion({ field, label, catalogValue: curVal, onlineValue: onlineVal, matchType: "exact" });
+          } else if (aIsbn && bIsbn && aIsbn !== bIsbn) {
+            pushDiscrepancy({
+              field,
+              label,
+              catalogValue: curVal,
+              onlineValue: onlineVal,
+              note: "ISBN brojevi se razlikuju (moguće drugo izdanje).",
+            });
+          }
+          continue;
+        }
+
+        const aNorm = normalizeCompareText(curVal);
+        const bNorm = normalizeCompareText(onlineVal);
+        if (!aNorm || !bNorm) continue;
+
+        if (aNorm === bNorm) {
+          pushCriterion({ field, label, catalogValue: curVal, onlineValue: onlineVal, matchType: "exact" });
+        } else if (isPartialTextMatch(aNorm, bNorm)) {
+          pushCriterion({ field, label, catalogValue: curVal, onlineValue: onlineVal, matchType: "partial" });
+        } else if (suggestedVal) {
+          pushDiscrepancy({
+            field,
+            label,
+            catalogValue: curVal,
+            onlineValue: onlineVal,
+            note: "Online izvor navodi drukčiji podatak nego u našem katalogu.",
+          });
+        }
+      }
+
+      let matchReasoning = String(gemini.data?.matchReasoning || "").trim();
+      if (!matchReasoning) {
+        if (found && matchedCriteria.length > 0) {
+          const labels = matchedCriteria.map((m) => m.label).join(", ");
+          matchReasoning = `AI je zaključio da se radi o istoj knjizi na temelju podudaranja u sljedećim podacima: ${labels}.`;
+        } else if (found) {
+          matchReasoning = "AI je pronašao podudaranje u pretraženim online izvorima.";
+        } else {
+          matchReasoning =
+            "Pronađeni izvori ne sadrže dovoljno podudarajućih podataka s knjigom u katalogu da bi se moglo pouzdano potvrditi da se radi o istom izdanju.";
+        }
+      }
 
       const proposals: Array<{
         field: string;
@@ -1129,6 +1327,9 @@ Vrati ISKLJUČIVO valjani JSON:
         found,
         matchConfidence: gemini.data?.matchConfidence || (found ? "medium" : "none"),
         sourceSummary: finalSummary,
+        matchReasoning,
+        matchedCriteria,
+        discrepancies,
         sourceUrl: String(
           (hasCustomPageContent && customPageData?.finalUrl) ||
             gemini.data?.sourceUrl ||

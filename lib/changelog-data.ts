@@ -25,6 +25,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "poboljsanje",
         text: "Popup povećanje AI predloženih naslovnica bez napuštanja aplikacije (components/library-cover-lightbox.tsx, components/library-content.tsx, components/library-batch-enrich-dialog.tsx): klikom na predloženu sliku naslovnice, na gumb „Povećaj sliku” ili na ikonu povećala kod dodatnih kandidata (u pojedinačnoj i skupnoj AI provjeri) otvara se veliki pregledni popup prozor (z-[70]) s dodatnim zumiranjem, nazivom knjige, izvorom slike i zatvaranjem tipkom Escape."
+      },
+      {
+        type: "poboljsanje",
+        text: "Transparentno objašnjenje i prikaz podudarajućih podataka pri AI usporedbi knjiga (app/api/ai/library-assist/route.ts, components/library-content.tsx, components/library-batch-enrich-dialog.tsx): pri svakoj pojedinačnoj ili skupnoj online provjeri AI prikazuje obrazloženje („Po čemu je AI zaključio da je to ova knjiga”), tablicu/oznake svih podudarajućih polja (Točno podudaranje / Djelomično / Zadani URL uz usporedbu Katalog ↔ Online) te upozorenje za sve uočene razlike kako bi korisnik odmah vidio na čemu se temelji podudaranje."
       }
     ]
   },
