@@ -41,6 +41,7 @@ import { Linkify } from "./linkify"
 import { ExternalLibrariesContent } from "./external-libraries-content"
 import { LibraryContactLogsDialog } from "./library-contact-logs-dialog"
 import { BatchLibraryEnrichDialog } from "./library-batch-enrich-dialog"
+import { CoverLightbox } from "./library-cover-lightbox"
 import { ExternalLibrary } from "@/types/external-library"
 import { UnsavedChangesGuard } from "@/components/unsaved-changes-guard"
 import {
@@ -63,18 +64,6 @@ function formatBytes(bytes?: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function Lightbox({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
-  const [zoom, setZoom] = useState(false)
-  return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4" onClick={onClose}>
-      <button className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white hover:bg-white/20" onClick={onClose}><X className="h-5 w-5" /></button>
-      <img src={url} alt={name} referrerPolicy="no-referrer" onClick={e => { e.stopPropagation(); setZoom(!zoom) }}
-        className={`max-h-[85vh] max-w-[90vw] rounded-lg object-contain shadow-2xl transition-all ${zoom ? "scale-110 cursor-zoom-out" : "cursor-zoom-in"}`} />
-      <div className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-black/50 px-4 py-1.5 text-xs text-white backdrop-blur">{name}</div>
-    </div>
-  )
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -109,7 +98,10 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
   const [loanSearch, setLoanSearch] = useState("")
   const [tab, setTab] = useState<"info" | "loan" | "rights" | "attachments">("info")
   const [uploading, setUploading] = useState(false)
-  const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null)
+  const [lightbox, setLightbox] = useState<{ url: string; name: string; subtitle?: string } | null>(null)
+  const [editingHeaderTitle, setEditingHeaderTitle] = useState(false)
+  const [headerTitleDraft, setHeaderTitleDraft] = useState(initial.naslov)
+  const [savingHeaderTitle, setSavingHeaderTitle] = useState(false)
   const [aiLetter, setAiLetter] = useState<{ subject: string; body: string; usedFallback?: boolean } | null>(null)
   const [generatingLetter, setGeneratingLetter] = useState(false)
   const [enrichingOnline, setEnrichingOnline] = useState(false)
@@ -326,10 +318,46 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
   function patch(u: Partial<Book>) { setBook(prev => ({ ...prev, ...u })); setIsDirty(true) }
 
   async function handleSave() {
+    if (!book.naslov?.trim()) {
+      toast.error("Naslov knjige ne može biti prazan.")
+      return
+    }
     setIsSaving(true)
-    await updateBook(book.id, book)
+    const ok = await updateBook(book.id, book)
     setIsSaving(false)
-    setIsDirty(false)
+    if (ok) {
+      setIsDirty(false)
+      toast.success("Promjene na knjizi su spremljene.")
+    } else {
+      toast.error("Spremanje promjena nije uspjelo.")
+    }
+  }
+
+  async function handleSaveHeaderTitle() {
+    const trimmed = headerTitleDraft.trim()
+    if (!trimmed) {
+      toast.error("Naslov knjige ne može biti prazan.")
+      return
+    }
+    if (trimmed === book.naslov) {
+      setEditingHeaderTitle(false)
+      return
+    }
+    setSavingHeaderTitle(true)
+    const nextAiFields = aiFieldsList.filter((f) => f !== "naslov")
+    const payload: Partial<Book> = {
+      naslov: trimmed,
+      ...(nextAiFields.length !== aiFieldsList.length ? { ai_enriched_fields: nextAiFields } : {}),
+    }
+    const ok = await updateBook(book.id, payload)
+    setSavingHeaderTitle(false)
+    if (ok) {
+      setBook((prev) => ({ ...prev, ...payload }))
+      setEditingHeaderTitle(false)
+      toast.success("Naslov knjige je ažuriran.")
+    } else {
+      toast.error("Spremanje naslova nije uspjelo.")
+    }
   }
 
   async function handleSafeClose() {
@@ -381,7 +409,14 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
 
   return (
     <>
-      {lightbox && <Lightbox url={lightbox.url} name={lightbox.name} onClose={() => setLightbox(null)} />}
+      {lightbox && (
+        <CoverLightbox
+          url={lightbox.url}
+          name={lightbox.name}
+          subtitle={lightbox.subtitle}
+          onClose={() => setLightbox(null)}
+        />
+      )}
       <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={handleSafeClose} />
       <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col bg-background shadow-2xl">
         {/* Header */}
@@ -452,7 +487,78 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                 </span>
               )}
             </div>
-            <h2 className="font-serif text-lg sm:text-xl font-bold leading-tight">{book.naslov}</h2>
+            {editingHeaderTitle && canEdit ? (
+              <div className="space-y-1.5 mt-0.5">
+                <input
+                  autoFocus
+                  value={headerTitleDraft}
+                  onChange={(e) => setHeaderTitleDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault()
+                      handleSaveHeaderTitle()
+                    } else if (e.key === "Escape") {
+                      setEditingHeaderTitle(false)
+                      setHeaderTitleDraft(book.naslov)
+                    }
+                  }}
+                  placeholder="Unesite ispravan naslov knjige..."
+                  className="w-full rounded-lg border-2 border-[#CEA369] bg-white px-2.5 py-1.5 font-serif text-base font-bold text-[#1B2B36] focus:outline-none"
+                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={savingHeaderTitle || !headerTitleDraft.trim()}
+                    onClick={handleSaveHeaderTitle}
+                    className="h-7 gap-1 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] px-3 text-xs hover:bg-[#1B2B36]/90"
+                  >
+                    {savingHeaderTitle ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+                    Spremi naslov
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={savingHeaderTitle}
+                    onClick={() => {
+                      setEditingHeaderTitle(false)
+                      setHeaderTitleDraft(book.naslov)
+                    }}
+                    className="h-7 rounded-full px-3 text-xs"
+                  >
+                    Odustani
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-start gap-2">
+                <h2
+                  onDoubleClick={() => {
+                    if (!canEdit) return
+                    setHeaderTitleDraft(book.naslov)
+                    setEditingHeaderTitle(true)
+                  }}
+                  title={canEdit ? "Kliknite olovku ili dvokliknite za brzi ispravak naslova" : undefined}
+                  className="font-serif text-lg sm:text-xl font-bold leading-tight"
+                >
+                  {book.naslov}
+                </h2>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderTitleDraft(book.naslov)
+                      setEditingHeaderTitle(true)
+                    }}
+                    title="Ispravi naslov knjige"
+                    className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-white text-muted-foreground hover:border-[#CEA369] hover:text-[#1B2B36] transition-colors"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
             {book.autor && <p className="mt-0.5 text-sm text-muted-foreground">{book.autor}</p>}
           </div>
           <button
@@ -617,24 +723,44 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
 
                     return (
                       <div className="rounded-lg border border-amber-200 bg-white p-2.5 space-y-2">
-                        <label className="flex items-start gap-3 cursor-pointer">
+                        <div className="flex items-start gap-3">
                           <input
                             type="checkbox"
                             checked={acceptCoverProposal}
                             onChange={(e) => setAcceptCoverProposal(e.target.checked)}
-                            className="mt-1 h-4 w-4 accent-emerald-700 shrink-0"
+                            aria-label="Preuzmi i spremi predloženu naslovnicu"
+                            className="mt-1 h-4 w-4 accent-emerald-700 shrink-0 cursor-pointer"
                           />
-                          <img
-                            src={activePreviewSrc}
-                            alt="Predložena naslovnica"
-                            referrerPolicy="no-referrer"
-                            className="h-28 w-20 rounded-md border object-cover shrink-0 bg-slate-100 shadow-xs"
-                          />
-                          <div className="min-w-0 text-xs space-y-0.5 flex-1">
-                            <p className="font-semibold text-[#1B2B36]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setLightbox({
+                                url: activePreviewSrc,
+                                name: book.naslov,
+                                subtitle: activeCover.source || "AI prijedlog naslovnice",
+                              })
+                            }
+                            title="Povećaj predloženu naslovnicu u popup prozoru"
+                            className="group relative h-28 w-20 rounded-md border border-border overflow-hidden shrink-0 bg-slate-100 shadow-xs hover:ring-2 hover:ring-[#CEA369] transition-all cursor-zoom-in"
+                          >
+                            <img
+                              src={activePreviewSrc}
+                              alt="Predložena naslovnica"
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                            <span className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white shadow-xs group-hover:scale-110 transition-transform">
+                              <ZoomIn className="h-3.5 w-3.5" />
+                            </span>
+                          </button>
+                          <div className="min-w-0 text-xs space-y-1 flex-1">
+                            <label
+                              onClick={() => setAcceptCoverProposal((v) => !v)}
+                              className="font-semibold text-[#1B2B36] block cursor-pointer"
+                            >
                               Preuzmi i spremi naslovnicu knjige
                               {onlineEnrichResult.coverProposal.isMissing ? " (nedostaje)" : " (zamijeni postojeću)"}
-                            </p>
+                            </label>
                             <p className="text-[11px] text-muted-foreground">
                               Slika će biti lokalno preuzeta u mapu privitaka i označena kao ✨ AI.
                             </p>
@@ -643,37 +769,72 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                                 Izvor naslovnice: {activeCover.source}
                               </p>
                             )}
+                            <div className="pt-0.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setLightbox({
+                                    url: activePreviewSrc,
+                                    name: book.naslov,
+                                    subtitle: activeCover.source || "AI prijedlog naslovnice",
+                                  })
+                                }
+                                className="h-7 gap-1.5 rounded-full border-[#CEA369] px-2.5 text-[11px] text-[#1B2B36] hover:bg-amber-50"
+                              >
+                                <ZoomIn className="h-3 w-3 text-[#D97706]" />
+                                Povećaj sliku
+                              </Button>
+                            </div>
                           </div>
-                        </label>
+                        </div>
                         {coverOptions.length > 1 && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1 pl-7 border-t border-amber-100">
+                          <div className="flex flex-wrap items-center gap-2 pt-1.5 pl-7 border-t border-amber-100">
                             <span className="text-[10px] font-semibold text-muted-foreground">
-                              Odaberi pronađenu naslovnicu:
+                              Odaberi ili povećaj kandidata:
                             </span>
                             {coverOptions.map((cand, idx) => {
                               const isSelected = activeCover.url === cand.url
+                              const candSrc = cand.previewDataUrl || cand.url
                               return (
-                                <button
-                                  key={`${cand.url}-${idx}`}
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedCoverUrl(cand.url)
-                                    setAcceptCoverProposal(true)
-                                  }}
-                                  title={cand.source}
-                                  className={`relative h-16 w-12 overflow-hidden rounded border-2 transition-all bg-slate-100 ${
-                                    isSelected
-                                      ? "border-[#1B2B36] ring-2 ring-[#CEA369]"
-                                      : "border-border opacity-80 hover:opacity-100"
-                                  }`}
-                                >
-                                  <img
-                                    src={cand.previewDataUrl || cand.url}
-                                    alt={`Kandidat ${idx + 1}`}
-                                    referrerPolicy="no-referrer"
-                                    className="h-full w-full object-cover"
-                                  />
-                                </button>
+                                <div key={`${cand.url}-${idx}`} className="relative group/cand">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedCoverUrl(cand.url)
+                                      setAcceptCoverProposal(true)
+                                    }}
+                                    title={`Odaberi (${cand.source})`}
+                                    className={`relative h-16 w-12 overflow-hidden rounded border-2 transition-all bg-slate-100 ${
+                                      isSelected
+                                        ? "border-[#1B2B36] ring-2 ring-[#CEA369]"
+                                        : "border-border opacity-80 hover:opacity-100"
+                                    }`}
+                                  >
+                                    <img
+                                      src={candSrc}
+                                      alt={`Kandidat ${idx + 1}`}
+                                      referrerPolicy="no-referrer"
+                                      className="h-full w-full object-cover"
+                                    />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setLightbox({
+                                        url: candSrc,
+                                        name: book.naslov,
+                                        subtitle: cand.source,
+                                      })
+                                    }}
+                                    title="Povećaj ovog kandidata u popup prozoru"
+                                    className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#1B2B36] text-white border border-white shadow-xs hover:bg-[#D97706] transition-colors"
+                                  >
+                                    <ZoomIn className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
                               )
                             })}
                           </div>
@@ -1312,7 +1473,10 @@ function JournalDetailDialog({ journal: initial, onClose }: { journal: Journal; 
   const [isSaving, setIsSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [tab, setTab] = useState<"info" | "attachments">("info")
-  const [lightbox, setLightbox] = useState<{ url: string; name: string } | null>(null)
+  const [lightbox, setLightbox] = useState<{ url: string; name: string; subtitle?: string } | null>(null)
+  const [editingHeaderTitle, setEditingHeaderTitle] = useState(false)
+  const [headerTitleDraft, setHeaderTitleDraft] = useState(initial.naslov)
+  const [savingHeaderTitle, setSavingHeaderTitle] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   function patch(updates: Partial<Journal>) {
@@ -1361,7 +1525,7 @@ function JournalDetailDialog({ journal: initial, onClose }: { journal: Journal; 
 
   return (
     <>
-      {lightbox && <Lightbox url={lightbox.url} name={lightbox.name} onClose={() => setLightbox(null)} />}
+      {lightbox && <CoverLightbox url={lightbox.url} name={lightbox.name} onClose={() => setLightbox(null)} />}
       <div className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" onClick={handleSafeClose} />
       <div className="fixed inset-y-0 right-0 z-50 flex w-full max-w-lg flex-col bg-background shadow-2xl">
         <div className="flex items-start gap-3 sm:gap-4 border-b border-border bg-card p-4 sm:p-6">
@@ -1725,7 +1889,7 @@ function AddJournalDialog({ onClose }: { onClose: () => void }) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export function LibraryContent() {
-  const { books, journals, isLoadingBooks, isLoadingJournals } = useLibrary()
+  const { books, journals, isLoadingBooks, isLoadingJournals, updateBook } = useLibrary()
   const { user } = useAuth()
   const { addLog } = useActivityLog()
   const hasLoggedRef = useRef(false)
@@ -1758,7 +1922,10 @@ export function LibraryContent() {
   const [booksViewMode, setBooksViewMode] = useState<"cards" | "table">("cards")
   const [selectedBookIds, setSelectedBookIds] = useState<number[]>([])
   const [showBatchEnrich, setShowBatchEnrich] = useState(false)
-  const [coverLightbox, setCoverLightbox] = useState<{ url: string; name: string } | null>(null)
+  const [coverLightbox, setCoverLightbox] = useState<{ url: string; name: string; subtitle?: string } | null>(null)
+  const [quickEditTitleBook, setQuickEditTitleBook] = useState<Book | null>(null)
+  const [quickTitleValue, setQuickTitleValue] = useState("")
+  const [savingQuickTitle, setSavingQuickTitle] = useState(false)
   const [exportingFormat, setExportingFormat] = useState<null | "xlsx" | "csv" | "pdf">(null)
 
   const filteredBooks = useMemo(() => books.filter(b => {
@@ -2327,9 +2494,25 @@ export function LibraryContent() {
                                 )}
                               </div>
 
-                              <h3 className="font-serif text-sm sm:text-base font-bold text-[#1B2B36] leading-snug line-clamp-2">
-                                {book.naslov}
-                              </h3>
+                              <div className="flex items-start justify-between gap-1.5">
+                                <h3 className="font-serif text-sm sm:text-base font-bold text-[#1B2B36] leading-snug line-clamp-2 flex-1">
+                                  {book.naslov}
+                                </h3>
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation()
+                                      setQuickEditTitleBook(book)
+                                      setQuickTitleValue(book.naslov)
+                                    }}
+                                    title="Brzo ispravi naslov knjige"
+                                    className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-transparent text-muted-foreground/75 hover:border-[#CEA369] hover:bg-amber-50 hover:text-[#1B2B36] transition-colors"
+                                  >
+                                    <Edit3 className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </div>
                               {book.autor && (
                                 <p className="text-xs font-medium text-muted-foreground truncate">
                                   {book.autor}
@@ -2479,6 +2662,20 @@ export function LibraryContent() {
                                   <div className="min-w-0">
                                     <p className="font-medium text-foreground line-clamp-1 flex items-center gap-1.5">
                                       <span className="truncate">{book.naslov}</span>
+                                      {canEdit && (
+                                        <button
+                                          type="button"
+                                          onClick={e => {
+                                            e.stopPropagation()
+                                            setQuickEditTitleBook(book)
+                                            setQuickTitleValue(book.naslov)
+                                          }}
+                                          title="Brzo ispravi naslov knjige"
+                                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-amber-50 hover:text-[#1B2B36]"
+                                        >
+                                          <Edit3 className="h-3 w-3" />
+                                        </button>
+                                      )}
                                       {Array.isArray(book.ai_enriched_fields) && book.ai_enriched_fields.length > 0 && (
                                         <span
                                           className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.2 text-[9px] font-bold text-amber-900"
@@ -2715,11 +2912,97 @@ export function LibraryContent() {
 
       {/* Dialogs */}
       {coverLightbox && (
-        <Lightbox
+        <CoverLightbox
           url={coverLightbox.url}
           name={coverLightbox.name}
+          subtitle={coverLightbox.subtitle}
           onClose={() => setCoverLightbox(null)}
         />
+      )}
+      {quickEditTitleBook && (
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
+            onClick={() => {
+              if (!savingQuickTitle) setQuickEditTitleBook(null)
+            }}
+          />
+          <div className="fixed left-1/2 top-1/2 z-50 w-[94vw] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border bg-card px-5 py-4">
+              <div>
+                <h2 className="font-serif text-lg font-bold text-[#1B2B36]">Ispravi naslov knjige</h2>
+                {quickEditTitleBook.broj && (
+                  <p className="text-xs font-mono text-muted-foreground">Knjiga #{quickEditTitleBook.broj}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={savingQuickTitle}
+                onClick={() => setQuickEditTitleBook(null)}
+                aria-label="Zatvori prozor"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2">
+              <label className="block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Naslov knjige *
+              </label>
+              <input
+                autoFocus
+                value={quickTitleValue}
+                onChange={e => setQuickTitleValue(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Escape" && !savingQuickTitle) {
+                    setQuickEditTitleBook(null)
+                  }
+                }}
+                placeholder="Unesite ispravan naslov knjige..."
+                className="w-full rounded-lg border border-border bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#CEA369]"
+              />
+            </div>
+            <ModalActionFooter
+              right={
+                <>
+                  <CloseActionButton
+                    label="Odustani"
+                    disabled={savingQuickTitle}
+                    onClick={() => setQuickEditTitleBook(null)}
+                  />
+                  <SaveActionButton
+                    label="Spremi naslov"
+                    loading={savingQuickTitle}
+                    disabled={savingQuickTitle || !quickTitleValue.trim()}
+                    onClick={async () => {
+                      const trimmed = quickTitleValue.trim()
+                      if (!trimmed) {
+                        toast.error("Naslov knjige ne može biti prazan.")
+                        return
+                      }
+                      setSavingQuickTitle(true)
+                      const existingAi = Array.isArray(quickEditTitleBook.ai_enriched_fields)
+                        ? quickEditTitleBook.ai_enriched_fields
+                        : []
+                      const nextAi = existingAi.filter(f => f !== "naslov")
+                      const ok = await updateBook(quickEditTitleBook.id, {
+                        naslov: trimmed,
+                        ...(nextAi.length !== existingAi.length ? { ai_enriched_fields: nextAi } : {}),
+                      })
+                      setSavingQuickTitle(false)
+                      if (ok) {
+                        toast.success("Naslov knjige je ažuriran.")
+                        setQuickEditTitleBook(null)
+                      } else {
+                        toast.error("Spremanje naslova nije uspjelo.")
+                      }
+                    }}
+                  />
+                </>
+              }
+            />
+          </div>
+        </>
       )}
       {showBatchEnrich && (
         <BatchLibraryEnrichDialog

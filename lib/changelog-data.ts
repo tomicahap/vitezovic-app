@@ -12,11 +12,27 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v08.12.2026",
+    dateLabel: "08/12/2026",
+    title: "Knjižnica — brzi ispravak naslova knjige i popup povećanje AI predloženih naslovnica",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Brzi ispravak naslova knjige na karticama, u tablici, u zaglavlju kartona i u skupnoj dopuni (contexts/library-context.tsx, components/library-content.tsx, components/library-batch-enrich-dialog.tsx): dodana je ikona olovke za trenutno uređivanje i spremanje naslova izravno s popisa knjiga ili u zaglavlju detalja knjige, kao i mogućnost ispravka naslova prije pokretanja skupne AI provjere, uz provjeru odgovora poslužitelja i potvrdu spremanja."
+      },
+      {
+        type: "poboljsanje",
+        text: "Popup povećanje AI predloženih naslovnica bez napuštanja aplikacije (components/library-cover-lightbox.tsx, components/library-content.tsx, components/library-batch-enrich-dialog.tsx): klikom na predloženu sliku naslovnice, na gumb „Povećaj sliku” ili na ikonu povećala kod dodatnih kandidata (u pojedinačnoj i skupnoj AI provjeri) otvara se veliki pregledni popup prozor (z-[70]) s dodatnim zumiranjem, nazivom knjige, izvorom slike i zatvaranjem tipkom Escape."
+      }
+    ]
+  },
+  {
     version: "v07.12.2026",
     dateLabel: "07/12/2026",
     title: "Sveobuhvatna nadogradnja Izvješća, AI asistenata, modula Financije (/finances) i stroge vidljivosti uloga (shema v39)",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",

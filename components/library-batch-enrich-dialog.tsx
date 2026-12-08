@@ -13,8 +13,10 @@ import {
   Trash2,
   X,
   AlertTriangle,
+  ZoomIn,
 } from "lucide-react"
 import { Book, useLibrary } from "@/contexts/library-context"
+import { CoverLightbox } from "./library-cover-lightbox"
 import { useAuth } from "@/contexts/auth-context"
 import { useActivityLog } from "@/contexts/activity-log-context"
 import { Button } from "@/components/ui/button"
@@ -42,11 +44,13 @@ interface CoverCandidateOption {
 
 interface BatchBookItem {
   book: Book
+  customTitle: string
   customSourceUrl: string
 }
 
 interface BatchBookReview {
   book: Book
+  customTitle: string
   customSourceUrl: string
   status: "ok" | "empty" | "error"
   errorMessage?: string
@@ -84,6 +88,7 @@ export function BatchLibraryEnrichDialog({
 
   const initialItems: BatchBookItem[] = books.slice(0, 15).map((b) => ({
     book: b,
+    customTitle: String(b.naslov || "").trim(),
     customSourceUrl: String(b.source_url || "").trim(),
   }))
 
@@ -97,6 +102,11 @@ export function BatchLibraryEnrichDialog({
   const [reviews, setReviews] = useState<BatchBookReview[]>([])
   const [saving, setSaving] = useState(false)
   const [quotaStopped, setQuotaStopped] = useState(false)
+  const [previewCover, setPreviewCover] = useState<{
+    url: string
+    name: string
+    subtitle?: string
+  } | null>(null)
 
   const cancelRef = useRef(false)
 
@@ -104,6 +114,12 @@ export function BatchLibraryEnrichDialog({
 
   function removePrepareItem(bookId: number) {
     setItems((prev) => prev.filter((it) => it.book.id !== bookId))
+  }
+
+  function updatePrepareTitle(bookId: number, value: string) {
+    setItems((prev) =>
+      prev.map((it) => (it.book.id === bookId ? { ...it, customTitle: value } : it))
+    )
   }
 
   function updatePrepareUrl(bookId: number, value: string) {
@@ -128,8 +144,10 @@ export function BatchLibraryEnrichDialog({
     for (let i = 0; i < items.length; i++) {
       if (cancelRef.current) break
       const item = items[i]
+      const effectiveTitle = item.customTitle.trim() || item.book.naslov
+      const effectiveBook: Book = { ...item.book, naslov: effectiveTitle }
       setProgressIndex(i + 1)
-      setCurrentTitle(item.book.naslov)
+      setCurrentTitle(effectiveTitle)
 
       try {
         const res = await fetch("/api/ai/library-assist", {
@@ -138,7 +156,7 @@ export function BatchLibraryEnrichDialog({
           body: JSON.stringify({
             action: "enrich_online",
             bookId: item.book.id,
-            book: item.book,
+            book: effectiveBook,
             sourceUrl: item.customSourceUrl.trim() || undefined,
           }),
         })
@@ -152,6 +170,7 @@ export function BatchLibraryEnrichDialog({
           )
           collected.push({
             book: item.book,
+            customTitle: effectiveTitle,
             customSourceUrl: item.customSourceUrl.trim(),
             status: "error",
             errorMessage: data?.error || "Dosegnuta kvota (HTTP 429).",
@@ -173,6 +192,7 @@ export function BatchLibraryEnrichDialog({
         if (!res.ok) {
           collected.push({
             book: item.book,
+            customTitle: effectiveTitle,
             customSourceUrl: item.customSourceUrl.trim(),
             status: "error",
             errorMessage: data?.error || `Greška (${res.status})`,
@@ -212,6 +232,7 @@ export function BatchLibraryEnrichDialog({
           coverProp && (coverProp.isMissing || !includeCoverIfMissing)
         )
         const hasAnySuggestion = proposals.length > 0 || Boolean(coverProp)
+        const hasTitleEdit = effectiveTitle !== String(item.book.naslov || "").trim()
         const hasSourceUrlUpdate = Boolean(
           item.customSourceUrl.trim() &&
             item.customSourceUrl.trim() !== String(item.book.source_url || "").trim()
@@ -219,8 +240,9 @@ export function BatchLibraryEnrichDialog({
 
         collected.push({
           book: item.book,
+          customTitle: effectiveTitle,
           customSourceUrl: item.customSourceUrl.trim(),
-          status: data.found && (hasAnySuggestion || hasSourceUrlUpdate) ? "ok" : "empty",
+          status: data.found && (hasAnySuggestion || hasSourceUrlUpdate || hasTitleEdit) ? "ok" : "empty",
           found: Boolean(data.found),
           matchConfidence: String(data.matchConfidence || "none"),
           sourceSummary: String(data.sourceSummary || ""),
@@ -229,7 +251,7 @@ export function BatchLibraryEnrichDialog({
           coverProposal: coverProp,
           coverCandidates: coverCands,
           includeBook: Boolean(
-            (data.found && hasAnySuggestion) || hasSourceUrlUpdate
+            (data.found && hasAnySuggestion) || hasSourceUrlUpdate || hasTitleEdit
           ),
           selectedFields,
           acceptCover: wantCoverDefault,
@@ -238,6 +260,7 @@ export function BatchLibraryEnrichDialog({
       } catch {
         collected.push({
           book: item.book,
+          customTitle: effectiveTitle,
           customSourceUrl: item.customSourceUrl.trim(),
           status: "error",
           errorMessage: "Mrežna greška pri komunikaciji sa poslužiteljem.",
@@ -273,11 +296,12 @@ export function BatchLibraryEnrichDialog({
     if (!r.includeBook) return false
     const anyField = r.proposals.some((p) => r.selectedFields[p.field])
     const anyCover = Boolean(r.acceptCover && (r.selectedCoverUrl || r.coverProposal?.proposedUrl))
+    const hasTitleEdit = Boolean(r.customTitle && r.customTitle !== String(r.book.naslov || "").trim())
     const newSourceUrl = Boolean(
       (r.customSourceUrl && r.customSourceUrl !== String(r.book.source_url || "").trim()) ||
         (r.resultSourceUrl && !String(r.book.source_url || "").trim())
     )
-    return anyField || anyCover || newSourceUrl
+    return anyField || anyCover || newSourceUrl || hasTitleEdit
   }).length
 
   async function handleSaveApproved() {
@@ -298,6 +322,9 @@ export function BatchLibraryEnrichDialog({
           rev.selectedCoverUrl || rev.coverProposal?.proposedUrl || ""
         const wantCover = Boolean(rev.acceptCover && targetCoverUrl)
 
+        const hasTitleEdit = Boolean(
+          rev.customTitle && rev.customTitle !== String(rev.book.naslov || "").trim()
+        )
         const newSourceUrl = rev.customSourceUrl
           ? rev.customSourceUrl !== String(rev.book.source_url || "").trim()
             ? rev.customSourceUrl
@@ -306,7 +333,7 @@ export function BatchLibraryEnrichDialog({
           ? rev.resultSourceUrl
           : ""
 
-        if (chosenProposals.length === 0 && !wantCover && !newSourceUrl) {
+        if (chosenProposals.length === 0 && !wantCover && !newSourceUrl && !hasTitleEdit) {
           continue
         }
 
@@ -315,6 +342,11 @@ export function BatchLibraryEnrichDialog({
           : []
         const aiSet = new Set<string>(existingAiFields)
         const updates: Partial<Book> = {}
+
+        if (hasTitleEdit) {
+          updates.naslov = rev.customTitle
+          aiSet.delete("naslov")
+        }
 
         for (const prop of chosenProposals) {
           if (prop.field === "stranice") {
@@ -405,6 +437,14 @@ export function BatchLibraryEnrichDialog({
 
   return (
     <>
+      {previewCover && (
+        <CoverLightbox
+          url={previewCover.url}
+          name={previewCover.name}
+          subtitle={previewCover.subtitle}
+          onClose={() => setPreviewCover(null)}
+        />
+      )}
       <div
         className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
         onClick={() => {
@@ -495,7 +535,7 @@ export function BatchLibraryEnrichDialog({
                             <BookOpen className="h-4 w-4" />
                           </div>
                         )}
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-1.5 text-[11px] font-mono text-muted-foreground">
                             <span>#{item.book.broj ?? "—"}</span>
                             {item.book.isbn && <span>· ISBN: {item.book.isbn}</span>}
@@ -505,7 +545,14 @@ export function BatchLibraryEnrichDialog({
                               </Badge>
                             )}
                           </div>
-                          <p className="font-semibold text-sm text-foreground truncate">{item.book.naslov}</p>
+                          <input
+                            type="text"
+                            value={item.customTitle}
+                            onChange={(e) => updatePrepareTitle(item.book.id, e.target.value)}
+                            placeholder="Naslov knjige..."
+                            title="Možete ispraviti naslov knjige prije pokretanja AI provjere"
+                            className="w-full rounded-md border border-border bg-background px-2 py-1 font-semibold text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-[#CEA369]"
+                          />
                           <p className="text-xs text-muted-foreground truncate">
                             {item.book.autor || "Autor nije upisan"}
                           </p>
@@ -672,77 +719,141 @@ export function BatchLibraryEnrichDialog({
                       )}
                     </div>
 
-                    {rev.coverProposal && activeCover && (
-                      <div className="rounded-lg border border-amber-200 bg-white p-2.5 space-y-2">
-                        <label className="flex items-start gap-3 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={rev.acceptCover}
-                            onChange={(e) =>
-                              updateReview(rev.book.id, (prev) => ({
-                                ...prev,
-                                acceptCover: e.target.checked,
-                                includeBook: e.target.checked ? true : prev.includeBook,
-                              }))
-                            }
-                            className="mt-1 h-4 w-4 accent-emerald-700 shrink-0"
-                          />
-                          <img
-                            src={activeCover.previewDataUrl || activeCover.url}
-                            alt="Predložena naslovnica"
-                            referrerPolicy="no-referrer"
-                            className="h-24 w-16 rounded border object-cover shrink-0 bg-slate-100 shadow-2xs"
-                          />
-                          <div className="min-w-0 text-xs space-y-0.5 flex-1">
-                            <p className="font-semibold text-[#1B2B36]">
-                              Preuzmi naslovnicu knjige
-                              {rev.coverProposal.isMissing
-                                ? " (nedostaje)"
-                                : " (zamijeni postojeću)"}
-                            </p>
-                            {activeCover.source && (
-                              <p className="text-[11px] text-amber-800">
-                                Izvor: {activeCover.source}
-                              </p>
-                            )}
-                          </div>
-                        </label>
-                        {coverOptions.length > 1 && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1 pl-7 border-t border-amber-100">
-                            <span className="text-[10px] font-medium text-muted-foreground">
-                              Kandidati:
-                            </span>
-                            {coverOptions.map((cand, idx) => (
-                              <button
-                                key={`${cand.url}-${idx}`}
-                                type="button"
+                    {rev.coverProposal && activeCover && (() => {
+                      const activePreviewSrc = activeCover.previewDataUrl || activeCover.url
+                      return (
+                        <div className="rounded-lg border border-amber-200 bg-white p-2.5 space-y-2">
+                          <div className="flex items-start gap-3">
+                            <input
+                              type="checkbox"
+                              checked={rev.acceptCover}
+                              onChange={(e) =>
+                                updateReview(rev.book.id, (prev) => ({
+                                  ...prev,
+                                  acceptCover: e.target.checked,
+                                  includeBook: e.target.checked ? true : prev.includeBook,
+                                }))
+                              }
+                              aria-label="Preuzmi naslovnicu knjige"
+                              className="mt-1 h-4 w-4 accent-emerald-700 shrink-0 cursor-pointer"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewCover({
+                                  url: activePreviewSrc,
+                                  name: rev.customTitle || rev.book.naslov,
+                                  subtitle: activeCover.source || "AI prijedlog naslovnice",
+                                })
+                              }
+                              title="Povećaj sliku naslovnice u popup prozoru"
+                              className="group relative h-28 w-20 rounded-md border border-border overflow-hidden shrink-0 bg-slate-100 shadow-xs hover:ring-2 hover:ring-[#CEA369] cursor-zoom-in"
+                            >
+                              <img
+                                src={activePreviewSrc}
+                                alt="Predložena naslovnica"
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-cover"
+                              />
+                              <span className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/70 text-white shadow-xs group-hover:scale-110 transition-transform">
+                                <ZoomIn className="h-3.5 w-3.5" />
+                              </span>
+                            </button>
+                            <div className="min-w-0 text-xs space-y-1 flex-1">
+                              <label
                                 onClick={() =>
                                   updateReview(rev.book.id, (prev) => ({
                                     ...prev,
-                                    selectedCoverUrl: cand.url,
-                                    acceptCover: true,
-                                    includeBook: true,
+                                    acceptCover: !prev.acceptCover,
+                                    includeBook: !prev.acceptCover ? true : prev.includeBook,
                                   }))
                                 }
-                                title={cand.source}
-                                className={`h-12 w-9 overflow-hidden rounded border-2 bg-slate-100 ${
-                                  activeCover.url === cand.url
-                                    ? "border-[#1B2B36] ring-2 ring-[#CEA369]"
-                                    : "border-border opacity-75 hover:opacity-100"
-                                }`}
+                                className="font-semibold text-[#1B2B36] block cursor-pointer"
                               >
-                                <img
-                                  src={cand.previewDataUrl || cand.url}
-                                  alt={`Kandidat ${idx + 1}`}
-                                  referrerPolicy="no-referrer"
-                                  className="h-full w-full object-cover"
-                                />
-                              </button>
-                            ))}
+                                Preuzmi naslovnicu knjige
+                                {rev.coverProposal.isMissing
+                                  ? " (nedostaje)"
+                                  : " (zamijeni postojeću)"}
+                              </label>
+                              {activeCover.source && (
+                                <p className="text-[11px] text-amber-800">
+                                  Izvor: {activeCover.source}
+                                </p>
+                              )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setPreviewCover({
+                                    url: activePreviewSrc,
+                                    name: rev.customTitle || rev.book.naslov,
+                                    subtitle: activeCover.source || "AI prijedlog naslovnice",
+                                  })
+                                }
+                                className="h-7 gap-1.5 rounded-full border-[#CEA369] px-2.5 text-[11px] text-[#1B2B36] hover:bg-amber-50"
+                              >
+                                <ZoomIn className="h-3 w-3 text-[#D97706]" />
+                                Povećaj sliku
+                              </Button>
+                            </div>
                           </div>
-                        )}
-                      </div>
-                    )}
+                          {coverOptions.length > 1 && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1.5 pl-7 border-t border-amber-100">
+                              <span className="text-[10px] font-medium text-muted-foreground">
+                                Kandidati (klikni za odabir ili povećalo):
+                              </span>
+                              {coverOptions.map((cand, idx) => {
+                                const candSrc = cand.previewDataUrl || cand.url
+                                return (
+                                  <div key={`${cand.url}-${idx}`} className="relative">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateReview(rev.book.id, (prev) => ({
+                                          ...prev,
+                                          selectedCoverUrl: cand.url,
+                                          acceptCover: true,
+                                          includeBook: true,
+                                        }))
+                                      }
+                                      title={`Odaberi (${cand.source})`}
+                                      className={`h-14 w-10 overflow-hidden rounded border-2 bg-slate-100 ${
+                                        activeCover.url === cand.url
+                                          ? "border-[#1B2B36] ring-2 ring-[#CEA369]"
+                                          : "border-border opacity-75 hover:opacity-100"
+                                      }`}
+                                    >
+                                      <img
+                                        src={candSrc}
+                                        alt={`Kandidat ${idx + 1}`}
+                                        referrerPolicy="no-referrer"
+                                        className="h-full w-full object-cover"
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        setPreviewCover({
+                                          url: candSrc,
+                                          name: rev.customTitle || rev.book.naslov,
+                                          subtitle: cand.source,
+                                        })
+                                      }}
+                                      title="Povećaj ovog kandidata"
+                                      className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#1B2B36] text-white border border-white shadow-xs hover:bg-[#D97706]"
+                                    >
+                                      <ZoomIn className="h-2.5 w-2.5" />
+                                    </button>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
 
                     {rev.proposals.length > 0 && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

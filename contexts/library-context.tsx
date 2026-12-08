@@ -62,7 +62,7 @@ interface LibraryContextType {
   isLoadingBooks: boolean
   isLoadingJournals: boolean
   addBook: (data: Omit<Book, 'id'>) => Promise<Book | null>
-  updateBook: (id: number, data: Partial<Book>) => Promise<void>
+  updateBook: (id: number, data: Partial<Book>) => Promise<boolean>
   deleteBook: (id: number) => Promise<void>
   addJournal: (data: Omit<Journal, 'id'>) => Promise<Journal | null>
   updateJournal: (id: number, data: Partial<Journal>) => Promise<void>
@@ -146,15 +146,34 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     return null
   }
 
-  const updateBook = async (id: number, data: Partial<Book>) => {
+  const updateBook = async (id: number, data: Partial<Book>): Promise<boolean> => {
     setBooks(prev => prev.map(b => b.id === id ? { ...b, ...data } : b))
     try {
-      const res = await fetch('/api/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'update', type: 'books', id, ...data }) })
-      if (res.ok && user) {
-        const book = books.find(b => b.id === id)
-        addLog({ userId: user.id.toString(), userName: user.name, userRole: user.role, action: 'Ažuriranje knjige', details: `Ažurirana knjiga: ${book?.naslov || id}` })
+      const res = await fetch('/api/library', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update', type: 'books', id, ...data }),
+      })
+      if (!res.ok) {
+        await fetchBooks()
+        return false
       }
-    } catch (e) { console.error(e); await fetchBooks() }
+      if (user) {
+        const book = books.find(b => b.id === id)
+        addLog({
+          userId: user.id.toString(),
+          userName: user.name,
+          userRole: user.role,
+          action: 'Ažuriranje knjige',
+          details: `Ažurirana knjiga: ${data.naslov || book?.naslov || id}`,
+        })
+      }
+      return true
+    } catch (e) {
+      console.error(e)
+      await fetchBooks()
+      return false
+    }
   }
 
   const deleteBook = async (id: number) => {
