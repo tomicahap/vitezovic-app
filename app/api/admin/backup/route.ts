@@ -95,6 +95,8 @@ export async function GET(request: NextRequest) {
       archive_member_contacts: safeAll('archive_member_contacts'),
       external_users: safeAll('external_users'),
       ai_cache: safeAll('ai_cache'),
+      book_index_settings: safeAll('book_index_settings'),
+      book_index_search_usage: safeAll('book_index_search_usage'),
       settings: DatabaseService.getSettings(),
       activity_logs: DatabaseService.getLogs(10000),
       donations: donationsData,

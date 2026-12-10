@@ -3220,8 +3220,6 @@ export function SettingsContent() {
           </div>
         </CardContent>
       </Card>
-
-      <BookIndexSettingsCard />
     </TabsContent>
     )}
 

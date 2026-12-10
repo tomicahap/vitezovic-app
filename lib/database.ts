@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 39
+const DB_SCHEMA_VERSION = 40
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -113,6 +113,8 @@ function ensurePerformanceIndexes(conn: Database.Database) {
     'CREATE INDEX IF NOT EXISTS idx_inquiry_feedback_submitted_at ON inquiry_feedback(submitted_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_external_users_email ON external_users(email)',
     'CREATE INDEX IF NOT EXISTS idx_external_users_invitation_token ON external_users(invitation_token)',
+    'CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref)',
   ]
   for (const sql of indexStatements) {
     try { conn.exec(sql) } catch {}
@@ -1240,6 +1242,38 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
 
+  CREATE TABLE IF NOT EXISTS book_index_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    api_url TEXT NOT NULL DEFAULT '',
+    service_token TEXT NOT NULL DEFAULT '',
+    admin_token TEXT NOT NULL DEFAULT '',
+    default_mode TEXT NOT NULL DEFAULT 'auto',
+    default_min_similarity INTEGER NOT NULL DEFAULT 60,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS book_index_search_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT DEFAULT '',
+    user_ref TEXT DEFAULT '',
+    query_text TEXT NOT NULL DEFAULT '',
+    search_mode TEXT NOT NULL DEFAULT 'auto',
+    min_similarity INTEGER NOT NULL DEFAULT 60,
+    results_count INTEGER NOT NULL DEFAULT 0,
+    filtered_out_count INTEGER NOT NULL DEFAULT 0,
+    model_used TEXT DEFAULT '',
+    took_ms INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    is_estimated INTEGER NOT NULL DEFAULT 1,
+    estimated_cost_usd REAL DEFAULT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
+
   -- Initialize default settings
   INSERT OR IGNORE INTO settings (id, overdueAfterDays, inactiveAfterDays) 
   VALUES (1, 365, 730);
@@ -1372,6 +1406,36 @@ try {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
+    CREATE TABLE IF NOT EXISTS book_index_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL DEFAULT 1,
+      api_url TEXT NOT NULL DEFAULT '',
+      service_token TEXT NOT NULL DEFAULT '',
+      admin_token TEXT NOT NULL DEFAULT '',
+      default_mode TEXT NOT NULL DEFAULT 'auto',
+      default_min_similarity INTEGER NOT NULL DEFAULT 60,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS book_index_search_usage (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT DEFAULT '',
+      user_ref TEXT DEFAULT '',
+      query_text TEXT NOT NULL DEFAULT '',
+      search_mode TEXT NOT NULL DEFAULT 'auto',
+      min_similarity INTEGER NOT NULL DEFAULT 60,
+      results_count INTEGER NOT NULL DEFAULT 0,
+      filtered_out_count INTEGER NOT NULL DEFAULT 0,
+      model_used TEXT DEFAULT '',
+      took_ms INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      is_estimated INTEGER NOT NULL DEFAULT 1,
+      estimated_cost_usd REAL DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
   `);
 } catch (e) {}
 
@@ -1718,6 +1782,36 @@ try {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
+    CREATE TABLE IF NOT EXISTS book_index_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL DEFAULT 1,
+      api_url TEXT NOT NULL DEFAULT '',
+      service_token TEXT NOT NULL DEFAULT '',
+      admin_token TEXT NOT NULL DEFAULT '',
+      default_mode TEXT NOT NULL DEFAULT 'auto',
+      default_min_similarity INTEGER NOT NULL DEFAULT 60,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS book_index_search_usage (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT DEFAULT '',
+      user_ref TEXT DEFAULT '',
+      query_text TEXT NOT NULL DEFAULT '',
+      search_mode TEXT NOT NULL DEFAULT 'auto',
+      min_similarity INTEGER NOT NULL DEFAULT 60,
+      results_count INTEGER NOT NULL DEFAULT 0,
+      filtered_out_count INTEGER NOT NULL DEFAULT 0,
+      model_used TEXT DEFAULT '',
+      took_ms INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      is_estimated INTEGER NOT NULL DEFAULT 1,
+      estimated_cost_usd REAL DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
   `)
 } catch (e) {}
 try { db.pragma(`user_version = ${DB_SCHEMA_VERSION}`) } catch (e) {}
@@ -2706,6 +2800,36 @@ export class DatabaseService {
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
           );
           CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
+          CREATE TABLE IF NOT EXISTS book_index_settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            enabled INTEGER NOT NULL DEFAULT 1,
+            api_url TEXT NOT NULL DEFAULT '',
+            service_token TEXT NOT NULL DEFAULT '',
+            admin_token TEXT NOT NULL DEFAULT '',
+            default_mode TEXT NOT NULL DEFAULT 'auto',
+            default_min_similarity INTEGER NOT NULL DEFAULT 60,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE TABLE IF NOT EXISTS book_index_search_usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT DEFAULT '',
+            user_ref TEXT DEFAULT '',
+            query_text TEXT NOT NULL DEFAULT '',
+            search_mode TEXT NOT NULL DEFAULT 'auto',
+            min_similarity INTEGER NOT NULL DEFAULT 60,
+            results_count INTEGER NOT NULL DEFAULT 0,
+            filtered_out_count INTEGER NOT NULL DEFAULT 0,
+            model_used TEXT DEFAULT '',
+            took_ms INTEGER NOT NULL DEFAULT 0,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            total_tokens INTEGER NOT NULL DEFAULT 0,
+            is_estimated INTEGER NOT NULL DEFAULT 1,
+            estimated_cost_usd REAL DEFAULT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
         `)
       } catch {}
       try {

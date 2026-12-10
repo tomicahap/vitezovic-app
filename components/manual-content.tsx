@@ -442,7 +442,17 @@ const MANUAL_SECTIONS: ManualSection[] = [
         ]
       },
       {
-        title: "2. Korisni linkovi i rodoslovne baze (/links)",
+        title: "2. AI Knjižnica (/ai-library)",
+        description:
+          "Zasebni modul za pretragu sadržaja skeniranih i indeksiranih knjiga s bočnim popisom svih knjiga uključenih u AI bazu:",
+        bullets: [
+          "Čista tražilica s minimalnim postavkama: odabir načina pretrage (Automatski, Točan podatak, Opisno) i minimalnog praga sličnosti (35%–95%) s prikazom stranice knjige, postotka podudaranja i sažetka.",
+          "Knjige u AI bazi: svi korisnici s pravom pristupa AI Knjižnici uz tražilicu vide popis knjiga obuhvaćenih AI bazom (naslov, oznaka, autor, godina, broj stranica i brzo filtriranje).",
+          "Pregled tokena za Administratora: isključivo Administrator ispod tražilice vidi dnevnu i ukupnu potrošnju tokena AI Knjižnice, status pristupnih tokena servisa, sustavnu Gemini kvotu i evidenciju nedavnih pretraga."
+        ]
+      },
+      {
+        title: "3. Korisni linkovi i rodoslovne baze (/links)",
         description:
           "U posebnom modulu „Linkovi” u lijevom izborniku nalazi se zbirka najvažnijih domaćih i međunarodnih portala za rodoslovna istraživanja (FamilySearch, Matične knjige, ARHiNET, Acta Croatica, katastri, vojni arhivi). Svaki link sadrži naziv, kategoriju i kratki opis onoga što se na toj stranici može pronaći."
       }

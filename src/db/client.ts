@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 39
+const DRIZZLE_SCHEMA_VERSION = 40
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -388,6 +388,36 @@ try {
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_ai_cache_namespace ON ai_cache(namespace);
+    CREATE TABLE IF NOT EXISTS book_index_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      enabled INTEGER NOT NULL DEFAULT 1,
+      api_url TEXT NOT NULL DEFAULT '',
+      service_token TEXT NOT NULL DEFAULT '',
+      admin_token TEXT NOT NULL DEFAULT '',
+      default_mode TEXT NOT NULL DEFAULT 'auto',
+      default_min_similarity INTEGER NOT NULL DEFAULT 60,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS book_index_search_usage (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT DEFAULT '',
+      user_ref TEXT DEFAULT '',
+      query_text TEXT NOT NULL DEFAULT '',
+      search_mode TEXT NOT NULL DEFAULT 'auto',
+      min_similarity INTEGER NOT NULL DEFAULT 60,
+      results_count INTEGER NOT NULL DEFAULT 0,
+      filtered_out_count INTEGER NOT NULL DEFAULT 0,
+      model_used TEXT DEFAULT '',
+      took_ms INTEGER NOT NULL DEFAULT 0,
+      input_tokens INTEGER NOT NULL DEFAULT 0,
+      output_tokens INTEGER NOT NULL DEFAULT 0,
+      total_tokens INTEGER NOT NULL DEFAULT 0,
+      is_estimated INTEGER NOT NULL DEFAULT 1,
+      estimated_cost_usd REAL DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
   `);
     ensureColumn('board_announcements', 'attachments', "TEXT NOT NULL DEFAULT '[]'");
     ensureColumn('inquiry_feedback', 'payment_info_sent_at', 'TEXT');

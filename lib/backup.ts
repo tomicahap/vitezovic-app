@@ -519,6 +519,8 @@ export async function simulateBackupRestore(
       { name: "archive_member_contacts", label: "Arhiv (Evidencija kontaktiranja članova)" },
       { name: "external_users", label: "Vanjski suradnici (nisu članovi)" },
       { name: "ai_cache", label: "AI predmemorija (trijaža i sažeci)" },
+      { name: "book_index_settings", label: "Postavke AI Knjižnice (Book Index)" },
+      { name: "book_index_search_usage", label: "Evidencija pretraga i tokena AI Knjižnice" },
       { name: "settings", label: "Postavke sustava (uklj. Ime Administratora)" }
     ]
 

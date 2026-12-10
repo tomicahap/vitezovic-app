@@ -33,6 +33,14 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "novo",
         text: "Ponovno otvaranje zatvorenog predmeta istraživanja — isključivo za Administratora (lib/inquiry-permissions.ts, app/api/projects/inquiries/route.ts, components/research-inquiries-tab.tsx, components/inquiry-close-case-modal.tsx): zatvoreni predmeti i dalje su zaključani za sve korisnike, no ako netko slučajno zatvori predmet, isključivo Administrator može ga ponovno otvoriti gumbom „Ponovno otvori predmet” (uz potvrdu, vraćanje u fazu U radu / Zaprimljeno bez slanja automatskih e-mailova i upis u dnevnik rada)."
+      },
+      {
+        type: "novo",
+        text: "Zasebni modul „AI Knjižnica” (/ai-library) s popisom knjiga u AI bazi i administratorskim pregledom tokena (shema v40 — app/ai-library/page.tsx, components/book-index-search.tsx, lib/book-index-server.ts, app/api/book-index/*): AI pretraga sadržaja knjiga premještena je iz kartice unutar Knjižnice u samostalni modul bočne i gornje navigacije te brze pretrage (Ctrl+K) s čistim sučeljem tražilice, minimalnim postavkama pretrage (način i prag sličnosti) i bočnim popisom svih knjiga obuhvaćenih AI bazom vidljivim svim korisnicima modula."
+      },
+      {
+        type: "novo",
+        text: "Administratorski pregled tokena i potrošnje te pojedinačna prava pristupa za AI Knjižnicu (lib/inquiry-permissions.ts, lib/database.ts, src/db/client.ts, lib/backup.ts, app/api/admin/backup/route.ts): dodano je zasebno pravo pristupa modulu „ai_library” u Postavkama i Kartonu člana, tablice book_index_settings i book_index_search_usage pokrivene su u ZIP/JSON sigurnosnim kopijama i Dry-Run simulaciji, a Administrator u AI Knjižnici vidi dnevnu i ukupnu potrošnju tokena, maskirane pristupne tokene servisa, sustavnu Gemini kvotu te evidenciju pretraga."
       }
     ]
   },

@@ -112,6 +112,8 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
         ? 'FINANCIJE I ČLANARINE'
         : permission === 'projects'
         ? 'PROJEKTI'
+        : permission === 'ai_library'
+        ? 'AI KNJIŽNICA'
         : permission
 
     if (!hasAccess) {

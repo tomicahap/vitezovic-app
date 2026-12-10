@@ -85,6 +85,7 @@ const ALL_DESKTOP_ITEMS: NavItemConfig[] = [
   { id: "research", label: "Istraživanja", shortLabel: "Istraživanja", icon: FileSearch, href: "/research", group: "strucni_rad" },
   { id: "projects", label: "Projekti", shortLabel: "Projekti", icon: FolderKanban, href: "/projects", group: "strucni_rad" },
   { id: "library", label: "Knjižnica", shortLabel: "Knjižnica", icon: Library, href: "/library", group: "strucni_rad" },
+  { id: "ai_library", label: "AI Knjižnica", shortLabel: "AI Knjižnica", icon: Sparkles, href: "/ai-library", group: "strucni_rad" },
   { id: "archive", label: "Arhiv građe", shortLabel: "Arhiv građe", icon: Archive, href: "/archive", group: "strucni_rad" },
   { id: "links", label: "Linkovi", shortLabel: "Linkovi", icon: LinkIcon, href: "/links", group: "strucni_rad" },
 

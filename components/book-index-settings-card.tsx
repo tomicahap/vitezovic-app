@@ -172,10 +172,10 @@ export function BookIndexSettingsCard() {
           <div>
             <CardTitle className="flex items-center gap-2">
               <BookOpen className="h-5 w-5 text-accent" />
-              Pretraga sadržaja knjiga (Book Index RAG)
+              AI Knjižnica — Pretraga sadržaja knjiga (Book Index RAG)
             </CardTitle>
             <CardDescription>
-              Spojite Rodoslovac s pozadinskim AI indeksom knjiga na serveru. Obrada PDF-ova radi se lokalno, a ovdje se spaja samo gotova tražilica i evidencija pretraga.
+              Spojite Rodoslovac s pozadinskim AI indeksom knjiga na serveru. Obrada PDF-ova radi se lokalno, a u modulu „AI Knjižnica” dostupna je čista tražilica i evidencija tokena.
             </CardDescription>
           </div>
           {statusInfo?.online && (
@@ -190,9 +190,9 @@ export function BookIndexSettingsCard() {
       <CardContent className="space-y-6">
         <div className="flex items-center justify-between rounded-xl border border-border bg-muted/30 px-4 py-3">
           <div>
-            <p className="text-sm font-semibold">Omogući AI pretragu sadržaja u Knjižnici</p>
+            <p className="text-sm font-semibold">Omogući modul AI Knjižnica</p>
             <p className="text-xs text-muted-foreground">
-              Prikazuje karticu „Pretraga sadržaja (AI)” svim ovlaštenim članovima modula Knjižnica.
+              Omogućuje pretragu sadržaja indeksiranih knjiga svim članovima s pravom pristupa modulu „AI Knjižnica”.
             </p>
           </div>
           <Switch checked={enabled} onCheckedChange={setEnabled} />
@@ -287,8 +287,8 @@ export function BookIndexSettingsCard() {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Osvježi
           </Button>
-          <Link href="/library/search" className="ml-auto text-xs font-semibold text-accent hover:underline">
-            Otvori tražilicu knjiga →
+          <Link href="/ai-library" className="ml-auto text-xs font-semibold text-accent hover:underline">
+            Otvori AI Knjižnicu →
           </Link>
         </div>
 

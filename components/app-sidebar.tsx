@@ -78,6 +78,7 @@ const ALL_SIDEBAR_ITEMS: NavItemEntry[] = [
   { id: "research", label: "ISTRAŽIVANJA", icon: FileSearch, href: "/research", group: "strucni_rad" },
   { id: "projects", label: "PROJEKTI", icon: FolderKanban, href: "/projects", group: "strucni_rad" },
   { id: "library", label: "KNJIŽNICA", icon: Library, href: "/library", group: "strucni_rad" },
+  { id: "ai_library", label: "AI KNJIŽNICA", icon: Sparkles, href: "/ai-library", group: "strucni_rad" },
   { id: "archive", label: "ARHIV GRAĐE", icon: Archive, href: "/archive", group: "strucni_rad" },
   { id: "links", label: "LINKOVI", icon: LinkIcon, href: "/links", group: "strucni_rad" },
 

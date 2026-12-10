@@ -2,25 +2,26 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   getBookIndexConfig,
   openBookIndexSearchStream,
-  resolveBookIndexActor,
+  recordBookIndexSearchUsage,
 } from '@/lib/book-index-server'
+import { requireModuleAccess } from '@/lib/module-auth-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
-  const actor = resolveBookIndexActor(request)
-  if (!actor.authenticated) {
+  const auth = requireModuleAccess(request, 'ai_library')
+  if (!auth.ok) {
     return NextResponse.json(
-      { detail: 'Prijava je obvezna za pretragu knjiga.' },
-      { status: 401 }
+      { detail: auth.error || 'Nemate ovlast za korištenje AI Knjižnice.' },
+      { status: auth.status }
     )
   }
 
   const cfg = getBookIndexConfig()
   if (!cfg.enabled) {
     return NextResponse.json(
-      { detail: 'Pretraga indeksiranih knjiga trenutno je onemogućena u postavkama.' },
+      { detail: 'AI Knjižnica trenutno je onemogućena u postavkama sustava.' },
       { status: 503 }
     )
   }
@@ -41,8 +42,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ detail: 'Neispravan zahtjev.' }, { status: 400 })
   }
 
+  let parsedReq: { query?: string; mode?: string; min_similarity?: number } = {}
   try {
-    const upstream = await openBookIndexSearchStream(bodyText, actor.userRef)
+    parsedReq = JSON.parse(bodyText)
+  } catch {}
+
+  const callerUserRef = String(
+    auth.actor.email || auth.actor.name || auth.actor.id || 'user'
+  )
+
+  try {
+    const upstream = await openBookIndexSearchStream(bodyText, callerUserRef)
     if (!upstream.ok || !upstream.body) {
       const errText = await upstream.text().catch(() => '')
       let detail = `Servis pretrage vratio status ${upstream.status}.`
@@ -55,7 +65,51 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ detail }, { status: upstream.status || 502 })
     }
 
-    return new Response(upstream.body, {
+    const decoder = new TextDecoder('utf-8')
+    let ndjsonBuffer = ''
+    let recorded = false
+
+    const handleLine = (line: string) => {
+      if (recorded) return
+      const clean = line.trim()
+      if (!clean) return
+      try {
+        const ev = JSON.parse(clean)
+        if (ev?.type === 'result' && ev?.data) {
+          recorded = true
+          recordBookIndexSearchUsage({
+            userId: auth.actor.id,
+            userRef: callerUserRef,
+            queryText: String(parsedReq.query || ev.data.query || ''),
+            searchMode: parsedReq.mode,
+            minSimilarity: parsedReq.min_similarity,
+            resultData: ev.data,
+          })
+        }
+      } catch {}
+    }
+
+    const teeStream = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        controller.enqueue(chunk)
+        try {
+          ndjsonBuffer += decoder.decode(chunk, { stream: true })
+          const lines = ndjsonBuffer.split('\n')
+          ndjsonBuffer = lines.pop() ?? ''
+          for (const line of lines) handleLine(line)
+        } catch {}
+      },
+      flush() {
+        try {
+          const tail = ndjsonBuffer + decoder.decode()
+          if (tail.trim()) handleLine(tail)
+        } catch {}
+      },
+    })
+
+    const pipedBody = upstream.body.pipeThrough(teeStream)
+
+    return new Response(pipedBody, {
       status: 200,
       headers: {
         'Content-Type': 'application/x-ndjson; charset=utf-8',

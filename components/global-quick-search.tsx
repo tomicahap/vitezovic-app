@@ -72,6 +72,7 @@ const MODULE_ITEMS: Array<{
   { id: "meetings", label: "Sjednice i glasovanje", href: "/meetings", keywords: "zapisnici dnevni red ankete", icon: Calendar },
   { id: "lectures", label: "Predavanja i druženja", href: "/lectures", keywords: "događaji gosti radionice", icon: Mic },
   { id: "library", label: "Knjižnica", href: "/library", keywords: "knjige časopisi posudba katalog", icon: Library },
+  { id: "ai_library", label: "AI Knjižnica", href: "/ai-library", keywords: "ai knjižnica pretraga sadržaja knjige indeks rag semantička", icon: Sparkles },
   { id: "projects", label: "Projekti", href: "/projects", keywords: "projekti ciljevi tim doprinositelji", icon: FolderKanban },
   { id: "research", label: "Istraživanja", href: "/research", keywords: "upiti istraživanja rodoslovni građani", icon: FileSearch },
   { id: "archive", label: "Arhiv građe", href: "/archive", keywords: "dokumenti arhiva građa kontakti članovi preuzimanje", icon: Archive },

@@ -54,6 +54,7 @@ export type AccessCategory =
   | 'reports'
   | 'contacts'
   | 'library'
+  | 'ai_library'
   | 'lectures'
   | 'links'
   | 'gmail'
