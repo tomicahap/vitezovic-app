@@ -8,6 +8,7 @@ import {
 } from '@/lib/mailcrawl/db'
 import { buildSmartFollowUpEmail } from '@/lib/mailcrawl/ai'
 import { sendDonationEmail } from '@/lib/mailcrawl/mailer'
+import { isGoogleWorkspaceMailConfigured } from '@/lib/mail'
 import { DatabaseService } from '@/lib/database'
 import type { Lead } from '@/lib/mailcrawl/types'
 
@@ -98,6 +99,9 @@ export async function POST(
       message: `Testni podsjetnik poslan je na ${targetEmail}!`,
     })
   } catch (err: any) {
+    if (isGoogleWorkspaceMailConfigured()) {
+      return NextResponse.json({ ok: false, error: err?.message || 'Greška pri slanju testnog podsjetnika putem Google Workspace API-ja.' }, { status: 500 })
+    }
     let friendlyMessage = err?.message || 'Greška pri slanju testnog podsjetnika.'
     const host = (settings.smtp_host || '').toLowerCase()
     if (err?.code === 'EAUTH' || /535|authentication|badcredentials|invalid login/i.test(friendlyMessage)) {

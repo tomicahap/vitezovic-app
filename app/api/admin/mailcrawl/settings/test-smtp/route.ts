@@ -1,15 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCampaignSettings } from '@/lib/mailcrawl/db'
-import { verifySmtpConnection } from '@/lib/mailcrawl/mailer'
+import { verifySmtpConnection, verifyDonationMailConnection } from '@/lib/mailcrawl/mailer'
+import { isGoogleWorkspaceMailConfigured } from '@/lib/mail'
 import { requireMailcrawlAdmin } from '@/lib/mailcrawl/auth'
 
 export async function POST(req: NextRequest) {
   const auth = requireMailcrawlAdmin(req)
   if (!auth.ok) return auth.response
   let settings: any = {}
+  let forceSmtp = false
   try {
     const body = await req.json().catch(() => ({}))
+    forceSmtp = Boolean(body?.forceSmtp)
     settings = { ...getCampaignSettings(), ...(body || {}) }
+
+    if (!forceSmtp && isGoogleWorkspaceMailConfigured()) {
+      const wsRes = await verifyDonationMailConnection(settings, false)
+      return NextResponse.json({
+        ok: true,
+        channel: wsRes.channel,
+        emailAddress: wsRes.emailAddress,
+        message: `Google Workspace Gmail API veza je uspješna (${wsRes.emailAddress})! Svi donacijski e-mailovi šalju se putem Google Workspacea uz DKIM potpis.`,
+      })
+    }
 
     if (!settings.smtp_host || !settings.smtp_host.trim()) {
       return NextResponse.json({ ok: false, error: 'Unesite SMTP poslužitelj (Host).' }, { status: 400 })
@@ -22,8 +35,15 @@ export async function POST(req: NextRequest) {
     }
 
     await verifySmtpConnection(settings)
-    return NextResponse.json({ ok: true, message: 'SMTP veza uspješno uspostavljena!' })
+    return NextResponse.json({ ok: true, channel: 'smtp', message: 'Rezervna SMTP veza uspješno uspostavljena!' })
   } catch (err: any) {
+    if (!forceSmtp && isGoogleWorkspaceMailConfigured()) {
+      return NextResponse.json({
+        ok: false,
+        error: err?.message || 'Greška pri provjeri Google Workspace Gmail API veze.',
+        raw: err?.message,
+      }, { status: 400 })
+    }
     let friendlyMessage = err?.message || 'Greška pri provjeri SMTP poslužitelja'
     const host = (settings.smtp_host || '').toLowerCase()
 

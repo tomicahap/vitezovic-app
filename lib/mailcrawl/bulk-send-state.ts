@@ -10,6 +10,7 @@ import {
   updateLead,
 } from './db'
 import { createPooledSmtpTransporter, sendDonationEmail } from './mailer'
+import { getGoogleWorkspaceEmailStatus, isGoogleWorkspaceMailConfigured } from '@/lib/mail'
 import {
   buildGreeting,
   buildSmartFallbackEmail,
@@ -113,9 +114,12 @@ function clampDelaySec(val?: number): number {
 
 function validateSmtpSettingsOrThrow() {
   const settings = getCampaignSettings()
+  if (isGoogleWorkspaceMailConfigured()) {
+    return settings
+  }
   if (!settings.smtp_host?.trim() || !settings.smtp_user?.trim() || !settings.smtp_pass?.trim()) {
     throw new Error(
-      'SMTP postavke nisu potpune. Unesite SMTP poslužitelj, korisničko ime i lozinku u Postavkama kampanje.'
+      'Slanje e-pošte nije konfigurirano. Povežite Google Workspace (Gmail API) u glavnim Postavkama ili unesite rezervne SMTP podatke u Postavkama kampanje.'
     )
   }
   return settings
@@ -310,13 +314,16 @@ export function startBulkDonationSend(options: {
   }
   globalForBulkSend.__mailcrawlBulkSendJob = job
 
+  const wsStatus = getGoogleWorkspaceEmailStatus()
   addBulkLog(
-    `Pokrećem skupno slanje za ${eligible.length} kontakata (preskočeno u provjeri: ${preflight.skippedCount}, razmak: ${delaySec} s).`,
+    `Pokrećem skupno slanje za ${eligible.length} kontakata (preskočeno u provjeri: ${preflight.skippedCount}, razmak: ${delaySec} s, kanal: ${
+      wsStatus.configured ? `Google Workspace Gmail API (${wsStatus.mailbox})` : `SMTP (${settings.smtp_host})`
+    }).`,
     'info'
   )
 
   ;(async () => {
-    const transporter = createPooledSmtpTransporter(settings)
+    const transporter = wsStatus.configured ? undefined : createPooledSmtpTransporter(settings)
     try {
       for (let i = 0; i < eligible.length; i++) {
         if (abortController.signal.aborted || job.cancelled) {
@@ -381,7 +388,7 @@ export function startBulkDonationSend(options: {
           addBulkLog(`Neuspješno za ${lead.name} (${lead.email}): ${msg}`, 'error')
 
           if (job.consecutiveErrors >= 3) {
-            job.pausedReason = `Automatska pauza nakon 3 uzastopne SMTP greške: ${msg}`
+            job.pausedReason = `Automatska pauza nakon 3 uzastopne greške slanja: ${msg}`
             addBulkLog(job.pausedReason, 'warn')
             break
           }
@@ -403,9 +410,11 @@ export function startBulkDonationSend(options: {
         job.cancelled || job.pausedReason ? 'warn' : 'done'
       )
     } finally {
-      try {
-        transporter.close()
-      } catch {}
+      if (transporter) {
+        try {
+          transporter.close()
+        } catch {}
+      }
       job.running = false
       job.finishedAt = new Date().toISOString()
       globalForBulkSend.__mailcrawlBulkSendAbort = null
@@ -615,13 +624,16 @@ export function startBulkResend(options: {
   }
   globalForBulkSend.__mailcrawlBulkSendJob = job
 
+  const wsStatus = getGoogleWorkspaceEmailStatus()
   addBulkLog(
-    `Pokrećem skupni ${useShortFollowUp ? 'kratki podsjetnik' : 'ponovni poziv'} za ${eligible.length} kontakata (razmak: ${delaySec} s).`,
+    `Pokrećem skupni ${useShortFollowUp ? 'kratki podsjetnik' : 'ponovni poziv'} za ${eligible.length} kontakata (razmak: ${delaySec} s, kanal: ${
+      wsStatus.configured ? `Google Workspace Gmail API (${wsStatus.mailbox})` : `SMTP (${settings.smtp_host})`
+    }).`,
     'info'
   )
 
   ;(async () => {
-    const transporter = createPooledSmtpTransporter(settings)
+    const transporter = wsStatus.configured ? undefined : createPooledSmtpTransporter(settings)
     try {
       for (let i = 0; i < eligible.length; i++) {
         if (abortController.signal.aborted || job.cancelled) {
@@ -711,7 +723,7 @@ export function startBulkResend(options: {
           const msg = err?.message || 'Greška pri slanju'
           addBulkLog(`Neuspješno za ${job.currentName} (${recipient}): ${msg}`, 'error')
           if (job.consecutiveErrors >= 3) {
-            job.pausedReason = `Automatska pauza nakon 3 uzastopne SMTP greške: ${msg}`
+            job.pausedReason = `Automatska pauza nakon 3 uzastopne greške slanja: ${msg}`
             addBulkLog(job.pausedReason, 'warn')
             break
           }
@@ -733,9 +745,11 @@ export function startBulkResend(options: {
         job.cancelled || job.pausedReason ? 'warn' : 'done'
       )
     } finally {
-      try {
-        transporter.close()
-      } catch {}
+      if (transporter) {
+        try {
+          transporter.close()
+        } catch {}
+      }
       job.running = false
       job.finishedAt = new Date().toISOString()
       globalForBulkSend.__mailcrawlBulkSendAbort = null

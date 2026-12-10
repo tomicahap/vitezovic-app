@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db, getCampaignSettings } from '@/lib/mailcrawl/db'
 import { sendDonationEmail } from '@/lib/mailcrawl/mailer'
+import { isGoogleWorkspaceMailConfigured } from '@/lib/mail'
 import { requireMailcrawlAdmin } from '@/lib/mailcrawl/auth'
 import type { Lead } from '@/lib/mailcrawl/types'
 
@@ -39,6 +40,9 @@ export async function POST(
     await sendDonationEmail(tempLead, settings, targetEmail)
     return NextResponse.json({ ok: true, message: `Testni mail uspješno poslan na ${targetEmail}!` })
   } catch (err: any) {
+    if (isGoogleWorkspaceMailConfigured()) {
+      return NextResponse.json({ ok: false, error: err?.message || 'Greška pri slanju testnog e-maila putem Google Workspace API-ja.' }, { status: 500 })
+    }
     let friendlyMessage = err?.message || 'Greška pri slanju testnog e-maila'
     const host = (settings.smtp_host || '').toLowerCase()
 

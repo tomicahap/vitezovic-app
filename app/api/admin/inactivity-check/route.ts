@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { MemberService } from '@/src/services/member-service'
 import { SettingsService } from '@/src/services/settings-service'
 import { getAppDb, DatabaseService } from '@/lib/database'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, hasConfiguredEmailTransport, resolveDefaultSenderEmail } from '@/lib/mail'
 import { buildHrdMasterEmail, escapeHtml } from '@/lib/hrd-email-system'
 import { isBoardMember, getMemberActiveFunctions, formatDateTimeDMY } from '@/lib/utils'
 import { extractActor } from '@/lib/trash'
@@ -200,14 +200,14 @@ export async function POST(request: NextRequest) {
 
     inactivitySendInProgress = true
     try {
-      if (!settings.smtpHost) {
+      if (!hasConfiguredEmailTransport(settings)) {
         if (shouldSendManual) {
           return NextResponse.json(
-            { error: 'SMTP poslužitelj nije konfiguriran u Postavkama (E-mail).' },
+            { error: 'Slanje e-pošte nije konfigurirano (povežite Google Workspace ili podesite SMTP).' },
             { status: 400 }
           )
         }
-        return NextResponse.json({ ok: false, error: 'SMTP nije konfiguriran.' })
+        return NextResponse.json({ ok: false, error: 'Slanje e-pošte nije konfigurirano.' })
       }
 
       const memberService = new MemberService()
@@ -219,7 +219,7 @@ export async function POST(request: NextRequest) {
           ? [
               {
                 name: actor.name || 'Testni primatelj',
-                email: testEmail || settings.smtpFrom || settings.smtpUser || '',
+                email: testEmail || resolveDefaultSenderEmail(settings),
                 roleLabel: 'Testna provjera',
               },
             ].filter((r) => r.email && r.email.includes('@'))

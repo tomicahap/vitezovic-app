@@ -51,6 +51,52 @@ export function validateServiceAccountJson(rawJson?: string | null): {
   }
 }
 
+export interface GoogleWorkspaceEmailStatus {
+  configured: boolean
+  mailbox: string
+  clientEmail: string
+}
+
+/**
+ * Checks whether Google Workspace Service Account JSON and impersonated mailbox
+ * (e.g. rodoslovlje@rodoslovlje.hr) are configured and valid.
+ */
+export function getGoogleWorkspaceEmailStatus(settingsOverride?: any): GoogleWorkspaceEmailStatus {
+  let dbSettings: any = null
+  const getDbSettings = () => {
+    if (!dbSettings) {
+      dbSettings = DatabaseService.getSettings()
+    }
+    return dbSettings
+  }
+
+  const rawJson =
+    settingsOverride?.googleServiceAccountJson && String(settingsOverride.googleServiceAccountJson).trim()
+      ? String(settingsOverride.googleServiceAccountJson)
+      : getDbSettings()?.googleServiceAccountJson
+
+  const rawMailbox =
+    settingsOverride?.gmailMailbox && String(settingsOverride.gmailMailbox).trim()
+      ? String(settingsOverride.gmailMailbox)
+      : getDbSettings()?.gmailMailbox
+
+  const mailbox = String(rawMailbox || '').trim()
+  if (!mailbox || !mailbox.includes('@')) {
+    return { configured: false, mailbox: '', clientEmail: '' }
+  }
+
+  const validation = validateServiceAccountJson(rawJson)
+  if (!validation.valid || !validation.credentials) {
+    return { configured: false, mailbox: '', clientEmail: '' }
+  }
+
+  return {
+    configured: true,
+    mailbox,
+    clientEmail: validation.credentials.client_email,
+  }
+}
+
 export interface GoogleWorkspaceConfigOptions {
   rawJsonOverride?: string | null
   targetEmailOverride?: string | null

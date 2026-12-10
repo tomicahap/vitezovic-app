@@ -6,7 +6,7 @@ import { confirmAction } from "@/components/ui/confirm-dialog"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import * as z from "zod"
-import { Eye, EyeOff, Lock, Save, Upload, Settings as SettingsIcon, Plus, MapPin, List, Mail, Database, Download, RefreshCw, FileStack, GripVertical, Trash, ChevronDown, ChevronUp, AlertTriangle, ShieldCheck, CheckCircle2, FileJson, Inbox, Copy, Check, ExternalLink, KeyRound, Globe, Server, Search, FileText, Sparkles, Filter, Terminal, Shield, Printer, Wrench, Megaphone, Users, HardDrive, HeartHandshake } from "lucide-react"
+import { Eye, EyeOff, Lock, Save, Upload, Settings as SettingsIcon, Plus, MapPin, List, Mail, Database, Download, RefreshCw, FileStack, GripVertical, Trash, ChevronDown, ChevronUp, AlertTriangle, ShieldCheck, CheckCircle2, FileJson, Inbox, Copy, Check, ExternalLink, KeyRound, Globe, Server, Search, FileText, Sparkles, Filter, Terminal, Shield, Printer, Wrench, Megaphone, Users, HardDrive, HeartHandshake, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -303,6 +303,7 @@ export function SettingsContent() {
     smtpFrom: settings.smtpFrom || "",
     smtpSecure: !!settings.smtpSecure
   })
+  const [isTestingWorkspaceEmail, setIsTestingWorkspaceEmail] = useState(false)
 
   const [emailConfig, setEmailConfig] = useState({
     subject: settings.paymentEmailSubject || "",
@@ -1885,20 +1886,20 @@ export function SettingsContent() {
             )}
 
             <div className="grid gap-6 xl:grid-cols-2">
-              {/* Status zajedničkog Gmail INBOX-a (uređuje se na kartici Google Workspace) */}
+              {/* Status Google Workspace (Gmail API) — primarni kanal slanja za sve e-mailove */}
               {user?.role === 'admin' && (
-                <Card className="xl:col-span-2 border-primary/20 shadow-xs">
+                <Card className={`xl:col-span-2 shadow-xs ${gmailConnectionStatus.connected ? 'border-emerald-300 bg-emerald-50/40' : 'border-primary/20'}`}>
                   <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-start gap-3">
-                      <Inbox className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                      <Inbox className={`h-5 w-5 mt-0.5 shrink-0 ${gmailConnectionStatus.connected ? 'text-emerald-700' : 'text-primary'}`} />
                       <div className="space-y-0.5">
                         <p className="text-sm font-bold flex items-center gap-2 flex-wrap">
-                          Google Workspace — Zajednički INBOX
+                          Google Workspace — Primarni kanal za sve e-mailove (Gmail API + DKIM)
                           {gmailConnectionStatus.loading ? (
                             <Badge variant="outline" className="text-[10px]">Provjera...</Badge>
                           ) : gmailConnectionStatus.connected ? (
                             <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200 text-[10px]">
-                              Povezano: {gmailConnectionStatus.emailAddress}
+                              Aktivno: {gmailConnectionStatus.emailAddress}
                             </Badge>
                           ) : (
                             <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 text-[10px]">
@@ -1907,11 +1908,58 @@ export function SettingsContent() {
                           )}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          Svi parametri Google Service Accounta, Domain-Wide Delegation ključa i Google Drivea nalaze se na kartici „Google Workspace”.
+                          {gmailConnectionStatus.connected
+                            ? `Svi sistemski e-mailovi (pozivnice, članarine, obavijesti, ankete, istraživanja) i donacijske kampanje automatski se šalju putem Google Workspace API-ja s adrese ${gmailConnectionStatus.emailAddress} uz valjan DKIM potpis domene.`
+                            : "Svi parametri Google Service Accounta, Domain-Wide Delegation ključa i Google Drivea nalaze se na kartici „Google Workspace”."}
                         </p>
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-2 shrink-0">
+                      {gmailConnectionStatus.connected && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isTestingWorkspaceEmail}
+                          className="gap-1.5 text-xs bg-[#1E3A5F] hover:bg-[#162C49] text-white border border-[#D97706]"
+                          onClick={async () => {
+                            const recipient =
+                              (user?.email && user.email.includes("@") ? user.email : "") ||
+                              gmailConnectionStatus.emailAddress ||
+                              ""
+                            setIsTestingWorkspaceEmail(true)
+                            setNotification("")
+                            setLogoError("")
+                            try {
+                              const res = await fetch("/api/admin/settings/test-email", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  testRecipient: recipient,
+                                  forceSmtp: false,
+                                }),
+                              })
+                              const data = await res.json().catch(() => ({}))
+                              if (res.ok && data.success) {
+                                const msg = data.message || `Testni e-mail poslan putem Google Workspace API-ja na ${recipient}!`
+                                setNotification(msg)
+                                toast.success(msg)
+                              } else {
+                                const errMsg = data.error || "Greška pri slanju testnog e-maila putem Google Workspace API-ja."
+                                setLogoError(errMsg)
+                                toast.error(errMsg)
+                              }
+                            } catch {
+                              setLogoError("Greška pri spajanju na API.")
+                              toast.error("Greška pri spajanju na API.")
+                            } finally {
+                              setIsTestingWorkspaceEmail(false)
+                            }
+                          }}
+                        >
+                          {isTestingWorkspaceEmail ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                          {isTestingWorkspaceEmail ? "Šaljem..." : "Pošalji testni e-mail (Gmail API)"}
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="sm"
@@ -1933,17 +1981,26 @@ export function SettingsContent() {
                 </Card>
               )}
 
-              {/* SMTP Settings */}
+              {/* SMTP Settings (Rezervni / Fallback) */}
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
-                    <Mail className="h-5 w-5 text-primary" /> SMTP Server
+                    <Mail className="h-5 w-5 text-primary" /> SMTP poslužitelj (Rezervni / Fallback)
                   </CardTitle>
                   <CardDescription>
-                    Konfiguracija servera za slanje službenih obavijesti društva.
+                    {gmailConnectionStatus.connected
+                      ? "Rezervni kanal — koristi se samo ako Google Workspace Gmail API nije povezan."
+                      : "Konfiguracija poslužitelja za slanje službenih obavijesti društva."}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  {gmailConnectionStatus.connected && (
+                    <Alert className="border-emerald-200 bg-emerald-50/70 text-emerald-900">
+                      <AlertDescription className="text-xs">
+                        Google Workspace Gmail API je aktivan ({gmailConnectionStatus.emailAddress}). Svi sistemski i donacijski e-mailovi šalju se automatski putem Google Workspacea uz DKIM potpis — donja SMTP polja služe isključivo kao rezerva.
+                      </AlertDescription>
+                    </Alert>
+                  )}
                   <div className="grid gap-4 sm:grid-cols-2">
                     <div className="space-y-2">
                       <Label htmlFor="smtpHostNew">SMTP Host</Label>
@@ -2003,18 +2060,29 @@ export function SettingsContent() {
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-border">
                     <Button size="sm" variant="outline" className={ACTION_BUTTON_STYLES.cancelSm} onClick={async () => {
-                       setNotification("Testiranje SMTP veze...")
+                       setNotification("Testiranje rezervnog SMTP poslužitelja...")
+                       setLogoError("")
                        try {
                          const response = await fetch('/api/admin/settings/test-email', {
                            method: 'POST',
                            headers: { 'Content-Type': 'application/json' },
-                           body: JSON.stringify(smtpConfig)
+                           body: JSON.stringify({ ...smtpConfig, forceSmtp: true })
                          })
                          const data = await response.json()
-                         if (data.success) setNotification("Testni e-mail je uspješno poslan!")
-                         else setLogoError(data.error || "Greška pri slanju.")
-                       } catch (err) { setLogoError("Greška pri spajanju na API.") }
-                    }}><RefreshCw className="h-3.5 w-3.5" /> Testiraj vezu</Button>
+                         if (data.success) {
+                           const msg = data.message || "Testni e-mail putem SMTP-a je uspješno poslan!"
+                           setNotification(msg)
+                           toast.success(msg)
+                         } else {
+                           const errMsg = data.error || "Greška pri slanju putem SMTP-a."
+                           setLogoError(errMsg)
+                           toast.error(errMsg)
+                         }
+                       } catch {
+                         setLogoError("Greška pri spajanju na API.")
+                         toast.error("Greška pri spajanju na API.")
+                       }
+                    }}><RefreshCw className="h-3.5 w-3.5" /> Testiraj rezervni SMTP</Button>
                     <SaveActionButton label="Spremi SMTP" size="sm" onClick={handleSaveSMTP} />
                   </div>
                 </CardContent>

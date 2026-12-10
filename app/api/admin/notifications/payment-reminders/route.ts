@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { MemberService } from '@/src/services/member-service'
 import { SettingsService } from '@/src/services/settings-service'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, hasConfiguredEmailTransport, resolveDefaultSenderEmail } from '@/lib/mail'
 import { computeMemberStates, StatusSettings } from '@/lib/member-status'
 import { DatabaseService } from '@/lib/database'
 import { buildHrdMasterEmail, escapeHtml } from '@/lib/hrd-email-system'
@@ -39,8 +39,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Postavke sustava nisu pronađene.' }, { status: 404 })
     }
 
-    if (!settings.smtpHost || !settings.smtpFrom) {
-      return NextResponse.json({ error: 'SMTP poslužitelj nije konfiguriran u postavkama sustava.' }, { status: 400 })
+    if (!hasConfiguredEmailTransport(settings)) {
+      return NextResponse.json({ error: 'Slanje e-pošte nije konfigurirano u postavkama sustava (Google Workspace ili SMTP).' }, { status: 400 })
     }
 
     const body = await request.json()
@@ -335,7 +335,7 @@ export async function POST(request: NextRequest) {
         membersToNotify.find((m) => !m?.doNotContact) ||
         membersToNotify[0] || {
           name: 'Ivan Horvat',
-          email: settings.smtpFrom,
+          email: resolveDefaultSenderEmail(settings),
           registryNumber: '001',
           membershipNumber: '001',
           lastPaymentReminderAt: new Date(Date.now() - cooldownDays * 86400000).toISOString(),
@@ -358,7 +358,7 @@ export async function POST(request: NextRequest) {
         sender,
       })
 
-      const targetRecipient = testEmail?.trim() || settings.smtpFrom
+      const targetRecipient = testEmail?.trim() || resolveDefaultSenderEmail(settings)
       await sendEmail({
         to: targetRecipient,
         subject: `[TEST] ${memberSubject}`,

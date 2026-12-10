@@ -24,7 +24,7 @@ import { getCampaignSettings, isOptedOut } from '@/lib/mailcrawl/db'
 import { recordApiUsage } from '@/lib/mailcrawl/usage'
 import type { CampaignSettings } from '@/lib/mailcrawl/types'
 import { assertEmailsAllowedToContact } from '@/lib/do-not-contact'
-import { getGoogleWorkspaceClients } from '@/lib/google-auth'
+import { getGoogleWorkspaceClients, getGoogleWorkspaceEmailStatus, formatGmailError } from '@/lib/google-auth'
 import { buildRawMimeMessage } from '@/lib/mime-builder'
 import { sendEmail } from '@/lib/mail'
 
@@ -537,8 +537,63 @@ export async function deliverDonationThankYouEmail(params: {
   ).trim()
 
   let lastError = ''
+  const wsStatus = getGoogleWorkspaceEmailStatus()
 
-  // 1. Pokušaj putem konfiguriranog SMTP-a kampanje donacija
+  // 1. Primarni kanal: Google Workspace Gmail API (DKIM potpis domene rodoslovlje.hr)
+  if (wsStatus.configured) {
+    try {
+      const { gmail, targetEmail } = getGoogleWorkspaceClients({ requireTargetEmail: true })
+      const mappedInline = (params.inlineAttachments || []).map((att) => ({
+        filename: att.filename,
+        mimeType: att.contentType || 'image/png',
+        contentBase64: Buffer.isBuffer(att.content)
+          ? att.content.toString('base64')
+          : String(att.content || ''),
+        contentId: att.cid,
+      }))
+
+      const rawMime = await buildRawMimeMessage({
+        from: targetEmail,
+        fromDisplayName: senderName,
+        to: recipient,
+        subject: effectiveSubject,
+        htmlBody: params.html,
+        textBody: params.plainText,
+        inlineAttachments: mappedInline,
+      })
+
+      const sendRes = await gmail.users.messages.send({
+        userId: 'me',
+        requestBody: { raw: rawMime },
+      })
+      const newMsgId = sendRes.data.id || null
+
+      if (!params.isTest && newMsgId) {
+        try {
+          MailSendersDB.recordSender({
+            messageId: newMsgId,
+            threadId: sendRes.data.threadId || undefined,
+            userId: params.sender?.userId !== undefined ? String(params.sender.userId) : 'admin',
+            userName: params.sender?.userName || 'Administrator',
+            userRole: params.sender?.userRole || 'admin',
+            actionType: 'donation_thank_you',
+            recipient,
+            subject: effectiveSubject,
+          })
+        } catch {}
+      }
+
+      return { sent: true, channel: 'gmail', messageId: newMsgId }
+    } catch (gmailErr: any) {
+      return {
+        sent: false,
+        channel: 'gmail',
+        error: formatGmailError(gmailErr, wsStatus.mailbox) || gmailErr?.message || 'Greška pri slanju putem Google Workspace API-ja.',
+      }
+    }
+  }
+
+  // 2. Rezervni kanal: konfigurirani SMTP kampanje donacija (samo ako Google Workspace nije konfiguriran)
   if (
     campaignSettings.smtp_host &&
     campaignSettings.smtp_user &&
@@ -565,55 +620,7 @@ export async function deliverDonationThankYouEmail(params: {
     }
   }
 
-  // 2. Fallback: Gmail Workspace API
-  try {
-    const { gmail, targetEmail } = getGoogleWorkspaceClients({ requireTargetEmail: true })
-    const mappedInline = (params.inlineAttachments || []).map((att) => ({
-      filename: att.filename,
-      mimeType: att.contentType || 'image/png',
-      contentBase64: Buffer.isBuffer(att.content)
-        ? att.content.toString('base64')
-        : String(att.content || ''),
-      contentId: att.cid,
-    }))
-
-    const rawMime = await buildRawMimeMessage({
-      from: targetEmail,
-      fromDisplayName: senderName,
-      to: recipient,
-      subject: effectiveSubject,
-      htmlBody: params.html,
-      textBody: params.plainText,
-      inlineAttachments: mappedInline,
-    })
-
-    const sendRes = await gmail.users.messages.send({
-      userId: 'me',
-      requestBody: { raw: rawMime },
-    })
-    const newMsgId = sendRes.data.id || null
-
-    if (!params.isTest && newMsgId) {
-      try {
-        MailSendersDB.recordSender({
-          messageId: newMsgId,
-          threadId: sendRes.data.threadId || undefined,
-          userId: params.sender?.userId !== undefined ? String(params.sender.userId) : 'admin',
-          userName: params.sender?.userName || 'Administrator',
-          userRole: params.sender?.userRole || 'admin',
-          actionType: 'donation_thank_you',
-          recipient,
-          subject: effectiveSubject,
-        })
-      } catch {}
-    }
-
-    return { sent: true, channel: 'gmail', messageId: newMsgId }
-  } catch (gmailErr: any) {
-    if (!lastError) lastError = gmailErr?.message || ''
-  }
-
-  // 3. Fallback: Sistemski SMTP iz glavnih postavki CMS-a
+  // 3. Rezervni kanal: Sistemski SMTP iz glavnih postavki CMS-a
   if (appSettings?.smtpHost && appSettings?.smtpFrom) {
     try {
       const info = await sendEmail({
@@ -623,6 +630,7 @@ export async function deliverDonationThankYouEmail(params: {
         html: params.html,
         config: appSettings,
         attachments: params.inlineAttachments,
+        forceSmtp: true,
       })
       return {
         sent: true,

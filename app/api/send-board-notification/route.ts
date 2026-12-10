@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, hasConfiguredEmailTransport, resolveDefaultSenderEmail } from '@/lib/mail'
 import { SettingsService } from '@/src/services/settings-service'
 import { DatabaseService } from '@/lib/database'
 import { MemberService } from '@/src/services/member-service'
@@ -30,8 +30,8 @@ export async function POST(request: NextRequest) {
     const settings: any = await settingsService.getSettings()
     const sender = resolveServerSenderIdentity(rawSender, settings)
 
-    if (!settings || !settings.smtpFrom || !settings.smtpHost) {
-      return NextResponse.json({ error: 'SMTP poslužitelj nije konfiguriran u postavkama sustava.' }, { status: 400 })
+    if (!settings || !hasConfiguredEmailTransport(settings)) {
+      return NextResponse.json({ error: 'Slanje e-pošte nije konfigurirano u postavkama sustava (Google Workspace ili SMTP).' }, { status: 400 })
     }
 
     const eventDefaults = getDefaultEventEmailContent(type === 'meeting' ? 'meeting' : 'lecture', item)
@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
     // Normaliziraj listu email adresa i isključi članove s oznakom "Ne kontaktirati"
     const blockedEmails = getDoNotContactEmailSet()
     const rawEmailList: { email: string; name?: string }[] = testOnly
-      ? [{ email: testEmail?.trim() || settings.smtpFrom, name: 'Testni primatelj' }]
+      ? [{ email: testEmail?.trim() || resolveDefaultSenderEmail(settings), name: 'Testni primatelj' }]
       : (recipients || []).map((r: any) => {
           if (typeof r === 'string') return { email: r }
           return { email: r.email, name: r.name }

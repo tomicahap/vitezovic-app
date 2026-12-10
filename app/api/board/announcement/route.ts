@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, hasConfiguredEmailTransport, resolveDefaultSenderEmail } from '@/lib/mail'
 import { SettingsService } from '@/src/services/settings-service'
 import { MemberService, isAdminRecord } from '@/src/services/member-service'
 import { DatabaseService, getAppDb } from '@/lib/database'
@@ -240,9 +240,9 @@ export async function POST(request: NextRequest) {
 
     const settingsService = new SettingsService()
     const settings: any = await settingsService.getSettings()
-    if (!settings || !settings.smtpHost || !settings.smtpFrom) {
+    if (!settings || !hasConfiguredEmailTransport(settings)) {
       return NextResponse.json(
-        { error: 'SMTP poslužitelj nije konfiguriran u postavkama sustava.' },
+        { error: 'Slanje e-pošte nije konfigurirano u postavkama sustava (Google Workspace ili SMTP).' },
         { status: 400 }
       )
     }
@@ -465,7 +465,7 @@ export async function POST(request: NextRequest) {
       }
     } else {
       const actorValidEmail = actor.email && actor.email.includes('@') ? actor.email.trim() : ''
-      const targetTestEmail = String(testEmail || '').trim() || actorValidEmail || settings.smtpFrom
+      const targetTestEmail = String(testEmail || '').trim() || actorValidEmail || resolveDefaultSenderEmail(settings)
       if (!targetTestEmail || !targetTestEmail.includes('@')) {
         return NextResponse.json({ error: 'Unesite valjanu testnu e-mail adresu.' }, { status: 400 })
       }

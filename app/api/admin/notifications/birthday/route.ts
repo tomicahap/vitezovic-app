@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { MemberService } from '@/src/services/member-service'
 import { SettingsService } from '@/src/services/settings-service'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, hasConfiguredEmailTransport, resolveDefaultSenderEmail } from '@/lib/mail'
 import { DatabaseService } from '@/lib/database'
 import { buildHrdMasterEmail, escapeHtml } from '@/lib/hrd-email-system'
 import { formatDateDMY } from '@/lib/utils'
@@ -18,9 +18,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Postavke sustava nisu pronađene.' }, { status: 404 })
     }
 
-    if (!settings.smtpHost || !settings.smtpFrom) {
+    if (!hasConfiguredEmailTransport(settings)) {
       return NextResponse.json(
-        { error: 'SMTP poslužitelj nije konfiguriran u postavkama sustava.' },
+        { error: 'Slanje e-pošte nije konfigurirano u postavkama sustava (Google Workspace ili SMTP).' },
         { status: 400 }
       )
     }
@@ -96,7 +96,7 @@ export async function POST(request: NextRequest) {
 
     const now = new Date().toISOString()
     const targetRecipient = testOnly
-      ? testEmail?.trim() || settings.smtpFrom
+      ? testEmail?.trim() || resolveDefaultSenderEmail(settings)
       : member.email
 
     await sendEmail({

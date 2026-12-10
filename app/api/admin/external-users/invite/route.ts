@@ -2,7 +2,7 @@ import crypto from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { DatabaseService, ExternalUsersDB } from '@/lib/database'
 import { SettingsService } from '@/src/services/settings-service'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, resolveDefaultSenderEmail } from '@/lib/mail'
 import { buildHrdMasterEmail, escapeHtml } from '@/lib/hrd-email-system'
 import { hashPassword } from '@/lib/password-hash'
 import { extractActor } from '@/lib/trash'
@@ -91,7 +91,7 @@ export async function POST(request: NextRequest) {
     })
 
     const recipientEmail = testOnly
-      ? String(testEmail || '').trim() || settings?.smtpFrom || extUser.email
+      ? String(testEmail || '').trim() || resolveDefaultSenderEmail(settings)
       : extUser.email
     const finalSubject = testOnly ? `[TEST] ${emailSubject}` : emailSubject
     const sentAt = new Date().toISOString()

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCampaignSettings } from '@/lib/mailcrawl/db'
 import { createSmtpTransporter, composeEmailContent } from '@/lib/mailcrawl/mailer'
+import { getGoogleWorkspaceEmailStatus, sendViaGoogleWorkspaceApi } from '@/lib/mail'
 import { assertEmailsAllowedToContact, DoNotContactBlockedError } from '@/lib/do-not-contact'
 import { requireMailcrawlAdmin } from '@/lib/mailcrawl/auth'
 
@@ -8,10 +9,21 @@ export async function POST(req: NextRequest) {
   const auth = requireMailcrawlAdmin(req)
   if (!auth.ok) return auth.response
   let settings: any = {}
+  let forceSmtp = false
+  let usingWorkspace = false
   try {
     const body = await req.json().catch(() => ({}))
+    forceSmtp = Boolean(body?.forceSmtp)
     settings = { ...getCampaignSettings(), ...(body.settings || body || {}) }
-    const recipient = (body.recipient || settings.sender_email || 'rodoslovlje@rodoslovlje.hr').trim()
+    const wsStatus = getGoogleWorkspaceEmailStatus()
+    usingWorkspace = !forceSmtp && wsStatus.configured
+
+    const recipient = (
+      body.recipient ||
+      (usingWorkspace ? wsStatus.mailbox : '') ||
+      settings.sender_email ||
+      'rodoslovlje@rodoslovlje.hr'
+    ).trim()
 
     if (!recipient || !recipient.includes('@')) {
       return NextResponse.json({ ok: false, error: 'Unesite valjanu e-mail adresu za primanje testnog maila.' }, { status: 400 })
@@ -24,21 +36,32 @@ export async function POST(req: NextRequest) {
       }
       throw err
     }
-    if (!settings.smtp_host || !settings.smtp_user || !settings.smtp_pass) {
-      return NextResponse.json({ ok: false, error: 'Unesite SMTP poslužitelj, korisničko ime i lozinku prije slanja testnog maila.' }, { status: 400 })
+
+    if (!usingWorkspace && (!settings.smtp_host || !settings.smtp_user || !settings.smtp_pass)) {
+      return NextResponse.json({ ok: false, error: 'Unesite SMTP poslužitelj, korisničko ime i lozinku prije slanja testnog maila (ili povežite Google Workspace).' }, { status: 400 })
     }
 
-    const transporter = createSmtpTransporter(settings)
+    const senderEmail = (
+      (usingWorkspace ? wsStatus.mailbox : '') ||
+      settings.sender_email ||
+      settings.smtp_user ||
+      'rodoslovlje@rodoslovlje.hr'
+    ).trim()
+    const senderName = (settings.sender_name || 'Hrvatsko rodoslovno društvo').trim()
 
     // Build sample content using composeEmailContent
     const sampleLead = {
       name: 'Testni Primatelj',
       email: recipient,
-      email_subject: '[TEST] Provjera SMTP postavki donacija - Hrvatsko rodoslovno društvo',
-      email_body: `Poštovani,\n\nOvo je testni e-mail poslan iz modula za donacije i kampanje aplikacije Hrvatskog rodoslovnog društva.\n\nDetalji poslužitelja:\n• Poslužitelj (Host): ${settings.smtp_host}\n• Port: ${settings.smtp_port} (Sigurna veza: ${settings.smtp_secure})\n• Prijavljeni korisnik: ${settings.smtp_user}\n• Vrijeme slanja: ${new Date().toLocaleString('hr-HR')}\n\nAko vidite ovu poruku, Vaše SMTP postavke su u potpunosti ispravne i spremne za rad!`
+      email_subject: usingWorkspace
+        ? '[TEST] Provjera Google Workspace Gmail API (DKIM) donacija - Hrvatsko rodoslovno društvo'
+        : '[TEST] Provjera SMTP postavki donacija - Hrvatsko rodoslovno društvo',
+      email_body: usingWorkspace
+        ? `Poštovani,\n\nOvo je testni e-mail poslan iz modula za donacije i kampanje aplikacije Hrvatskog rodoslovnog društva.\n\nDetalji slanja:\n• Kanal slanja: Google Workspace Gmail API (DKIM potpis domene rodoslovlje.hr)\n• Službeni račun: ${wsStatus.mailbox}\n• Vrijeme slanja: ${new Date().toLocaleString('hr-HR')}\n\nAko vidite ovu poruku, slanje donacijskih kampanja putem Google Workspacea je u potpunosti ispravno i spremno za rad!`
+        : `Poštovani,\n\nOvo je testni e-mail poslan iz modula za donacije i kampanje aplikacije Hrvatskog rodoslovnog društva.\n\nDetalji poslužitelja:\n• Poslužitelj (Host): ${settings.smtp_host}\n• Port: ${settings.smtp_port} (Sigurna veza: ${settings.smtp_secure})\n• Prijavljeni korisnik: ${settings.smtp_user}\n• Vrijeme slanja: ${new Date().toLocaleString('hr-HR')}\n\nAko vidite ovu poruku, Vaše SMTP postavke su u potpunosti ispravne i spremne za rad!`,
     }
 
-    const { html, plainText, barcodeBuffer, logoAttachment } = await composeEmailContent(sampleLead, settings, true)
+    const { html, plainText, barcodeBuffer, sepaQrBuffer, logoAttachment } = await composeEmailContent(sampleLead, settings, true)
 
     const attachments: any[] = []
     if (barcodeBuffer && String(settings.include_hub3_barcode) !== 'false') {
@@ -49,13 +72,43 @@ export async function POST(req: NextRequest) {
         contentType: 'image/png'
       })
     }
+    if (sepaQrBuffer && String(settings.include_sepa_qr ?? 'true') !== 'false') {
+      attachments.push({
+        filename: 'donacija-sepa-qr.png',
+        content: sepaQrBuffer,
+        cid: 'sepaqr@rodoslovlje.hr',
+        contentType: 'image/png'
+      })
+    }
     if (logoAttachment) {
       attachments.push(logoAttachment)
     }
 
-    const senderEmail = (settings.sender_email || settings.smtp_user || 'rodoslovlje@rodoslovlje.hr').trim()
-    const senderName = (settings.sender_name || 'Hrvatsko rodoslovno društvo').trim()
+    if (usingWorkspace) {
+      await sendViaGoogleWorkspaceApi(
+        {
+          from: `"${senderName.replace(/"/g, '')}" <${wsStatus.mailbox}>`,
+          replyTo: senderEmail || wsStatus.mailbox,
+          to: recipient,
+          subject: sampleLead.email_subject,
+          text: plainText,
+          html,
+          attachments,
+        },
+        {
+          targetEmailOverride: wsStatus.mailbox,
+          defaultDisplayName: senderName,
+        }
+      )
 
+      return NextResponse.json({
+        ok: true,
+        channel: 'google_workspace_api',
+        message: `Testni e-mail uspješno je poslan putem Google Workspace API-ja (${wsStatus.mailbox}) na adresu: ${recipient}`,
+      })
+    }
+
+    const transporter = createSmtpTransporter(settings)
     await transporter.sendMail({
       from: `"${senderName}" <${senderEmail}>`,
       to: recipient,
@@ -67,9 +120,17 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      channel: 'smtp',
       message: `Testni e-mail je uspješno poslan na adresu: ${recipient}`
     })
   } catch (err: any) {
+    if (usingWorkspace) {
+      return NextResponse.json({
+        ok: false,
+        error: err?.message || 'Greška pri slanju testnog e-maila putem Google Workspace API-ja.',
+        raw: err?.message,
+      }, { status: 400 })
+    }
     let friendlyMessage = err?.message || 'Greška pri slanju testnog e-maila'
     const host = (settings.smtp_host || '').toLowerCase()
 

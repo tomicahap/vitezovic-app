@@ -21,6 +21,7 @@ import {
   Upload,
 } from "lucide-react"
 import { useAuth } from "@/contexts/auth-context"
+import { useSettings } from "@/contexts/settings-context"
 import { SaveActionButton } from "@/components/ui/action-bar"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -104,6 +105,12 @@ export function DonationsSettingsPanel({
   onError,
 }: DonationsSettingsPanelProps) {
   const { user } = useAuth()
+  const { settings: appSettings } = useSettings()
+  const workspaceActive = Boolean(
+    appSettings?.hasGoogleServiceAccount &&
+    appSettings?.gmailMailbox &&
+    String(appSettings.gmailMailbox).includes("@")
+  )
   const [settings, setSettings] = React.useState<CampaignSettings | null>(externalSettings || null)
   const [loading, setLoading] = React.useState(!externalSettings)
   const [saving, setSaving] = React.useState(false)
@@ -1023,12 +1030,12 @@ export function DonationsSettingsPanel({
             </div>
           </div>
 
-          {/* SMTP Server */}
+          {/* Slanje e-pošte (Google Workspace API / Rezervni SMTP) */}
           <div className="rounded-xl border bg-card p-5 shadow-sm space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b pb-3 gap-2">
               <div className="flex items-center gap-2">
                 <Mail className="h-4 w-4 text-primary" />
-                <h3 className="font-semibold text-sm">SMTP poslužitelj za slanje</h3>
+                <h3 className="font-semibold text-sm">Slanje e-pošte (Google Workspace API / Rezervni SMTP)</h3>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <Button
@@ -1052,10 +1059,24 @@ export function DonationsSettingsPanel({
                   className="text-xs h-7"
                 >
                   {testSmtpLoading ? <RefreshCw className="h-3 w-3 animate-spin mr-1" /> : null}
-                  Testiraj SMTP vezu
+                  {workspaceActive ? "Testiraj Google Workspace vezu" : "Testiraj SMTP vezu"}
                 </Button>
               </div>
             </div>
+
+            {workspaceActive && (
+              <div className="flex items-start gap-2.5 rounded-lg border border-emerald-300 bg-emerald-50/70 p-3 text-xs text-emerald-950">
+                <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-emerald-900">
+                    Aktivan primarni kanal: Google Workspace Gmail API ({appSettings.gmailMailbox})
+                  </p>
+                  <p className="text-emerald-800/90 leading-relaxed">
+                    Svi donacijski pozivi, skupna slanja, podsjetnici, zahvale i testni e-mailovi automatski se šalju izravno preko Google Workspacea uz valjan DKIM potpis domene. SMTP polja ispod nisu potrebna i služe samo kao rezerva.
+                  </p>
+                </div>
+              </div>
+            )}
 
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import crypto from "crypto"
 import { MemberService } from "@/src/services/member-service"
 import { SettingsService } from "@/src/services/settings-service"
-import { sendEmail } from "@/lib/mail"
+import { sendEmail, hasConfiguredEmailTransport, resolveDefaultSenderEmail } from "@/lib/mail"
 import { DatabaseService } from "@/lib/database"
 import { generateMemberPdfBuffer, sanitizePdfFileNamePart } from "@/lib/member-pdf"
 import {
@@ -27,9 +27,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Postavke sustava nisu pronađene." }, { status: 404 })
     }
 
-    if (!settings.smtpHost || !settings.smtpFrom) {
+    if (!hasConfiguredEmailTransport(settings)) {
       return NextResponse.json(
-        { error: "SMTP poslužitelj nije konfiguriran u postavkama sustava." },
+        { error: "Slanje e-pošte nije konfigurirano u postavkama sustava (Google Workspace ili SMTP)." },
         { status: 400 }
       )
     }
@@ -75,7 +75,7 @@ export async function POST(request: NextRequest) {
         allowedSampleMembers[0] || {
           id: 1,
           name: "Ivan Horvat",
-          email: settings.smtpFrom,
+          email: resolveDefaultSenderEmail(settings),
         }
 
       // Testni mail nikad ne koristi niti mijenja stvarni token člana u bazi
@@ -129,7 +129,7 @@ export async function POST(request: NextRequest) {
         sender,
       })
 
-      const targetRecipient = testEmail?.trim() || settings.smtpFrom
+      const targetRecipient = testEmail?.trim() || resolveDefaultSenderEmail(settings)
 
       await sendEmail({
         to: targetRecipient,

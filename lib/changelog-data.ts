@@ -12,11 +12,31 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v10.12.2026",
+    dateLabel: "10/12/2026",
+    title: "Slanje svih sistemskih i donacijskih e-mailova putem Google Workspace Gmail API-ja (DKIM)",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Jedinstveno slanje svih sistemskih e-mailova putem Google Workspace Gmail API-ja (lib/google-auth.ts, lib/mail.ts): kada su u Postavkama povezani Google Service Account i službeni račun društva (gmailMailbox, npr. rodoslovlje@rodoslovlje.hr), svi sistemski e-mailovi (članarine, pozivnice, dopuna podataka, obavijesti tijelima, sjednice/predavanja, ankete, izvješća, rođendani, neaktivnost, zaboravljena lozinka) automatski se šalju kroz Gmail API s punim RFC 2822 MIME paketom, privitcima i ugrađenim slikama, uz ispravan DKIM potpis domene rodoslovlje.hr. SMTP ostaje isključivo rezervni kanal."
+      },
+      {
+        type: "novo",
+        text: "Potpuno prebacivanje modula Donacija & Kampanja na Google Workspace Gmail API (lib/mailcrawl/mailer.ts, lib/mailcrawl/bulk-send-state.ts, lib/mailcrawl/thank-you.ts, app/api/admin/mailcrawl/settings/test-smtp/route.ts, app/api/admin/mailcrawl/settings/send-test-email/route.ts): pojedinačni pozivi, skupna slanja, ponovni podsjetnici, zahvalnice za donacije i testni e-mailovi šalju se primarno preko Google Workspace API-ja bez potrebe za SMTP lozinkom i bez tihog pada na nepotpisani SMTP."
+      },
+      {
+        type: "poboljsanje",
+        text: "Uklonjene krute provjere SMTP polja na poslužitelju i jasno sučelje u Postavkama i Donacijama (app/api/admin/settings/test-email/route.ts, components/settings-content.tsx, components/donations-settings-panel.tsx): API rute više ne blokiraju slanje ako je aktivan Google Workspace bez upisanog SMTP-a, a u Postavkama i Donacijama prikazuje se aktivan Google Workspace Gmail API status s izravnim gumbima za testiranje veze i slanje testnih poruka."
+      }
+    ]
+  },
+  {
     version: "v08.12.2026",
     dateLabel: "08/12/2026",
     title: "Knjižnica — brzi ispravak naslova knjige i popup povećanje AI predloženih naslovnica",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",

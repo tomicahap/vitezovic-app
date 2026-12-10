@@ -3,6 +3,11 @@ import nodemailer from 'nodemailer'
 import { generateHub3BarcodeBuffer, generateSepaQrBuffer } from './hub3'
 import { getSocietyLogoFromSettings } from '@/lib/mime-builder'
 import { assertEmailsAllowedToContact } from '@/lib/do-not-contact'
+import {
+  getGoogleWorkspaceEmailStatus,
+  sendViaGoogleWorkspaceApi,
+  verifyGoogleWorkspaceMailConnection,
+} from '@/lib/mail'
 import { getDonationPublicStats, isOptedOut } from './db'
 import { resolvePublicUnsubscribeUrl } from './unsubscribe'
 import type { CampaignSettings, Lead } from './types'
@@ -547,13 +552,30 @@ export async function verifySmtpConnection(settings: CampaignSettings): Promise<
   return true
 }
 
+export async function verifyDonationMailConnection(
+  settings: CampaignSettings,
+  forceSmtp: boolean = false
+): Promise<{ ok: true; channel: 'google_workspace_api' | 'smtp'; emailAddress?: string }> {
+  const wsStatus = getGoogleWorkspaceEmailStatus()
+  if (!forceSmtp && wsStatus.configured) {
+    const res = await verifyGoogleWorkspaceMailConnection()
+    return {
+      ok: true,
+      channel: 'google_workspace_api',
+      emailAddress: res.emailAddress,
+    }
+  }
+  await verifySmtpConnection(settings)
+  return { ok: true, channel: 'smtp' }
+}
+
 export async function sendDonationEmail(
   lead: Partial<Lead>,
   settings: CampaignSettings,
   customRecipient: string | null = null,
   externalTransporter?: nodemailer.Transporter
 ): Promise<any> {
-  const transporter = externalTransporter || createSmtpTransporter(settings)
+  const wsStatus = getGoogleWorkspaceEmailStatus()
   const recipient = (customRecipient || lead.email || '').trim()
   if (!recipient) {
     throw new Error('Primatelj nema unesenu e-mail adresu.')
@@ -566,7 +588,11 @@ export async function sendDonationEmail(
     }
   }
 
-  const senderEmail = (settings.sender_email || 'rodoslovlje@rodoslovlje.hr').trim()
+  const senderEmail = (
+    (wsStatus.configured ? wsStatus.mailbox : '') ||
+    settings.sender_email ||
+    'rodoslovlje@rodoslovlje.hr'
+  ).trim()
   const personalName = String(settings.sender_person_name || '').trim()
   const baseSenderName = (settings.sender_name || settings.org_name || 'Hrvatsko rodoslovno društvo').trim()
   const senderName = personalName ? `${personalName} — ${baseSenderName}` : baseSenderName
@@ -622,11 +648,35 @@ export async function sendDonationEmail(
   }
   mailHeaders['List-Unsubscribe'] = listUnsubParts.join(', ')
 
+  const cleanSubject = (lead.email_subject || 'Podrška očuvanju hrvatske rodoslovne baštine').trim()
+
+  // 1. Primarni kanal: Google Workspace Gmail API (DKIM potpis domene rodoslovlje.hr)
+  if (wsStatus.configured && !externalTransporter) {
+    return await sendViaGoogleWorkspaceApi(
+      {
+        from: `"${senderName.replace(/"/g, '')}" <${wsStatus.mailbox}>`,
+        replyTo: senderEmail || wsStatus.mailbox,
+        to: formattedTo,
+        subject: cleanSubject,
+        text: plainText,
+        html,
+        attachments,
+        headers: mailHeaders,
+      },
+      {
+        targetEmailOverride: wsStatus.mailbox,
+        defaultDisplayName: senderName,
+      }
+    )
+  }
+
+  // 2. Rezervni kanal: SMTP poslužitelj kampanje
+  const transporter = externalTransporter || createSmtpTransporter(settings)
   const info = await transporter.sendMail({
     from: `"${senderName.replace(/"/g, '')}" <${senderEmail}>`,
     replyTo: senderEmail,
     to: formattedTo,
-    subject: (lead.email_subject || 'Podrška očuvanju hrvatske rodoslovne baštine').trim(),
+    subject: cleanSubject,
     text: plainText,
     html,
     attachments,

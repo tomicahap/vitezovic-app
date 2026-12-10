@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, hasConfiguredEmailTransport, resolveDefaultSenderEmail } from '@/lib/mail'
 import { SettingsService } from '@/src/services/settings-service'
 import { buildHrdMasterEmail, escapeHtml, HrdEmailTemplateTypeId } from '@/lib/hrd-email-system'
 import { DatabaseService } from '@/lib/database'
@@ -11,9 +11,9 @@ const settingsService = new SettingsService()
 export async function POST(request: NextRequest) {
   try {
     const settings: any = await settingsService.getSettings()
-    if (!settings || !settings.smtpHost || !settings.smtpFrom) {
+    if (!settings || !hasConfiguredEmailTransport(settings)) {
       return NextResponse.json(
-        { error: 'SMTP poslužitelj nije konfiguriran u postavkama sustava.' },
+        { error: 'Slanje e-pošte nije konfigurirano u postavkama sustava (Google Workspace ili SMTP).' },
         { status: 400 }
       )
     }
@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
     }
 
     const targetRecipient = testOnly
-      ? testEmail?.trim() || settings.smtpFrom
+      ? testEmail?.trim() || resolveDefaultSenderEmail(settings)
       : String(to || '').trim()
 
     if (!targetRecipient) {

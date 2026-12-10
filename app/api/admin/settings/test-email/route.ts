@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { sendEmail } from '@/lib/mail'
+import {
+  sendEmail,
+  getGoogleWorkspaceEmailStatus,
+  hasConfiguredEmailTransport,
+  resolveDefaultSenderEmail,
+} from '@/lib/mail'
 import { SettingsService } from '@/src/services/settings-service'
 import { buildHrdMasterEmail, formatHrdEmailDate, HrdEmailTemplateTypeId } from '@/lib/hrd-email-system'
 import {
@@ -17,35 +22,47 @@ import { DoNotContactBlockedError } from '@/lib/do-not-contact'
 export async function POST(request: NextRequest) {
   try {
     const config = await request.json()
-
-    if (!config.smtpHost || !config.smtpFrom) {
-      return NextResponse.json({ error: 'Nedostaju podaci za slanje (Host i From).' }, { status: 400 })
-    }
+    const forceSmtp = Boolean(config?.forceSmtp)
 
     const settingsService = new SettingsService()
     const settings = await settingsService.getSettings()
     const mergedSettings = { ...(settings || {}), ...config }
+    const wsStatus = getGoogleWorkspaceEmailStatus(mergedSettings)
+    const useWorkspaceApi = !forceSmtp && wsStatus.configured
 
+    if (!useWorkspaceApi && (!config.smtpHost || !config.smtpFrom)) {
+      return NextResponse.json({ error: 'Nedostaju podaci za slanje (Host i From) ili povezani Google Workspace.' }, { status: 400 })
+    }
+
+    const senderDisplay = useWorkspaceApi ? wsStatus.mailbox : String(config.smtpFrom || '').trim()
     const built = buildHrdMasterEmail({
       templateType: 'sluzbena_obavijest',
-      title: 'Testni e-mail za provjeru SMTP i vizualnog identiteta HRD',
+      title: useWorkspaceApi
+        ? 'Testni e-mail za provjeru Google Workspace Gmail API-ja i predloška HRD'
+        : 'Testni e-mail za provjeru SMTP i vizualnog identiteta HRD',
       greeting: 'Poštovani,',
-      bodyTextOrHtml:
-        'Ovo je testni e-mail kojim se potvrđuje da su SMTP poslužitelj, službeni HRD vizualni identitet (#1E3A5F / #7C2D12 / #D97706 / #FEFCE8 / #F8FAFC) i standardizirani potpis ispravno povezani.',
+      bodyTextOrHtml: useWorkspaceApi
+        ? 'Ovo je testni e-mail kojim se potvrđuje da su Google Workspace Gmail API (s DKIM potpisom domene rodoslovlje.hr), službeni HRD vizualni identitet (#1E3A5F / #7C2D12 / #D97706 / #FEFCE8 / #F8FAFC) i standardizirani potpis ispravno povezani.'
+        : 'Ovo je testni e-mail kojim se potvrđuje da su SMTP poslužitelj, službeni HRD vizualni identitet (#1E3A5F / #7C2D12 / #D97706 / #FEFCE8 / #F8FAFC) i standardizirani potpis ispravno povezani.',
       infoBoxTitle: 'Tehnička potvrda sustava',
-      infoBoxHtml: `<div>SMTP poslužitelj: <strong>${config.smtpHost}:${config.smtpPort || 587}</strong><br/>Pošiljatelj: <strong>${config.smtpFrom}</strong><br/>Datum provjere: <strong>${formatHrdEmailDate(new Date())}</strong></div>`,
+      infoBoxHtml: useWorkspaceApi
+        ? `<div>Kanal slanja: <strong>Google Workspace Gmail API (DKIM)</strong><br/>Službeni račun: <strong>${wsStatus.mailbox}</strong><br/>Datum provjere: <strong>${formatHrdEmailDate(new Date())}</strong></div>`
+        : `<div>Kanal slanja: <strong>Rezervni SMTP poslužitelj</strong><br/>SMTP poslužitelj: <strong>${config.smtpHost}:${config.smtpPort || 587}</strong><br/>Pošiljatelj: <strong>${config.smtpFrom}</strong><br/>Datum provjere: <strong>${formatHrdEmailDate(new Date())}</strong></div>`,
       closingText: 'Hvala što koristite sustav „Rodoslovac”.',
       settings: mergedSettings,
     })
 
-    const targetRecipient = config.testRecipient?.trim() || config.smtpFrom
+    const targetRecipient = config.testRecipient?.trim() || senderDisplay || resolveDefaultSenderEmail(mergedSettings)
 
-    await sendEmail({
+    const sendRes: any = await sendEmail({
       to: targetRecipient,
-      subject: '[TEST] HRD „Pavao Ritter Vitezović” — Provjera SMTP i HTML predloška',
+      subject: useWorkspaceApi
+        ? '[TEST] HRD „Pavao Ritter Vitezović” — Provjera Google Workspace Gmail API-ja (DKIM)'
+        : '[TEST] HRD „Pavao Ritter Vitezović” — Provjera SMTP i HTML predloška',
       body: built.plainText,
       html: built.html,
       attachments: built.inlineAttachments,
+      forceSmtp,
       config: {
         smtpHost: config.smtpHost,
         smtpPort: config.smtpPort,
@@ -53,12 +70,18 @@ export async function POST(request: NextRequest) {
         smtpPass: config.smtpPass,
         smtpSecure: config.smtpSecure ? 1 : 0,
         smtpFrom: config.smtpFrom,
+        googleServiceAccountJson: mergedSettings.googleServiceAccountJson,
+        gmailMailbox: mergedSettings.gmailMailbox,
       },
     })
 
     return NextResponse.json({
       success: true,
-      message: `Testni e-mail uspješno je poslan na ${targetRecipient}.`,
+      channel: sendRes?.channel || (useWorkspaceApi ? 'google_workspace_api' : 'smtp_fallback'),
+      fromEmail: sendRes?.fromEmail || senderDisplay,
+      message: useWorkspaceApi
+        ? `Testni e-mail uspješno je poslan putem Google Workspace API-ja (${wsStatus.mailbox}) na ${targetRecipient}.`
+        : `Testni e-mail uspješno je poslan putem SMTP-a na ${targetRecipient}.`,
       warnings: built.warnings,
     })
   } catch (error: any) {
@@ -80,8 +103,8 @@ export async function GET(request: NextRequest) {
     const settingsService = new SettingsService()
     const settings: any = await settingsService.getSettings()
 
-    if (!previewOnly && (!settings || !settings.smtpFrom)) {
-      return NextResponse.json({ error: 'SMTP nije konfiguriran.' }, { status: 400 })
+    if (!previewOnly && !hasConfiguredEmailTransport(settings)) {
+      return NextResponse.json({ error: 'Slanje e-pošte nije konfigurirano (ni Google Workspace ni SMTP).' }, { status: 400 })
     }
 
     const todayStr = formatHrdEmailDate(new Date())
@@ -224,7 +247,7 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    const targetRecipient = toOverride || settings.smtpFrom
+    const targetRecipient = toOverride || resolveDefaultSenderEmail(settings)
 
     await sendEmail({
       to: targetRecipient,

@@ -5,7 +5,7 @@ import { requireReportsAccess } from '@/lib/report-auth-server'
 import { DatabaseService } from '@/lib/database'
 import { MemberService, isAdminRecord } from '@/src/services/member-service'
 import { SettingsService } from '@/src/services/settings-service'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, resolveDefaultSenderEmail } from '@/lib/mail'
 import { buildBoardAnnouncementEmail } from '@/lib/hrd-email-system'
 import { resolveServerSenderIdentity } from '@/lib/sender-role-server'
 import { generateReportPdfBuffer } from '@/lib/report-pdf'
@@ -124,7 +124,7 @@ export async function POST(request: NextRequest) {
       const fallbackTestEmail =
         String(testEmail || '').trim() ||
         (actor.email && actor.email.includes('@') ? actor.email.trim() : '') ||
-        String(settings.smtpFrom || '').trim()
+        resolveDefaultSenderEmail(settings)
       if (!fallbackTestEmail || !fallbackTestEmail.includes('@')) {
         return NextResponse.json(
           { error: 'Unesite valjanu testnu e-mail adresu.' },

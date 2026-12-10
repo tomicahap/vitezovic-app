@@ -1,6 +1,6 @@
 import crypto from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, resolveDefaultSenderEmail } from '@/lib/mail'
 import { MemberService } from '@/src/services/member-service'
 import { SettingsService } from '@/src/services/settings-service'
 import { buildHrdMasterEmail, escapeHtml } from '@/lib/hrd-email-system'
@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
       sender,
     })
 
-    const recipientEmail = testOnly ? (testEmail?.trim() || settings?.smtpFrom || email) : email
+    const recipientEmail = testOnly ? (testEmail?.trim() || resolveDefaultSenderEmail(settings)) : email
     const finalSubject = testOnly ? `[TEST] ${emailSubject}` : emailSubject
     const sentAt = new Date().toISOString()
 

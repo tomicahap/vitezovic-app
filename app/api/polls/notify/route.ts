@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { sendEmail } from '@/lib/mail'
+import { sendEmail, hasConfiguredEmailTransport, resolveDefaultSenderEmail } from '@/lib/mail'
 import { MemberService } from '@/src/services/member-service'
 import { SettingsService } from '@/src/services/settings-service'
 import { DatabaseService } from '@/lib/database'
@@ -19,8 +19,8 @@ export async function POST(request: NextRequest) {
     const settings = await settingsService.getSettings()
     const sender = resolveServerSenderIdentity(rawSender, settings)
 
-    if (!settings || !settings.smtpFrom || !settings.smtpHost) {
-      return NextResponse.json({ error: 'SMTP poslužitelj nije konfiguriran u postavkama sustava.' }, { status: 400 })
+    if (!settings || !hasConfiguredEmailTransport(settings)) {
+      return NextResponse.json({ error: 'Slanje e-pošte nije konfigurirano u postavkama sustava (Google Workspace ili SMTP).' }, { status: 400 })
     }
 
     const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || request.nextUrl.host
@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
     const finalSubject = customSubject?.trim() || defaultSubject
 
     if (testOnly) {
-      const targetRecipient = testEmail?.trim() || settings.smtpFrom
+      const targetRecipient = testEmail?.trim() || resolveDefaultSenderEmail(settings)
       const defaultText = `Poštovane članice i članovi tijela Društva,\n\nobavještavamo Vas da je u sustavu „Rodoslovac” otvoreno novo obavezno glasovanje. Naslov odluke nalazi se u sažetku u nastavku.\n\nDetaljan tekst prijedloga i elektronički glasački listić dostupni su nakon prijave u sustav „Rodoslovac”.`
       const testBody = stripDuplicateEventMetaLines(customBody?.trim() || defaultText)
       const built = buildHrdMasterEmail({
