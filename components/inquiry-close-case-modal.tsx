@@ -338,7 +338,7 @@ export function InquiryCloseCaseModal({
                     Važno upozorenje: Nakon zatvaranja više nije moguće nastaviti raditi na ovom predmetu!
                   </p>
                   <p>
-                    Zatvoreni predmet postaje <strong>trajno zaključan samo za uvid</strong> — naknadno uređivanje bilješki, dodavanje datoteka ili slanje novih poruka unutar ovog predmeta neće biti moguće.
+                    Zatvoreni predmet postaje <strong>zaključan samo za uvid</strong> — naknadno uređivanje bilješki, dodavanje datoteka ili slanje novih poruka unutar ovog predmeta neće biti moguće (u slučaju pogrešnog zatvaranja predmet može ponovno otvoriti isključivo Administrator).
                   </p>
                   <p>
                     Odmah po zatvaranju sustav automatski šalje službeni e-mail <strong>istraživaču</strong>, <strong>osobi na koju se istraživanje odnosilo</strong> (s uputom da u slučaju potrebe pošalje novi upit) te <strong>arhivski zapis na {INQUIRY_ARCHIVE_EMAIL}</strong>.

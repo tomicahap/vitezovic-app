@@ -187,15 +187,16 @@ export function getInquiryPermissions(user?: any): InquiryPermissions {
 /**
  * Određuje stvarne ovlasti nad pojedinim istraživačkim predmetom.
  * Dodijeljeni istraživač automatski ima pravo pregleda, dopune bilješki/rezultata,
- * dodavanja datoteka te zatvaranja i ponovnog otvaranja svog predmeta.
+ * dodavanja datoteka te zatvaranja svog predmeta.
+ * Zatvoreni predmet je zaključan za uređivanje svima, a ponovno ga može otvoriti isključivo Administrator.
  */
 export function getInquiryCaseCapabilities(inquiry?: any, user?: any): InquiryCaseCapabilities {
   const perms = getInquiryPermissions(user);
   const category = getInquiryStatusCategory(inquiry?.status);
   const rawStatus = String(inquiry?.status || '').trim().toLowerCase();
   const isClosedLocked = category === 'zavrseno' && rawStatus !== 'rejected';
-  const isAdmin = user?.role === 'admin';
-  const isModerator = user?.role === 'moderator';
+  const isAdmin = String(user?.role || '').trim().toLowerCase() === 'admin';
+  const isModerator = String(user?.role || '').trim().toLowerCase() === 'moderator';
   const isAssignedResearcher = isInquiryAssignedToUser(inquiry, user);
 
   const hasStageView = Boolean(isAdmin || isModerator || perms[category]?.view);
@@ -217,7 +218,7 @@ export function getInquiryCaseCapabilities(inquiry?: any, user?: any): InquiryCa
     canEdit,
     canUploadFiles: canEdit,
     canCloseCase: isClosedLocked ? false : Boolean(isAdmin || isModerator || perms.zavrseno.edit || isAssignedResearcher),
-    canReopenCase: false,
+    canReopenCase: Boolean(isClosedLocked && isAdmin),
     canReassign: isClosedLocked ? false : hasStageEdit,
     canSendOfficialEmail: isClosedLocked ? false : hasStageEdit,
     canDeleteCase: isClosedLocked ? Boolean(isAdmin) : hasStageEdit,

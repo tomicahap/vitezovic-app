@@ -1441,7 +1441,7 @@ export async function POST(request: NextRequest) {
       const oldParsed = parseInquiry(oldInquiry)
       if (oldParsed.status === 'completed') {
         return NextResponse.json(
-          { error: 'Predmet je trajno zatvoren i zaključan. Daljnji rad i izmjene na zatvorenom predmetu više nisu mogući; za dopune je potrebno otvoriti novi upit.' },
+          { error: 'Predmet je zatvoren i zaključan. Za nastavak rada Administrator mora prvo ponovno otvoriti predmet.' },
           { status: 403 }
         )
       }
@@ -1462,7 +1462,7 @@ export async function POST(request: NextRequest) {
           const requestedStatus = nextData.status === 'pending' ? 'unassigned' : String(nextData.status)
           if (requestedStatus !== oldParsed.status && requestedStatus !== 'completed' && requestedStatus !== 'active') {
             return NextResponse.json(
-              { error: 'Kao dodijeljeni istraživač možete uređivati predmet i zatvoriti ga ili ponovno aktivirati.' },
+              { error: 'Kao dodijeljeni istraživač možete uređivati predmet i zatvoriti ga.' },
               { status: 403 }
             )
           }
@@ -2179,6 +2179,54 @@ export async function POST(request: NextRequest) {
         success: true,
         inquiry: finalInquiry,
         emailDispatch,
+      })
+    }
+
+    if (action === 'reopen-case') {
+      if (String(dbUser.role || '').trim().toLowerCase() !== 'admin') {
+        return NextResponse.json(
+          { error: 'Ponovno otvaranje zatvorenog predmeta istraživanja dopušteno je isključivo Administratoru.' },
+          { status: 403 }
+        )
+      }
+      if (!id) {
+        return NextResponse.json({ error: 'Nedostaje ID istraživačkog predmeta.' }, { status: 400 })
+      }
+      const oldInquiry = ResearchInquiriesDB.get(Number(id))
+      if (!oldInquiry) {
+        return NextResponse.json({ error: 'Istraživački predmet nije pronađen.' }, { status: 404 })
+      }
+      const oldParsed = parseInquiry(oldInquiry)
+      if (oldParsed.status !== 'completed') {
+        return NextResponse.json(
+          { error: 'Predmet nije zatvoren.' },
+          { status: 400 }
+        )
+      }
+
+      const reopenedStatus =
+        oldParsed.assigned_to_id || String(oldParsed.assigned_to_name || '').trim()
+          ? 'active'
+          : 'unassigned'
+
+      ResearchInquiriesDB.update(Number(id), { status: reopenedStatus })
+      const updatedInquiry = parseInquiry(ResearchInquiriesDB.get(Number(id)))
+
+      try {
+        DatabaseService.insertLog({
+          userId: actor.id || 'admin',
+          userName: actor.name || 'Administrator',
+          userRole: actor.role || 'admin',
+          action: 'Ponovno otvoren predmet istraživanja',
+          details: `Upit #${id} ("${oldParsed?.subject || ''}"): zatvoreni predmet ponovno otvorio/la Administrator ${actor.name} (novi status: ${reopenedStatus === 'active' ? 'U radu' : 'Zaprimljeno'}).`,
+          timestamp: new Date().toISOString(),
+        })
+      } catch {}
+
+      return NextResponse.json({
+        success: true,
+        inquiry: updatedInquiry,
+        reopenedStatus,
       })
     }
 

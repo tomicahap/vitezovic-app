@@ -58,6 +58,7 @@ import {
   DeleteActionButton,
   FinishActionButton,
   ModalActionFooter,
+  ReopenActionButton,
   SaveActionButton,
 } from "@/components/ui/action-bar"
 import { SectionTabsBar, type SectionTabItem } from "@/components/ui/section-tabs"
@@ -2714,6 +2715,7 @@ export function InquiryDetailModal({
   const [standaloneTextInput, setStandaloneTextInput] = useState<string>("")
   const [savingResponse, setSavingResponse] = useState(false)
   const [responseError, setResponseError] = useState("")
+  const [isReopening, setIsReopening] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const caps = useMemo(() => getInquiryCaseCapabilities(form, user), [form, user])
@@ -3111,6 +3113,51 @@ export function InquiryDetailModal({
     onRefresh()
   }
 
+  const handleReopenCase = async () => {
+    if (!caps.canReopenCase || isReopening) return
+    const targetStageLabel =
+      form.assigned_to_id || String(form.assigned_to_name || "").trim()
+        ? "U radu"
+        : "Zaprimljeno"
+    const confirmed = await confirmAction(
+      `Jeste li sigurni da želite ponovno otvoriti zatvoreni predmet #${form.id}? Predmet će se vratiti u fazu „${targetStageLabel}” za daljnje uređivanje (ne šalju se automatski e-mailovi).`
+    )
+    if (!confirmed) return
+
+    setIsReopening(true)
+    setSaveFeedback(null)
+    try {
+      const res = await fetch("/api/projects/inquiries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...getInquiryAuthHeaders(user) },
+        body: JSON.stringify({
+          action: "reopen-case",
+          id: form.id,
+          actor: getInquiryActorPayload(user),
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && data.success && data.inquiry) {
+        setForm(data.inquiry)
+        toast.success(`Predmet #${form.id} je ponovno otvoren (${targetStageLabel}).`)
+        setSaveFeedback({
+          type: "success",
+          text: `✓ Zatvoreni predmet #${form.id} je ponovno otvoren od strane Administratora i vraćen u fazu „${targetStageLabel}”.`,
+        })
+        onRefresh()
+      } else {
+        const errMsg = data.error || "Greška pri ponovnom otvaranju predmeta."
+        toast.error(errMsg)
+        setSaveFeedback({ type: "error", text: errMsg })
+      }
+    } catch (e) {
+      console.error(e)
+      toast.error("Greška pri spajanju s poslužiteljem.")
+    } finally {
+      setIsReopening(false)
+    }
+  }
+
   const handleDelete = async () => {
     if (!caps.canDeleteCase) return
     if (!(await confirmAction("Jeste li sigurni da želite obrisati ovaj upit i sve povezane podatke?"))) return
@@ -3487,7 +3534,7 @@ export function InquiryDetailModal({
                 {caps.isClosedLocked ? (
                   <>
                     <Lock className="h-3.5 w-3.5 text-emerald-700" />
-                    <span>Predmet je trajno zatvoren i zaključan — nastavak rada nije moguć (za dopune se šalje novi upit)</span>
+                    <span>Predmet je zatvoren i zaključan — u slučaju pogrešnog zatvaranja može ga ponovno otvoriti isključivo Administrator</span>
                   </>
                 ) : (
                   <>
@@ -3666,7 +3713,7 @@ export function InquiryDetailModal({
                   <div className="flex flex-wrap items-center gap-2">
                     <h4 className="font-serif text-sm font-bold text-emerald-950">
                       {normStatus === "completed"
-                        ? "Predmet je trajno zatvoren i zaključan (Status: Završeno)"
+                        ? "Predmet je zatvoren i zaključan (Status: Završeno)"
                         : caps.isAssignedResearcher
                         ? "Ovaj istraživački predmet je dodijeljen vama"
                         : "Završetak istraživanja i zatvaranje predmeta"}
@@ -3679,7 +3726,7 @@ export function InquiryDetailModal({
                   </div>
                   <p className="text-xs text-emerald-900/85 leading-relaxed">
                     {normStatus === "completed"
-                      ? "Daljnji rad i izmjene na ovom predmetu više nisu mogući. Podnositelj i istraživač dobili su obavijest o zatvaranju; za sve nove promjene ili dorade potrebno je poslati novi upit."
+                      ? "Daljnji rad i izmjene na ovom predmetu su zaključani. Podnositelj i istraživač dobili su obavijest o zatvaranju; ako je predmet slučajno zatvoren, može ga ponovno otvoriti isključivo Administrator."
                       : caps.isAssignedResearcher
                       ? "Možete prilagati datoteke, upisivati sve bilješke, radnje i zaključak te zatvoriti predmet kada završite obradu (uz automatsko slanje obavijesti vama i podnositelju)."
                       : "Kada unesete nalaze i dokumente, zatvorite predmet uz drugu potvrdu. Po zatvaranju sustav automatski šalje obavijest istraživaču i podnositelju te zaključava predmet."}
@@ -3703,6 +3750,15 @@ export function InquiryDetailModal({
                             : "Pošalji provjeru zadovoljstva"}
                         </Button>
                       )}
+                    {caps.canReopenCase && (
+                      <ReopenActionButton
+                        label="Ponovno otvori predmet"
+                        size="sm"
+                        loading={isReopening}
+                        loadingLabel="Otvaranje…"
+                        onClick={handleReopenCase}
+                      />
+                    )}
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 text-white px-3.5 py-1.5 text-xs font-bold shadow-xs">
                       <Lock className="h-3.5 w-3.5" /> Zaključano
                     </span>
@@ -5395,9 +5451,18 @@ export function InquiryDetailModal({
                 />
               )}
               {normStatus === "completed" && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900">
-                  <Lock className="h-3.5 w-3.5 text-emerald-700" /> Trajno zatvoreno
-                </span>
+                caps.canReopenCase ? (
+                  <ReopenActionButton
+                    label="Ponovno otvori predmet"
+                    loading={isReopening}
+                    loadingLabel="Otvaranje…"
+                    onClick={handleReopenCase}
+                  />
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900">
+                    <Lock className="h-3.5 w-3.5 text-emerald-700" /> Zatvoreno i zaključano
+                  </span>
+                )
               )}
             </>
           }

@@ -29,6 +29,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "poboljsanje",
         text: "Uklonjene krute provjere SMTP polja na poslužitelju i jasno sučelje u Postavkama i Donacijama (app/api/admin/settings/test-email/route.ts, components/settings-content.tsx, components/donations-settings-panel.tsx): API rute više ne blokiraju slanje ako je aktivan Google Workspace bez upisanog SMTP-a, a u Postavkama i Donacijama prikazuje se aktivan Google Workspace Gmail API status s izravnim gumbima za testiranje veze i slanje testnih poruka."
+      },
+      {
+        type: "novo",
+        text: "Ponovno otvaranje zatvorenog predmeta istraživanja — isključivo za Administratora (lib/inquiry-permissions.ts, app/api/projects/inquiries/route.ts, components/research-inquiries-tab.tsx, components/inquiry-close-case-modal.tsx): zatvoreni predmeti i dalje su zaključani za sve korisnike, no ako netko slučajno zatvori predmet, isključivo Administrator može ga ponovno otvoriti gumbom „Ponovno otvori predmet” (uz potvrdu, vraćanje u fazu U radu / Zaprimljeno bez slanja automatskih e-mailova i upis u dnevnik rada)."
       }
     ]
   },
