@@ -437,6 +437,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Izvoz knjiga (Excel, CSV, PDF): u zaglavlju Knjižnice gumb „Izvezi knjige” omogućuje preuzimanje trenutno filtriranih knjiga ili cijelog kataloga u Excel (.xlsx), CSV (.csv) ili službeni A4 PDF katalog.",
           "Časopisi i periodika: evidencija izdanja glasila „Rodoslovlje” i drugih stručnih časopisa.",
           "Oznake „Skenirano” i „Digitalizirano”: svaka publikacija može imati oznaku je li skenirana i/ili digitalizirana (OCR), uz mogućnost prilaganja digitalnih datoteka (PDF).",
+          "Oznake „Samo digitalno” i „U AI bazi”: za knjige koje postoje isključivo u digitalnom obliku koristi se oznaka „Samo digitalno”, a za fizičke digitalizirane knjige i digitalna izdanja uvrštena u AI pretragu oznaka „Uvršteno u AI” (uz automatsko upisivanje digitalnih knjiga iz AI baze i gumb „Sinkroniziraj AI bazu”).",
           "Knjige izvan fonda („Nije u fondu”): ako određene knjige više nema u fondu Društva, u njezinim podacima možete je označiti te po želji upisati napomenu gdje se nalazi (ili ostaviti prazno ako nije poznato) uz poseban filter „Nije u fondu”.",
           "Vanjske knjižnice: popis povezanih kataloga drugih ustanova."
         ]
@@ -446,9 +447,10 @@ const MANUAL_SECTIONS: ManualSection[] = [
         description:
           "Zasebni modul za pretragu sadržaja skeniranih i indeksiranih knjiga s bočnim popisom svih knjiga uključenih u AI bazu:",
         bullets: [
-          "Čista tražilica s minimalnim postavkama: odabir načina pretrage (Automatski, Točan podatak, Opisno) i minimalnog praga sličnosti (35%–95%) s prikazom stranice knjige, postotka podudaranja i sažetka.",
-          "Knjige u AI bazi: svi korisnici s pravom pristupa AI Knjižnici uz tražilicu vide popis knjiga obuhvaćenih AI bazom (naslov, oznaka, autor, godina, broj stranica i brzo filtriranje).",
-          "Pregled tokena za Administratora: isključivo Administrator ispod tražilice vidi dnevnu i ukupnu potrošnju tokena AI Knjižnice, status pristupnih tokena servisa, sustavnu Gemini kvotu i evidenciju nedavnih pretraga."
+          "Čista tražilica s minimalnim postavkama i automatskim proširenjem: odabir načina pretrage (Automatski, Točan podatak, Opisno) i praga sličnosti (35%–95%) s automatskim fallbackom kad uži upit nema rezultata te opisnim objašnjenjem konteksta u kojem se pojam spominje po knjigama, stranicama i dijelovima.",
+          "Knjige u AI bazi i sužavanje pretrage: svi korisnici s pravom pristupa AI Knjižnici uz tražilicu vide popis knjiga obuhvaćenih AI bazom, mogu klikom ograničiti pretragu samo na odabrane knjige ili otvoriti njihov karton u Knjižnici.",
+          "Spremanje citata i brzi rad: pronađeni rezultati ističu tražene pojmove, pamte zadnjih 5 upita i omogućuju kopiranje citata te spremanje jednim klikom u „Moj kutak” ili u otvoreni predmet „Istraživanja”.",
+          "Pregled tokena i kvota za Administratora: isključivo Administrator ispod tražilice vidi dnevnu i ukupnu potrošnju tokena (ukupno i po korisniku), prag upozorenja, status pristupnih tokena servisa, sustavnu Gemini kvotu i evidenciju nedavnih pretraga."
         ]
       },
       {

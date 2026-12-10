@@ -55,6 +55,14 @@ export async function PUT(request: NextRequest) {
         body?.defaultMinSimilarity !== undefined
           ? Number(body.defaultMinSimilarity)
           : undefined,
+      dailyUserQueryLimit:
+        body?.dailyUserQueryLimit !== undefined
+          ? Number(body.dailyUserQueryLimit)
+          : undefined,
+      dailyTokenWarningThreshold:
+        body?.dailyTokenWarningThreshold !== undefined
+          ? Number(body.dailyTokenWarningThreshold)
+          : undefined,
     })
 
     return NextResponse.json({ ok: true, settings: updated })

@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 40
+const DRIZZLE_SCHEMA_VERSION = 41
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -396,6 +396,8 @@ try {
       admin_token TEXT NOT NULL DEFAULT '',
       default_mode TEXT NOT NULL DEFAULT 'auto',
       default_min_similarity INTEGER NOT NULL DEFAULT 60,
+      daily_user_query_limit INTEGER NOT NULL DEFAULT 0,
+      daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS book_index_search_usage (
@@ -422,6 +424,11 @@ try {
     ensureColumn('board_announcements', 'attachments', "TEXT NOT NULL DEFAULT '[]'");
     ensureColumn('inquiry_feedback', 'payment_info_sent_at', 'TEXT');
     ensureColumn('inquiry_feedback', 'payment_info_sent_to', 'TEXT');
+    ensureColumn('library_books', 'is_digital_only', 'INTEGER DEFAULT 0');
+    ensureColumn('library_books', 'in_ai_index', 'INTEGER DEFAULT 0');
+    ensureColumn('library_books', 'ai_book_code', "TEXT DEFAULT ''");
+    ensureColumn('book_index_settings', 'daily_user_query_limit', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('book_index_settings', 'daily_token_warning_threshold', 'INTEGER NOT NULL DEFAULT 0');
     const hasCoreTables = (sqlite.pragma('table_info(members)') as any[]).length > 0;
     if (hasCoreTables && currentVersion >= 19) {
       try { sqlite.pragma(`user_version = ${DRIZZLE_SCHEMA_VERSION}`); } catch {}

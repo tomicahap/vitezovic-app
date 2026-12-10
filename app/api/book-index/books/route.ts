@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
 
-  const data = await fetchBookIndexBooks()
+  const data = await fetchBookIndexBooks({ autoSync: true })
   return NextResponse.json(data, {
     headers: { 'Cache-Control': 'no-store' },
   })

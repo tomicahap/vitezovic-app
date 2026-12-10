@@ -21,6 +21,8 @@ interface MaskedSettings {
   adminTokenMasked: string | null
   defaultMode: "auto" | "exact" | "descriptive"
   defaultMinSimilarity: number
+  dailyUserQueryLimit?: number
+  dailyTokenWarningThreshold?: number
   source: string
 }
 
@@ -50,6 +52,8 @@ export function BookIndexSettingsCard() {
   const [adminToken, setAdminToken] = useState("")
   const [defaultMode, setDefaultMode] = useState<"auto" | "exact" | "descriptive">("auto")
   const [defaultMinSimilarity, setDefaultMinSimilarity] = useState(60)
+  const [dailyUserQueryLimit, setDailyUserQueryLimit] = useState(0)
+  const [dailyTokenWarningThreshold, setDailyTokenWarningThreshold] = useState(0)
   const [maskedInfo, setMaskedInfo] = useState<MaskedSettings | null>(null)
   const [statusInfo, setStatusInfo] = useState<{
     online: boolean
@@ -86,6 +90,8 @@ export function BookIndexSettingsCard() {
         setApiUrl(s.apiUrl || "")
         setDefaultMode(s.defaultMode || "auto")
         setDefaultMinSimilarity(Number(s.defaultMinSimilarity || 60))
+        setDailyUserQueryLimit(Number(s.dailyUserQueryLimit || 0))
+        setDailyTokenWarningThreshold(Number(s.dailyTokenWarningThreshold || 0))
       }
       if (data?.status) setStatusInfo(data.status)
       if (data?.searchLogs) {
@@ -120,6 +126,8 @@ export function BookIndexSettingsCard() {
           adminToken: adminToken.trim() || undefined,
           defaultMode,
           defaultMinSimilarity,
+          dailyUserQueryLimit,
+          dailyTokenWarningThreshold,
         }),
       })
       const json = await res.json()
@@ -270,6 +278,30 @@ export function BookIndexSettingsCard() {
               step={5}
               value={defaultMinSimilarity}
               onChange={(e) => setDefaultMinSimilarity(Number(e.target.value))}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="bookIndexDailyUserLimit">Dnevni limit upita po članu (0 = neograničeno)</Label>
+            <Input
+              id="bookIndexDailyUserLimit"
+              type="number"
+              min={0}
+              max={10000}
+              value={dailyUserQueryLimit}
+              onChange={(e) => setDailyUserQueryLimit(Math.max(0, Number(e.target.value) || 0))}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="bookIndexTokenWarn">Prag upozorenja dnevnih tokena (0 = isključeno)</Label>
+            <Input
+              id="bookIndexTokenWarn"
+              type="number"
+              min={0}
+              step={1000}
+              value={dailyTokenWarningThreshold}
+              onChange={(e) => setDailyTokenWarningThreshold(Math.max(0, Number(e.target.value) || 0))}
             />
           </div>
         </div>

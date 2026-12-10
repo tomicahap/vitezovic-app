@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 40
+const DB_SCHEMA_VERSION = 41
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -104,6 +104,7 @@ function ensurePerformanceIndexes(conn: Database.Database) {
     'CREATE INDEX IF NOT EXISTS idx_lectures_created_at ON lectures(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_lectures_status_date_tbd ON lectures(status, date_tbd)',
     'CREATE INDEX IF NOT EXISTS idx_library_books_created_at ON library_books(created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_library_books_ai_index ON library_books(in_ai_index, is_digital_only)',
     'CREATE INDEX IF NOT EXISTS idx_projects_created_at ON projects(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_board_announcements_sent_at ON board_announcements(sent_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_archive_member_contacts_member_id ON archive_member_contacts(member_id)',
@@ -992,6 +993,9 @@ db.exec(`
       rights_attachment TEXT,
       is_scanned INTEGER DEFAULT 0,
       is_digitized INTEGER DEFAULT 0,
+      is_digital_only INTEGER DEFAULT 0,
+      in_ai_index INTEGER DEFAULT 0,
+      ai_book_code TEXT DEFAULT '',
       missing_from_collection INTEGER DEFAULT 0,
       missing_location_note TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -1250,6 +1254,8 @@ db.exec(`
     admin_token TEXT NOT NULL DEFAULT '',
     default_mode TEXT NOT NULL DEFAULT 'auto',
     default_min_similarity INTEGER NOT NULL DEFAULT 60,
+    daily_user_query_limit INTEGER NOT NULL DEFAULT 0,
+    daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -1414,6 +1420,8 @@ try {
       admin_token TEXT NOT NULL DEFAULT '',
       default_mode TEXT NOT NULL DEFAULT 'auto',
       default_min_similarity INTEGER NOT NULL DEFAULT 60,
+      daily_user_query_limit INTEGER NOT NULL DEFAULT 0,
+      daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS book_index_search_usage (
@@ -1712,6 +1720,11 @@ try { db.exec('ALTER TABLE lectures ADD COLUMN notification_sent_at TEXT') } cat
 try { db.exec('ALTER TABLE lectures ADD COLUMN notification_recipients TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN is_scanned INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN is_digitized INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN is_digital_only INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN in_ai_index INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec("ALTER TABLE library_books ADD COLUMN ai_book_code TEXT DEFAULT ''") } catch (e) {}
+try { db.exec('ALTER TABLE book_index_settings ADD COLUMN daily_user_query_limit INTEGER NOT NULL DEFAULT 0') } catch (e) {}
+try { db.exec('ALTER TABLE book_index_settings ADD COLUMN daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN cover_url TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_fields TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_at TEXT') } catch (e) {}
@@ -1790,6 +1803,8 @@ try {
       admin_token TEXT NOT NULL DEFAULT '',
       default_mode TEXT NOT NULL DEFAULT 'auto',
       default_min_similarity INTEGER NOT NULL DEFAULT 60,
+      daily_user_query_limit INTEGER NOT NULL DEFAULT 0,
+      daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE TABLE IF NOT EXISTS book_index_search_usage (
@@ -2562,6 +2577,11 @@ export class DatabaseService {
         'ALTER TABLE library_books ADD COLUMN attachments TEXT',
         'ALTER TABLE library_books ADD COLUMN is_scanned INTEGER DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN is_digitized INTEGER DEFAULT 0',
+        'ALTER TABLE library_books ADD COLUMN is_digital_only INTEGER DEFAULT 0',
+        'ALTER TABLE library_books ADD COLUMN in_ai_index INTEGER DEFAULT 0',
+        "ALTER TABLE library_books ADD COLUMN ai_book_code TEXT DEFAULT ''",
+        'ALTER TABLE book_index_settings ADD COLUMN daily_user_query_limit INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE book_index_settings ADD COLUMN daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN rights_contacted INTEGER DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN rights_contact_date TEXT',
         'ALTER TABLE library_books ADD COLUMN rights_responded INTEGER DEFAULT 0',
@@ -2808,6 +2828,8 @@ export class DatabaseService {
             admin_token TEXT NOT NULL DEFAULT '',
             default_mode TEXT NOT NULL DEFAULT 'auto',
             default_min_similarity INTEGER NOT NULL DEFAULT 60,
+            daily_user_query_limit INTEGER NOT NULL DEFAULT 0,
+            daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
           );
           CREATE TABLE IF NOT EXISTS book_index_search_usage (

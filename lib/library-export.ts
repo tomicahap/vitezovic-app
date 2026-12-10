@@ -23,6 +23,12 @@ export function buildLibraryFilterDescription(params: {
     case "digitized":
       parts.push("Digitalizirano")
       break
+    case "digital_only":
+      parts.push("Samo digitalne knjige")
+      break
+    case "in_ai":
+      parts.push("Uvršteno u AI bazu")
+      break
     case "missing":
       parts.push("Nije u fondu Društva")
       break
@@ -66,6 +72,8 @@ export function buildLibraryBooksExportRows(books: Book[]): Record<string, strin
         ? "Posuđeno"
         : b.missing_from_collection === 1
         ? "Nije u fondu"
+        : b.is_digital_only === 1
+        ? "Samo digitalno"
         : "Dostupno",
       "U fondu Društva": b.missing_from_collection === 1 ? "Ne" : "Da",
       "Gdje se nalazi (ako nije u fondu)":
@@ -81,6 +89,9 @@ export function buildLibraryBooksExportRows(books: Book[]): Record<string, strin
       "Dozvola za posudbu": b.rights_consent === 1 ? "Da" : "Ne",
       "Skenirano": b.is_scanned === 1 ? "Da" : "Ne",
       "Digitalizirano": b.is_digitized === 1 ? "Da" : "Ne",
+      "Samo digitalno": b.is_digital_only === 1 ? "Da" : "Ne",
+      "Uvršteno u AI bazu": b.in_ai_index === 1 ? "Da" : "Ne",
+      "AI šifra": b.ai_book_code || "",
       "Broj priloga": attachmentsCount,
       "Web izvor (URL)": b.source_url || "",
       "Napomena": b.napomena || "",

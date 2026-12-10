@@ -11,7 +11,8 @@ import {
   Paperclip, Image, File, FileType2, ZoomIn, Lock, 
   Mail, MessageSquare, ScanLine, HardDrive, Landmark,
   FileSpreadsheet, FileText, ChevronDown, Sparkles, Camera, Copy,
-  Globe, CheckCircle2, ExternalLink, AlertTriangle, LayoutGrid, List
+  Globe, CheckCircle2, ExternalLink, AlertTriangle, LayoutGrid, List,
+  RefreshCw, Cloud
 } from "lucide-react"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -486,6 +487,16 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
           <div className="flex-1 min-w-0">
             <div className="mb-1 flex flex-wrap items-center gap-2">
               {book.broj && <span className="text-xs font-mono text-muted-foreground">#{book.broj}</span>}
+              {book.is_digital_only === 1 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                  <Cloud className="h-2.5 w-2.5" /> SAMO DIGITALNO
+                </span>
+              )}
+              {book.in_ai_index === 1 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                  <Sparkles className="h-2.5 w-2.5 text-emerald-700" /> U AI BAZI
+                </span>
+              )}
               {book.missing_from_collection === 1 && (
                 <span
                   className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-800"
@@ -1405,6 +1416,64 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                   </div>
                 </div>
 
+                <div className="col-span-1 p-4 rounded-lg border border-sky-200 bg-sky-50/40 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-sky-900">SAMO DIGITALNO</Label>
+                      <p className="text-[10px] text-sky-800/80">Nema fizičkog primjerka</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = book.is_digital_only === 1 ? 0 : 1
+                        patch({
+                          is_digital_only: next,
+                          ...(next === 1 ? { is_digitized: 1 } : {}),
+                        })
+                      }}
+                      className={`h-5 w-10 rounded-full transition-colors relative ${book.is_digital_only === 1 ? "bg-sky-600" : "bg-muted"}`}
+                    >
+                      <div className={`absolute top-1 h-3 w-3 rounded-full bg-white transition-all ${book.is_digital_only === 1 ? "left-6" : "left-1"}`} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="col-span-1 p-4 rounded-lg border border-emerald-200 bg-emerald-50/40 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">UVRŠTENO U AI</Label>
+                      <p className="text-[10px] text-emerald-800/80">U AI Knjižnici za pretragu</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = book.in_ai_index === 1 ? 0 : 1
+                        patch({
+                          in_ai_index: next,
+                          ...(next === 1 ? { is_digitized: 1 } : {}),
+                        })
+                      }}
+                      className={`h-5 w-10 rounded-full transition-colors relative ${book.in_ai_index === 1 ? "bg-emerald-600" : "bg-muted"}`}
+                    >
+                      <div className={`absolute top-1 h-3 w-3 rounded-full bg-white transition-all ${book.in_ai_index === 1 ? "left-6" : "left-1"}`} />
+                    </button>
+                  </div>
+                </div>
+
+                {(book.in_ai_index === 1 || book.is_digital_only === 1) && (
+                  <div className="col-span-2 space-y-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/30 p-3">
+                    <Label className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">
+                      AI šifra knjige (opcionalno — za uparivanje s AI indeksom)
+                    </Label>
+                    <input
+                      value={book.ai_book_code || ""}
+                      onChange={e => patch({ ai_book_code: e.target.value })}
+                      placeholder="npr. KNJ-001"
+                      className="w-full rounded-lg border border-border bg-white px-3 py-1.5 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                    />
+                  </div>
+                )}
+
                 <div className="col-span-2 space-y-2">
                   <Label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Skenirani pristanak / Dokumentacija</Label>
                   {book.rights_attachment ? (
@@ -1776,6 +1845,9 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
     jezik: "",
     source_url: "",
     napomena: "",
+    is_digitized: 0,
+    is_digital_only: 0,
+    in_ai_index: 0,
   })
   const [submitting, setSubmitting] = useState(false)
   const [scanningImage, setScanningImage] = useState(false)
@@ -1893,6 +1965,41 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
             <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Napomena</label>
             <textarea rows={2} value={form.napomena} onChange={e => patch({ napomena: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-border bg-[#FBF9F6] p-3">
+            <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={form.is_digital_only === 1}
+                onChange={e => patch({
+                  is_digital_only: e.target.checked ? 1 : 0,
+                  ...(e.target.checked ? { is_digitized: 1 } : {}),
+                })}
+                className="h-4 w-4 accent-sky-600"
+              />
+              <span>Samo digitalno</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={form.is_digitized === 1}
+                onChange={e => patch({ is_digitized: e.target.checked ? 1 : 0 })}
+                className="h-4 w-4 accent-teal-600"
+              />
+              <span>Digitalizirano (OCR)</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={form.in_ai_index === 1}
+                onChange={e => patch({
+                  in_ai_index: e.target.checked ? 1 : 0,
+                  ...(e.target.checked ? { is_digitized: 1 } : {}),
+                })}
+                className="h-4 w-4 accent-emerald-600"
+              />
+              <span>Uvršteno u AI bazu</span>
+            </label>
+          </div>
         </div>
         <ModalActionFooter
           className="rounded-b-2xl shrink-0"
@@ -1919,6 +2026,9 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
                     jezik: form.jezik.trim() || undefined,
                     source_url: form.source_url.trim() || undefined,
                     napomena: form.napomena.trim() || undefined,
+                    is_digitized: form.is_digitized,
+                    is_digital_only: form.is_digital_only,
+                    in_ai_index: form.in_ai_index,
                   })
                   setSubmitting(false)
                   onClose()
@@ -1980,7 +2090,7 @@ function AddJournalDialog({ onClose }: { onClose: () => void }) {
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export function LibraryContent() {
-  const { books, journals, isLoadingBooks, isLoadingJournals, updateBook } = useLibrary()
+  const { books, journals, isLoadingBooks, isLoadingJournals, updateBook, refreshBooks } = useLibrary()
   const { user } = useAuth()
   const { addLog } = useActivityLog()
   const hasLoggedRef = useRef(false)
@@ -2009,15 +2119,51 @@ export function LibraryContent() {
   const [selectedJournal, setSelectedJournal] = useState<Journal | null>(null)
   const [showAddBook, setShowAddBook] = useState(false)
   const [showAddJournal, setShowAddJournal] = useState(false)
-  const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized' | 'missing'>('all')
+  const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized' | 'digital_only' | 'in_ai' | 'missing'>('all')
   const [booksViewMode, setBooksViewMode] = useState<"cards" | "table">("cards")
   const [selectedBookIds, setSelectedBookIds] = useState<number[]>([])
   const [showBatchEnrich, setShowBatchEnrich] = useState(false)
+  const [syncingAiBooks, setSyncingAiBooks] = useState(false)
+  const handledUrlBookIdRef = useRef(false)
   const [coverLightbox, setCoverLightbox] = useState<{ url: string; name: string; subtitle?: string } | null>(null)
   const [quickEditTitleBook, setQuickEditTitleBook] = useState<Book | null>(null)
   const [quickTitleValue, setQuickTitleValue] = useState("")
   const [savingQuickTitle, setSavingQuickTitle] = useState(false)
   const [exportingFormat, setExportingFormat] = useState<null | "xlsx" | "csv" | "pdf">(null)
+
+  useEffect(() => {
+    if (handledUrlBookIdRef.current || books.length === 0 || typeof window === "undefined") return
+    const rawId = new URLSearchParams(window.location.search).get("bookId")
+    if (!rawId) return
+    const numId = Number(rawId)
+    if (!Number.isFinite(numId) || numId <= 0) return
+    const found = books.find((b) => b.id === numId)
+    if (found) {
+      handledUrlBookIdRef.current = true
+      setActiveTab("books")
+      setSelectedBook(found)
+    }
+  }, [books])
+
+  async function handleSyncAiBooks() {
+    setSyncingAiBooks(true)
+    try {
+      const res = await fetch("/api/book-index/books/sync", { method: "POST" })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(json?.error || "Sinkronizacija AI baze nije uspjela.")
+        return
+      }
+      await refreshBooks()
+      toast.success(
+        `AI baza sinkronizirana: ${json.insertedCount || 0} novih digitalnih knjiga dodano u Knjižnicu, ${json.linkedCount || 0} postojećih označeno kao uvršteno u AI.`
+      )
+    } catch {
+      toast.error("Mrežna greška pri sinkronizaciji AI baze.")
+    } finally {
+      setSyncingAiBooks(false)
+    }
+  }
 
   const filteredBooks = useMemo(() => books.filter(b => {
     const q = deferredSearch.toLowerCase()
@@ -2031,6 +2177,8 @@ export function LibraryContent() {
               rightsFilter === 'with' ? b.rights_consent === 1 : 
               rightsFilter === 'scanned' ? b.is_scanned === 1 :
               rightsFilter === 'digitized' ? b.is_digitized === 1 :
+              rightsFilter === 'digital_only' ? b.is_digital_only === 1 :
+              rightsFilter === 'in_ai' ? b.in_ai_index === 1 :
               rightsFilter === 'missing' ? b.missing_from_collection === 1 :
               b.rights_consent !== 1
     return s && l && r
@@ -2284,6 +2432,24 @@ export function LibraryContent() {
                 </span>
               </Button>
             )}
+            {canEdit && activeTab === "books" && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={syncingAiBooks}
+                onClick={handleSyncAiBooks}
+                className="gap-1.5 border-emerald-300 bg-card text-emerald-900 hover:bg-emerald-50 font-semibold"
+                title="Upiši nove digitalne knjige iz AI baze i poveži postojeće fizičke knjige"
+              >
+                {syncingAiBooks ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
+                ) : (
+                  <RefreshCw className="h-4 w-4 text-emerald-700" />
+                )}
+                <span className="hidden lg:inline">Sinkroniziraj AI bazu</span>
+                <span className="lg:hidden">Sinkr. AI</span>
+              </Button>
+            )}
             {canEdit && (
               <Button className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
                 onClick={() => activeTab === "books" ? setShowAddBook(true) : setShowAddJournal(true)}>
@@ -2301,16 +2467,26 @@ export function LibraryContent() {
             <h2 className="font-serif text-2xl font-bold md:text-4xl">Knjižnica društva</h2>
             <p className="mt-2 text-muted-foreground">Katalog knjiga i periodike u vlasništvu društva.</p>
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
             {[
               { value: books.length, label: "Knjiga" },
               { value: books.filter(b => b.is_scanned === 1).length, label: "Skenirano" },
               { value: books.filter(b => b.is_digitized === 1).length, label: "Digitalizirano" },
+              { value: books.filter(b => b.is_digital_only === 1).length, label: "Samo digitalno" },
+              { value: books.filter(b => b.in_ai_index === 1).length, label: "U AI bazi" },
               { value: loanedCount, label: "Posuđeno" },
               { value: missingCount, label: "Nije u fondu" },
             ].map(s => (
-              <div key={s.label} className="rounded-lg border border-border bg-card p-4 text-center">
-                <p className={`text-2xl font-bold ${s.label === "Nije u fondu" && s.value > 0 ? "text-red-600" : "text-accent"}`}>{s.value}</p>
+              <div key={s.label} className="rounded-lg border border-border bg-card p-3.5 text-center">
+                <p className={`text-xl sm:text-2xl font-bold ${
+                  s.label === "Nije u fondu" && s.value > 0
+                    ? "text-red-600"
+                    : s.label === "U AI bazi"
+                    ? "text-emerald-700"
+                    : s.label === "Samo digitalno"
+                    ? "text-sky-700"
+                    : "text-accent"
+                }`}>{s.value}</p>
                 <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{s.label}</p>
               </div>
             ))}
@@ -2348,6 +2524,8 @@ export function LibraryContent() {
                   { id: 'with', label: 'S pravima', icon: Check },
                   { id: 'scanned', label: 'Skenirano', icon: ScanLine },
                   { id: 'digitized', label: 'Digitalizirano', icon: HardDrive },
+                  { id: 'digital_only', label: 'Samo digitalne', icon: Cloud },
+                  { id: 'in_ai', label: 'U AI bazi', icon: Sparkles },
                   { id: 'missing', label: 'Nije u fondu', icon: AlertTriangle }
                 ].map(f => (
                   <button key={f.id} onClick={() => { setRightsFilter(f.id as any); setPage(1) }}
@@ -2552,6 +2730,24 @@ export function LibraryContent() {
                                   <span className="text-[11px] font-mono font-semibold text-muted-foreground">
                                     #{book.broj ?? "—"}
                                   </span>
+                                  {book.is_digital_only === 1 && (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.2 text-[9px] font-bold text-sky-800"
+                                      title="Knjiga postoji samo u digitalnom obliku"
+                                    >
+                                      <Cloud className="h-2.5 w-2.5" />
+                                      Samo digitalno
+                                    </span>
+                                  )}
+                                  {book.in_ai_index === 1 && (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.2 text-[9px] font-bold text-emerald-800"
+                                      title="Digitalizirano i uvršteno u AI Knjižnicu"
+                                    >
+                                      <Sparkles className="h-2.5 w-2.5 text-emerald-700" />
+                                      U AI
+                                    </span>
+                                  )}
                                   {Array.isArray(book.ai_enriched_fields) && book.ai_enriched_fields.length > 0 && (
                                     <span
                                       className="inline-flex items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.2 text-[9px] font-bold text-amber-900"
@@ -2577,6 +2773,10 @@ export function LibraryContent() {
                                     title={book.missing_location_note || "Knjige više nema u fondu Društva"}
                                   >
                                     <AlertTriangle className="h-2.5 w-2.5" /> Nije u fondu
+                                  </span>
+                                ) : book.is_digital_only === 1 ? (
+                                  <span className="rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-medium text-sky-800 shrink-0">
+                                    Digitalno izdanje
                                   </span>
                                 ) : (
                                   <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-medium text-emerald-700 shrink-0">
@@ -2767,6 +2967,22 @@ export function LibraryContent() {
                                           <Edit3 className="h-3 w-3" />
                                         </button>
                                       )}
+                                      {book.is_digital_only === 1 && (
+                                        <span
+                                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.2 text-[9px] font-bold text-sky-800"
+                                          title="Samo digitalno izdanje"
+                                        >
+                                          Digitalno
+                                        </span>
+                                      )}
+                                      {book.in_ai_index === 1 && (
+                                        <span
+                                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.2 text-[9px] font-bold text-emerald-800"
+                                          title="Digitalizirano i uvršteno u AI Knjižnicu"
+                                        >
+                                          U AI
+                                        </span>
+                                      )}
                                       {Array.isArray(book.ai_enriched_fields) && book.ai_enriched_fields.length > 0 && (
                                         <span
                                           className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.2 text-[9px] font-bold text-amber-900"
@@ -2843,6 +3059,10 @@ export function LibraryContent() {
                                   title={book.missing_location_note || "Knjige više nema u fondu Društva"}
                                 >
                                   <AlertTriangle className="h-2.5 w-2.5" /> Nije u fondu
+                                </span>
+                              ) : book.is_digital_only === 1 ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-800 whitespace-nowrap">
+                                  Samo digitalno
                                 </span>
                               ) : (
                                 <span className="text-[10px] text-green-600">Dostupno</span>

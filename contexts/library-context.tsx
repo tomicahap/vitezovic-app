@@ -39,6 +39,9 @@ export interface Book {
   rights_attachment?: string
   is_scanned?: number
   is_digitized?: number
+  is_digital_only?: number
+  in_ai_index?: number
+  ai_book_code?: string
   missing_from_collection?: number
   missing_location_note?: string
   attachments?: { id: string; name: string; url: string; fileType: string; size?: number }[]

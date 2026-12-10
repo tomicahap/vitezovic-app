@@ -1,8 +1,10 @@
 import 'server-only'
+import crypto from 'crypto'
 import type { NextRequest } from 'next/server'
 import { getAppDb } from './database'
 import { getVerifiedSession } from './session-auth'
 import { extractActor } from './trash'
+import { callGeminiJson, getAiCache, setAiCache } from './ai-assistant-server'
 import { db as mailcrawlDb } from './mailcrawl/db'
 import {
   getCurrentMonthWindow,
@@ -19,6 +21,8 @@ export interface BookIndexConfig {
   adminToken: string
   defaultMode: BookIndexSearchMode
   defaultMinSimilarity: number
+  dailyUserQueryLimit: number
+  dailyTokenWarningThreshold: number
   source: 'database' | 'env' | 'none'
 }
 
@@ -31,6 +35,8 @@ export interface MaskedBookIndexConfig {
   adminTokenMasked: string | null
   defaultMode: BookIndexSearchMode
   defaultMinSimilarity: number
+  dailyUserQueryLimit: number
+  dailyTokenWarningThreshold: number
   source: 'database' | 'env' | 'none'
 }
 
@@ -53,6 +59,12 @@ function clampSimilarity(val?: number | null): number {
   return Math.max(35, Math.min(95, Math.round(num)))
 }
 
+function clampNonNegativeInt(val?: number | null, max = 1000000): number {
+  const num = Number(val)
+  if (!Number.isFinite(num) || num < 0) return 0
+  return Math.min(max, Math.trunc(num))
+}
+
 function ensureBookIndexSettingsTable() {
   const db = getAppDb()
   db.exec(`
@@ -64,9 +76,13 @@ function ensureBookIndexSettingsTable() {
       admin_token TEXT NOT NULL DEFAULT '',
       default_mode TEXT NOT NULL DEFAULT 'auto',
       default_min_similarity INTEGER NOT NULL DEFAULT 60,
+      daily_user_query_limit INTEGER NOT NULL DEFAULT 0,
+      daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `)
+  try { db.exec('ALTER TABLE book_index_settings ADD COLUMN daily_user_query_limit INTEGER NOT NULL DEFAULT 0') } catch {}
+  try { db.exec('ALTER TABLE book_index_settings ADD COLUMN daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0') } catch {}
   return db
 }
 
@@ -79,7 +95,8 @@ export function getBookIndexConfig(): BookIndexConfig {
     const db = ensureBookIndexSettingsTable()
     const row = db
       .prepare(
-        `SELECT enabled, api_url, service_token, admin_token, default_mode, default_min_similarity
+        `SELECT enabled, api_url, service_token, admin_token, default_mode, default_min_similarity,
+                daily_user_query_limit, daily_token_warning_threshold
          FROM book_index_settings WHERE id = 1`
       )
       .get() as
@@ -90,6 +107,8 @@ export function getBookIndexConfig(): BookIndexConfig {
           admin_token?: string
           default_mode?: string
           default_min_similarity?: number
+          daily_user_query_limit?: number
+          daily_token_warning_threshold?: number
         }
       | undefined
 
@@ -115,6 +134,8 @@ export function getBookIndexConfig(): BookIndexConfig {
       adminToken,
       defaultMode: normalizeMode(row?.default_mode),
       defaultMinSimilarity: clampSimilarity(row?.default_min_similarity),
+      dailyUserQueryLimit: clampNonNegativeInt(row?.daily_user_query_limit, 10000),
+      dailyTokenWarningThreshold: clampNonNegativeInt(row?.daily_token_warning_threshold, 100000000),
       source,
     }
   } catch {
@@ -125,6 +146,8 @@ export function getBookIndexConfig(): BookIndexConfig {
       adminToken: envAdminToken,
       defaultMode: 'auto',
       defaultMinSimilarity: 60,
+      dailyUserQueryLimit: 0,
+      dailyTokenWarningThreshold: 0,
       source: envUrl ? 'env' : 'none',
     }
   }
@@ -141,6 +164,8 @@ export function getMaskedBookIndexConfig(): MaskedBookIndexConfig {
     adminTokenMasked: maskSecret(cfg.adminToken),
     defaultMode: cfg.defaultMode,
     defaultMinSimilarity: cfg.defaultMinSimilarity,
+    dailyUserQueryLimit: cfg.dailyUserQueryLimit,
+    dailyTokenWarningThreshold: cfg.dailyTokenWarningThreshold,
     source: cfg.source,
   }
 }
@@ -154,11 +179,14 @@ export function saveBookIndexConfig(input: {
   clearAdminToken?: boolean
   defaultMode?: string
   defaultMinSimilarity?: number
+  dailyUserQueryLimit?: number
+  dailyTokenWarningThreshold?: number
 }): MaskedBookIndexConfig {
   const db = ensureBookIndexSettingsTable()
   const existing = db
     .prepare(
-      `SELECT enabled, api_url, service_token, admin_token, default_mode, default_min_similarity
+      `SELECT enabled, api_url, service_token, admin_token, default_mode, default_min_similarity,
+              daily_user_query_limit, daily_token_warning_threshold
        FROM book_index_settings WHERE id = 1`
     )
     .get() as
@@ -169,6 +197,8 @@ export function saveBookIndexConfig(input: {
         admin_token?: string
         default_mode?: string
         default_min_similarity?: number
+        daily_user_query_limit?: number
+        daily_token_warning_threshold?: number
       }
     | undefined
 
@@ -204,11 +234,20 @@ export function saveBookIndexConfig(input: {
     input.defaultMinSimilarity !== undefined
       ? clampSimilarity(input.defaultMinSimilarity)
       : clampSimilarity(existing?.default_min_similarity)
+  const userQueryLimitVal =
+    input.dailyUserQueryLimit !== undefined
+      ? clampNonNegativeInt(input.dailyUserQueryLimit, 10000)
+      : clampNonNegativeInt(existing?.daily_user_query_limit, 10000)
+  const tokenWarnVal =
+    input.dailyTokenWarningThreshold !== undefined
+      ? clampNonNegativeInt(input.dailyTokenWarningThreshold, 100000000)
+      : clampNonNegativeInt(existing?.daily_token_warning_threshold, 100000000)
 
   db.prepare(
     `INSERT INTO book_index_settings (
-       id, enabled, api_url, service_token, admin_token, default_mode, default_min_similarity, updated_at
-     ) VALUES (1, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+       id, enabled, api_url, service_token, admin_token, default_mode, default_min_similarity,
+       daily_user_query_limit, daily_token_warning_threshold, updated_at
+     ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
      ON CONFLICT(id) DO UPDATE SET
        enabled = excluded.enabled,
        api_url = excluded.api_url,
@@ -216,8 +255,19 @@ export function saveBookIndexConfig(input: {
        admin_token = excluded.admin_token,
        default_mode = excluded.default_mode,
        default_min_similarity = excluded.default_min_similarity,
+       daily_user_query_limit = excluded.daily_user_query_limit,
+       daily_token_warning_threshold = excluded.daily_token_warning_threshold,
        updated_at = CURRENT_TIMESTAMP`
-  ).run(enabledVal, apiUrlVal, serviceTokenVal, adminTokenVal, modeVal, simVal)
+  ).run(
+    enabledVal,
+    apiUrlVal,
+    serviceTokenVal,
+    adminTokenVal,
+    modeVal,
+    simVal,
+    userQueryLimitVal,
+    tokenWarnVal
+  )
 
   return getMaskedBookIndexConfig()
 }
@@ -445,6 +495,230 @@ export interface BookIndexIndexedBook {
   chunk_count: number | null
   buy_or_borrow_url: string | null
   indexed_at: string | null
+  catalog_book_id?: number | null
+  catalog_broj?: number | null
+  is_digital_only?: boolean
+  is_digitized?: boolean
+  in_ai_index?: boolean
+  loan_member_name?: string | null
+  missing_from_collection?: boolean
+  source?: 'ai_service' | 'catalog'
+}
+
+export function stripCroatianDiacritics(input: string): string {
+  return String(input || '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+export function normalizeBookMatchKey(title?: string | null): string {
+  return stripCroatianDiacritics(String(title || ''))
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function ensureLibraryAiColumns(db: ReturnType<typeof getAppDb>) {
+  try { db.exec('ALTER TABLE library_books ADD COLUMN is_digital_only INTEGER DEFAULT 0') } catch {}
+  try { db.exec('ALTER TABLE library_books ADD COLUMN in_ai_index INTEGER DEFAULT 0') } catch {}
+  try { db.exec("ALTER TABLE library_books ADD COLUMN ai_book_code TEXT DEFAULT ''") } catch {}
+}
+
+export function syncAiBooksToLibrary(indexedBooks: BookIndexIndexedBook[]): {
+  insertedCount: number
+  linkedCount: number
+  totalProcessed: number
+} {
+  if (!Array.isArray(indexedBooks) || indexedBooks.length === 0) {
+    return { insertedCount: 0, linkedCount: 0, totalProcessed: 0 }
+  }
+
+  try {
+    const db = getAppDb()
+    ensureLibraryAiColumns(db)
+
+    const existingRows = db
+      .prepare(
+        `SELECT id, broj, naslov, autor, godina, stranice, source_url,
+                is_digitized, is_digital_only, in_ai_index, ai_book_code
+         FROM library_books`
+      )
+      .all() as any[]
+
+    const byCode = new Map<string, any>()
+    const byTitleKey = new Map<string, any>()
+    let maxBroj = 0
+
+    for (const row of existingRows) {
+      const bNum = Number(row.broj || 0)
+      if (Number.isFinite(bNum) && bNum > maxBroj) maxBroj = bNum
+      const code = String(row.ai_book_code || '').trim().toLowerCase()
+      if (code && !byCode.has(code)) byCode.set(code, row)
+      const tKey = normalizeBookMatchKey(row.naslov)
+      if (tKey && !byTitleKey.has(tKey)) byTitleKey.set(tKey, row)
+    }
+
+    const updateStmt = db.prepare(
+      `UPDATE library_books
+       SET in_ai_index = 1,
+           is_digitized = 1,
+           ai_book_code = CASE WHEN TRIM(COALESCE(ai_book_code, '')) = '' AND ? != '' THEN ? ELSE ai_book_code END,
+           stranice = CASE WHEN (stranice IS NULL OR stranice = 0) AND ? > 0 THEN ? ELSE stranice END,
+           source_url = CASE WHEN TRIM(COALESCE(source_url, '')) = '' AND ? != '' THEN ? ELSE source_url END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`
+    )
+
+    const insertStmt = db.prepare(
+      `INSERT INTO library_books (
+        broj, naslov, autor, godina, stranice, jezik, source_url,
+        napomena, is_digitized, is_digital_only, in_ai_index, ai_book_code, attachments
+      ) VALUES (?, ?, ?, ?, ?, 'Hrvatski', ?, ?, 1, 1, 1, ?, '[]')`
+    )
+
+    let insertedCount = 0
+    let linkedCount = 0
+
+    const tx = db.transaction((items: BookIndexIndexedBook[]) => {
+      for (const item of items) {
+        const title = String(item.book_title || '').trim()
+        if (!title) continue
+        const code = String(item.book_code || '').trim()
+        const codeLower = code.toLowerCase()
+        const titleKey = normalizeBookMatchKey(title)
+        const pages = item.page_count !== null && item.page_count > 0 ? item.page_count : 0
+        const url = String(item.buy_or_borrow_url || '').trim()
+
+        const matched =
+          (codeLower ? byCode.get(codeLower) : undefined) ||
+          (titleKey ? byTitleKey.get(titleKey) : undefined)
+
+        if (matched) {
+          const alreadyMarked =
+            Number(matched.in_ai_index || 0) === 1 &&
+            Number(matched.is_digitized || 0) === 1 &&
+            (!code || String(matched.ai_book_code || '').trim() !== '')
+          updateStmt.run(code, code, pages, pages, url, url, matched.id)
+          if (!alreadyMarked) linkedCount++
+          matched.in_ai_index = 1
+          matched.is_digitized = 1
+          if (code && !matched.ai_book_code) {
+            matched.ai_book_code = code
+            byCode.set(codeLower, matched)
+          }
+        } else {
+          maxBroj += 1
+          const res = insertStmt.run(
+            maxBroj,
+            title,
+            String(item.author || '').trim(),
+            item.year ? String(item.year) : '',
+            pages > 0 ? pages : null,
+            url,
+            'Automatski upisano iz AI baze (samo digitalno izdanje).',
+            code
+          )
+          const created = {
+            id: Number(res.lastInsertRowid),
+            broj: maxBroj,
+            naslov: title,
+            is_digital_only: 1,
+            is_digitized: 1,
+            in_ai_index: 1,
+            ai_book_code: code,
+          }
+          if (codeLower) byCode.set(codeLower, created)
+          if (titleKey) byTitleKey.set(titleKey, created)
+          insertedCount++
+        }
+      }
+    })
+
+    tx(indexedBooks)
+    return { insertedCount, linkedCount, totalProcessed: indexedBooks.length }
+  } catch (err) {
+    console.warn('[Book Index Sync] Upozorenje pri sinkronizaciji u library_books:', err)
+    return { insertedCount: 0, linkedCount: 0, totalProcessed: indexedBooks.length }
+  }
+}
+
+function enrichAndMergeCatalogBooks(upstreamBooks: BookIndexIndexedBook[]): BookIndexIndexedBook[] {
+  try {
+    const db = getAppDb()
+    ensureLibraryAiColumns(db)
+    const rows = db
+      .prepare(
+        `SELECT id, broj, naslov, autor, godina, stranice, source_url,
+                is_digitized, is_digital_only, in_ai_index, ai_book_code,
+                loan_member_name, missing_from_collection
+         FROM library_books`
+      )
+      .all() as any[]
+
+    const byCode = new Map<string, any>()
+    const byTitleKey = new Map<string, any>()
+    for (const r of rows) {
+      const code = String(r.ai_book_code || '').trim().toLowerCase()
+      if (code && !byCode.has(code)) byCode.set(code, r)
+      const tk = normalizeBookMatchKey(r.naslov)
+      if (tk && !byTitleKey.has(tk)) byTitleKey.set(tk, r)
+    }
+
+    const matchedIds = new Set<number>()
+    const enriched: BookIndexIndexedBook[] = upstreamBooks.map((item) => {
+      const codeLower = String(item.book_code || '').trim().toLowerCase()
+      const tKey = normalizeBookMatchKey(item.book_title)
+      const cat =
+        (codeLower ? byCode.get(codeLower) : undefined) ||
+        (tKey ? byTitleKey.get(tKey) : undefined)
+
+      if (cat) matchedIds.add(Number(cat.id))
+
+      return {
+        ...item,
+        source: 'ai_service' as const,
+        catalog_book_id: cat ? Number(cat.id) : null,
+        catalog_broj: cat?.broj !== null && cat?.broj !== undefined ? Number(cat.broj) : null,
+        is_digital_only: cat ? Number(cat.is_digital_only || 0) === 1 : false,
+        is_digitized: cat ? Number(cat.is_digitized || 0) === 1 : true,
+        in_ai_index: cat ? Number(cat.in_ai_index || 0) === 1 : true,
+        loan_member_name: cat?.loan_member_name ? String(cat.loan_member_name) : null,
+        missing_from_collection: cat ? Number(cat.missing_from_collection || 0) === 1 : false,
+      }
+    })
+
+    for (const r of rows) {
+      if (matchedIds.has(Number(r.id))) continue
+      if (Number(r.in_ai_index || 0) !== 1 && Number(r.is_digital_only || 0) !== 1) continue
+      const yearNum = r.godina ? parseInt(String(r.godina).replace(/\D+/g, ''), 10) : NaN
+      enriched.push({
+        id: `catalog-${r.id}`,
+        book_code: r.ai_book_code ? String(r.ai_book_code).trim() : r.broj ? `#${r.broj}` : null,
+        book_title: String(r.naslov || '').trim(),
+        author: String(r.autor || '').trim(),
+        year: Number.isFinite(yearNum) && yearNum > 0 ? yearNum : null,
+        page_count: r.stranice ? Number(r.stranice) : null,
+        chunk_count: null,
+        buy_or_borrow_url: r.source_url ? String(r.source_url).trim() : null,
+        indexed_at: null,
+        source: 'catalog' as const,
+        catalog_book_id: Number(r.id),
+        catalog_broj: r.broj !== null && r.broj !== undefined ? Number(r.broj) : null,
+        is_digital_only: Number(r.is_digital_only || 0) === 1,
+        is_digitized: Number(r.is_digitized || 0) === 1,
+        in_ai_index: Number(r.in_ai_index || 0) === 1,
+        loan_member_name: r.loan_member_name ? String(r.loan_member_name) : null,
+        missing_from_collection: Number(r.missing_from_collection || 0) === 1,
+      })
+    }
+
+    return enriched.sort((a, b) => a.book_title.localeCompare(b.book_title, 'hr'))
+  } catch {
+    return upstreamBooks
+  }
 }
 
 function normalizeBookItem(raw: any, index: number): BookIndexIndexedBook | null {
@@ -496,7 +770,9 @@ function extractBookArray(payload: any): any[] | null {
   return null
 }
 
-export async function fetchBookIndexBooks(): Promise<{
+export async function fetchBookIndexBooks(options?: {
+  autoSync?: boolean
+}): Promise<{
   configured: boolean
   enabled: boolean
   online: boolean
@@ -504,19 +780,21 @@ export async function fetchBookIndexBooks(): Promise<{
   totalBooks: number
   totalPages: number
   totalChunks: number
+  syncResult?: { insertedCount: number; linkedCount: number; totalProcessed: number }
   books: BookIndexIndexedBook[]
 }> {
   const cfg = getBookIndexConfig()
   if (!cfg.apiUrl) {
+    const localOnly = enrichAndMergeCatalogBooks([])
     return {
       configured: false,
       enabled: cfg.enabled,
       online: false,
-      supported: false,
-      totalBooks: 0,
-      totalPages: 0,
+      supported: localOnly.length > 0,
+      totalBooks: localOnly.length,
+      totalPages: localOnly.reduce((acc, item) => acc + (item.page_count ?? 0), 0),
       totalChunks: 0,
-      books: [],
+      books: localOnly,
     }
   }
 
@@ -568,34 +846,42 @@ export async function fetchBookIndexBooks(): Promise<{
         .filter((b): b is BookIndexIndexedBook => b !== null)
         .sort((a, b) => a.book_title.localeCompare(b.book_title, 'hr'))
 
+      const syncResult =
+        options?.autoSync !== false ? syncAiBooksToLibrary(normalized) : undefined
+      const merged = enrichAndMergeCatalogBooks(normalized)
+
       return {
         configured: true,
         enabled: true,
         online: true,
         supported: true,
-        totalBooks: statusInfo?.totalBooks || normalized.length,
+        totalBooks: Math.max(statusInfo?.totalBooks || 0, merged.length),
         totalPages:
           statusInfo?.totalPages ||
-          normalized.reduce((acc, item) => acc + (item.page_count ?? 0), 0),
+          merged.reduce((acc, item) => acc + (item.page_count ?? 0), 0),
         totalChunks:
           statusInfo?.totalChunks ||
-          normalized.reduce((acc, item) => acc + (item.chunk_count ?? 0), 0),
-        books: normalized,
+          merged.reduce((acc, item) => acc + (item.chunk_count ?? 0), 0),
+        syncResult,
+        books: merged,
       }
     } catch {
       // Try next endpoint candidate
     }
   }
 
+  const fallbackCatalogBooks = enrichAndMergeCatalogBooks([])
   return {
     configured: true,
     enabled: true,
     online,
-    supported: false,
-    totalBooks: statusInfo?.totalBooks ?? 0,
-    totalPages: statusInfo?.totalPages ?? 0,
+    supported: fallbackCatalogBooks.length > 0,
+    totalBooks: Math.max(statusInfo?.totalBooks ?? 0, fallbackCatalogBooks.length),
+    totalPages:
+      statusInfo?.totalPages ||
+      fallbackCatalogBooks.reduce((acc, item) => acc + (item.page_count ?? 0), 0),
     totalChunks: statusInfo?.totalChunks ?? 0,
-    books: [],
+    books: fallbackCatalogBooks,
   }
 }
 
@@ -729,6 +1015,85 @@ export function recordBookIndexSearchUsage(params: {
   }
 }
 
+export function checkUserDailyBookIndexQuota(
+  userId: string,
+  userRef: string,
+  isAdmin: boolean
+): {
+  allowed: boolean
+  usedToday: number
+  dailyLimit: number
+  remaining: number | null
+  isAdmin: boolean
+} {
+  const cfg = getBookIndexConfig()
+  const dailyLimit = cfg.dailyUserQueryLimit
+  let usedToday = 0
+  try {
+    const db = ensureBookIndexUsageTable()
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) as c
+         FROM book_index_search_usage
+         WHERE date(created_at, 'localtime') = date('now', 'localtime')
+           AND (user_id = ? OR user_ref = ?)`
+      )
+      .get(String(userId || ''), String(userRef || '')) as { c?: number } | undefined
+    usedToday = Number(row?.c || 0)
+  } catch {}
+
+  if (isAdmin || dailyLimit <= 0) {
+    return {
+      allowed: true,
+      usedToday,
+      dailyLimit,
+      remaining: dailyLimit > 0 ? Math.max(0, dailyLimit - usedToday) : null,
+      isAdmin,
+    }
+  }
+
+  return {
+    allowed: usedToday < dailyLimit,
+    usedToday,
+    dailyLimit,
+    remaining: Math.max(0, dailyLimit - usedToday),
+    isAdmin: false,
+  }
+}
+
+export function getUserRecentBookIndexQueries(
+  userId: string,
+  userRef: string,
+  limit = 5
+): Array<{
+  query_text: string
+  search_mode: BookIndexSearchMode
+  min_similarity: number
+}> {
+  try {
+    const db = ensureBookIndexUsageTable()
+    const rows = db
+      .prepare(
+        `SELECT query_text, search_mode, min_similarity, MAX(id) as latest_id
+         FROM book_index_search_usage
+         WHERE (user_id = ? OR user_ref = ?)
+           AND TRIM(query_text) != ''
+         GROUP BY LOWER(TRIM(query_text))
+         ORDER BY latest_id DESC
+         LIMIT ?`
+      )
+      .all(String(userId || ''), String(userRef || ''), Math.max(1, Math.min(10, limit))) as any[]
+
+    return rows.map((r) => ({
+      query_text: String(r.query_text || '').trim(),
+      search_mode: normalizeMode(r.search_mode),
+      min_similarity: clampSimilarity(r.min_similarity),
+    }))
+  } catch {
+    return []
+  }
+}
+
 export function getLocalBookIndexUsageSummary(limit = 30): {
   searchesToday: number
   searches30d: number
@@ -741,10 +1106,20 @@ export function getLocalBookIndexUsageSummary(limit = 30): {
   exactCount: number
   estimatedCount: number
   totalCostUsd: number
+  dailyUserQueryLimit: number
+  dailyTokenWarningThreshold: number
+  tokenWarningExceeded: boolean
   byModel: Array<{
     model: string
     searches: number
     totalTokens: number
+  }>
+  byUser: Array<{
+    userRef: string
+    searchesToday: number
+    searchesTotal: number
+    tokensToday: number
+    tokensTotal: number
   }>
   recentLogs: Array<{
     id: number
@@ -764,6 +1139,7 @@ export function getLocalBookIndexUsageSummary(limit = 30): {
     created_at: string
   }>
 } {
+  const cfg = getBookIndexConfig()
   try {
     const db = ensureBookIndexUsageTable()
     const todayRow = db
@@ -813,6 +1189,27 @@ export function getLocalBookIndexUsageSummary(limit = 30): {
       )
       .all() as Array<{ model: string; searches: number; totalTokens: number }>
 
+    const byUserRows = db
+      .prepare(
+        `SELECT
+           CASE WHEN TRIM(COALESCE(user_ref, '')) = '' THEN 'nepoznato' ELSE user_ref END as userRef,
+           SUM(CASE WHEN date(created_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END) as searchesToday,
+           COUNT(*) as searchesTotal,
+           SUM(CASE WHEN date(created_at, 'localtime') = date('now', 'localtime') THEN COALESCE(total_tokens, 0) ELSE 0 END) as tokensToday,
+           COALESCE(SUM(total_tokens), 0) as tokensTotal
+         FROM book_index_search_usage
+         GROUP BY userRef
+         ORDER BY tokensToday DESC, searchesTotal DESC
+         LIMIT 12`
+      )
+      .all() as Array<{
+        userRef: string
+        searchesToday: number
+        searchesTotal: number
+        tokensToday: number
+        tokensTotal: number
+      }>
+
     const recentRows = db
       .prepare(
         `SELECT id, user_ref, query_text, search_mode, min_similarity, results_count,
@@ -824,11 +1221,13 @@ export function getLocalBookIndexUsageSummary(limit = 30): {
       )
       .all(Math.max(1, Math.min(100, limit))) as any[]
 
+    const tokensToday = Number(todayRow?.totTok || 0)
+
     return {
       searchesToday: Number(todayRow?.searches || 0),
       searches30d: Number(monthRow?.searches || 0),
       searchesTotal: Number(totalRow?.searches || 0),
-      tokensToday: Number(todayRow?.totTok || 0),
+      tokensToday,
       inputTokensToday: Number(todayRow?.inTok || 0),
       outputTokensToday: Number(todayRow?.outTok || 0),
       tokens30d: Number(monthRow?.totTok || 0),
@@ -836,10 +1235,21 @@ export function getLocalBookIndexUsageSummary(limit = 30): {
       exactCount: Number(totalRow?.exactCount || 0),
       estimatedCount: Number(totalRow?.estimatedCount || 0),
       totalCostUsd: Number(totalRow?.totalCost || 0),
+      dailyUserQueryLimit: cfg.dailyUserQueryLimit,
+      dailyTokenWarningThreshold: cfg.dailyTokenWarningThreshold,
+      tokenWarningExceeded:
+        cfg.dailyTokenWarningThreshold > 0 && tokensToday >= cfg.dailyTokenWarningThreshold,
       byModel: byModelRows.map((r) => ({
         model: String(r.model || ''),
         searches: Number(r.searches || 0),
         totalTokens: Number(r.totalTokens || 0),
+      })),
+      byUser: byUserRows.map((r) => ({
+        userRef: String(r.userRef || ''),
+        searchesToday: Number(r.searchesToday || 0),
+        searchesTotal: Number(r.searchesTotal || 0),
+        tokensToday: Number(r.tokensToday || 0),
+        tokensTotal: Number(r.tokensTotal || 0),
       })),
       recentLogs: recentRows.map((r) => ({
         id: Number(r.id),
@@ -875,7 +1285,11 @@ export function getLocalBookIndexUsageSummary(limit = 30): {
       exactCount: 0,
       estimatedCount: 0,
       totalCostUsd: 0,
+      dailyUserQueryLimit: cfg.dailyUserQueryLimit,
+      dailyTokenWarningThreshold: cfg.dailyTokenWarningThreshold,
+      tokenWarningExceeded: false,
       byModel: [],
+      byUser: [],
       recentLogs: [],
     }
   }
@@ -996,4 +1410,285 @@ export function getSystemGeminiUsageSnapshot(): {
       totalTokensMonth: 0,
     }
   }
+}
+
+export interface NormalizedBookSearchResult {
+  book_code: string | null
+  book_title: string
+  author: string
+  year: number | null
+  book_page: number
+  pages?: number[]
+  book_section?: string | null
+  ai_summary: string
+  raw_excerpt?: string | null
+  buy_or_borrow_url: string | null
+  relevance_score: number
+  match_percent: number
+  match_type: string
+  catalog_book_id?: number | null
+  catalog_broj?: number | null
+  is_digital_only?: boolean
+  loan_member_name?: string | null
+  missing_from_collection?: boolean
+}
+
+export interface BookOccurrenceSummary {
+  key: string
+  book_code: string | null
+  book_title: string
+  author: string
+  year: number | null
+  pages: number[]
+  sections: string[]
+  hit_count: number
+  best_match_percent: number
+  catalog_book_id: number | null
+  catalog_broj: number | null
+  is_digital_only: boolean
+}
+
+export function normalizeSearchResultItem(raw: any): NormalizedBookSearchResult {
+  const rawSummary = String(
+    raw?.ai_summary ??
+      raw?.summary ??
+      raw?.context ??
+      raw?.description ??
+      raw?.snippet ??
+      raw?.excerpt ??
+      raw?.text ??
+      ''
+  ).trim()
+
+  const rawExcerpt = String(
+    raw?.snippet ?? raw?.excerpt ?? raw?.text ?? raw?.chunk_text ?? ''
+  ).trim()
+
+  const rawSection =
+    raw?.book_section ??
+    raw?.section ??
+    raw?.chapter ??
+    raw?.part ??
+    raw?.heading ??
+    raw?.subsection ??
+    null
+
+  const pageNum = Math.max(1, Math.trunc(Number(raw?.book_page ?? raw?.page ?? 1) || 1))
+  const pagesArr = Array.isArray(raw?.pages)
+    ? Array.from(
+        new Set(
+          raw.pages
+            .map((p: any) => Math.trunc(Number(p)))
+            .filter((p: number) => Number.isFinite(p) && p > 0)
+        )
+      )
+    : [pageNum]
+
+  const matchPctRaw = Number(raw?.match_percent ?? Math.round((Number(raw?.relevance_score ?? 0) || 0) * 100))
+  const matchPercent = Number.isFinite(matchPctRaw) ? Math.max(0, Math.min(100, Math.round(matchPctRaw))) : 0
+
+  return {
+    book_code: raw?.book_code ? String(raw.book_code).trim() : null,
+    book_title: String(raw?.book_title ?? raw?.title ?? 'Nepoznata knjiga').trim(),
+    author: String(raw?.author ?? '').trim(),
+    year:
+      raw?.year !== null && raw?.year !== undefined && Number.isFinite(Number(raw.year))
+        ? Math.trunc(Number(raw.year))
+        : null,
+    book_page: pageNum,
+    pages: pagesArr.length > 0 ? (pagesArr as number[]) : [pageNum],
+    book_section: rawSection ? String(rawSection).trim() : null,
+    ai_summary: rawSummary,
+    raw_excerpt: rawExcerpt && rawExcerpt !== rawSummary ? rawExcerpt : null,
+    buy_or_borrow_url: raw?.buy_or_borrow_url ? String(raw.buy_or_borrow_url).trim() : null,
+    relevance_score: Number(raw?.relevance_score ?? matchPercent / 100),
+    match_percent: matchPercent,
+    match_type: String(raw?.match_type || 'hybrid'),
+  }
+}
+
+export function matchCatalogForSearchResults(
+  results: NormalizedBookSearchResult[]
+): NormalizedBookSearchResult[] {
+  if (!Array.isArray(results) || results.length === 0) return []
+  try {
+    const db = getAppDb()
+    ensureLibraryAiColumns(db)
+    const rows = db
+      .prepare(
+        `SELECT id, broj, naslov, ai_book_code, is_digital_only, loan_member_name, missing_from_collection
+         FROM library_books`
+      )
+      .all() as any[]
+
+    const byCode = new Map<string, any>()
+    const byTitle = new Map<string, any>()
+    for (const r of rows) {
+      const code = String(r.ai_book_code || '').trim().toLowerCase()
+      if (code && !byCode.has(code)) byCode.set(code, r)
+      const tk = normalizeBookMatchKey(r.naslov)
+      if (tk && !byTitle.has(tk)) byTitle.set(tk, r)
+    }
+
+    return results.map((item) => {
+      const codeLower = String(item.book_code || '').trim().toLowerCase()
+      const tKey = normalizeBookMatchKey(item.book_title)
+      const cat =
+        (codeLower ? byCode.get(codeLower) : undefined) ||
+        (tKey ? byTitle.get(tKey) : undefined)
+
+      if (!cat) return item
+      return {
+        ...item,
+        catalog_book_id: Number(cat.id),
+        catalog_broj: cat.broj !== null && cat.broj !== undefined ? Number(cat.broj) : null,
+        is_digital_only: Number(cat.is_digital_only || 0) === 1,
+        loan_member_name: cat.loan_member_name ? String(cat.loan_member_name) : null,
+        missing_from_collection: Number(cat.missing_from_collection || 0) === 1,
+      }
+    })
+  } catch {
+    return results
+  }
+}
+
+export function buildBookOccurrencesSummary(
+  results: NormalizedBookSearchResult[]
+): BookOccurrenceSummary[] {
+  const map = new Map<string, BookOccurrenceSummary>()
+  for (const r of results) {
+    const key =
+      (r.book_code ? `code:${r.book_code.toLowerCase()}` : '') ||
+      `title:${normalizeBookMatchKey(r.book_title)}`
+    const existing = map.get(key)
+    const pagesToAdd = r.pages && r.pages.length > 0 ? r.pages : [r.book_page]
+    const section = r.book_section ? r.book_section.trim() : ''
+
+    if (!existing) {
+      map.set(key, {
+        key,
+        book_code: r.book_code,
+        book_title: r.book_title,
+        author: r.author,
+        year: r.year,
+        pages: Array.from(new Set(pagesToAdd)).sort((a, b) => a - b),
+        sections: section ? [section] : [],
+        hit_count: 1,
+        best_match_percent: r.match_percent,
+        catalog_book_id: r.catalog_book_id ?? null,
+        catalog_broj: r.catalog_broj ?? null,
+        is_digital_only: Boolean(r.is_digital_only),
+      })
+    } else {
+      existing.hit_count += 1
+      existing.best_match_percent = Math.max(existing.best_match_percent, r.match_percent)
+      for (const p of pagesToAdd) {
+        if (!existing.pages.includes(p)) existing.pages.push(p)
+      }
+      existing.pages.sort((a, b) => a - b)
+      if (section && !existing.sections.includes(section)) {
+        existing.sections.push(section)
+      }
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.best_match_percent - a.best_match_percent || b.hit_count - a.hit_count
+  )
+}
+
+export async function ensureDescriptiveContextSummaries(
+  query: string,
+  mode: BookIndexSearchMode,
+  results: NormalizedBookSearchResult[],
+  aiEnabled: boolean
+): Promise<NormalizedBookSearchResult[]> {
+  if (!Array.isArray(results) || results.length === 0) return results
+
+  const needsSynthesisIndices: number[] = []
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i]
+    if (!r.ai_summary || r.ai_summary.trim().length < 35 || !aiEnabled) {
+      needsSynthesisIndices.push(i)
+    }
+  }
+
+  if (needsSynthesisIndices.length === 0) {
+    return results
+  }
+
+  const nextResults = [...results]
+
+  // Pokušaj sažeti kontekst iz dostupnih isječaka putem Geminija (uz ai_cache)
+  const itemsForAi = needsSynthesisIndices
+    .map((idx) => {
+      const r = nextResults[idx]
+      const sourceText = r.raw_excerpt || r.ai_summary || ''
+      if (!sourceText) return null
+      return {
+        idx,
+        book_title: r.book_title,
+        book_page: r.book_page,
+        book_section: r.book_section || '',
+        excerpt: sourceText.slice(0, 700),
+      }
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+
+  if (itemsForAi.length > 0) {
+    const hashInput = JSON.stringify({ query, mode, items: itemsForAi })
+    const cacheKey = `ai-library-ctx:${crypto.createHash('sha1').update(hashInput).digest('hex')}`
+    const cached = getAiCache<Record<string, string>>(cacheKey)
+
+    if (cached?.payload && typeof cached.payload === 'object') {
+      for (const item of itemsForAi) {
+        const desc = String(cached.payload[String(item.idx)] || '').trim()
+        if (desc) {
+          nextResults[item.idx] = { ...nextResults[item.idx], ai_summary: desc }
+        }
+      }
+    } else {
+      const prompt = [
+        'Ti si arhivski i rodoslovni asistent Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”.',
+        `Korisnik je pretražio AI Knjižnicu upitom: "${query}" (način: ${mode}).`,
+        'Za svaku pronađenu stavku napiši jasan, sažet opis (1-2 rečenice na hrvatskom jeziku) U KOJEM SE KONTEKSTU tražena riječ, ime, pojam ili opis spominje u tom dijelu knjige.',
+        'Ako je isječak kratak, jasno navedi što se na toj stranici/dijelu spominje bez izmišljanja činjenica kojih nema u tekstu.',
+        'Vrati isključivo JSON objekt u obliku: { "summaries": { "<idx>": "<opis konteksta>" } }',
+        '',
+        'Stavke:',
+        JSON.stringify(itemsForAi),
+      ].join('\n')
+
+      const geminiRes = await callGeminiJson<{ summaries?: Record<string, string> }>({
+        operation: 'ai_library_context',
+        prompt,
+        priority: 'operational',
+        timeoutMs: 15000,
+      })
+
+      if (geminiRes.ok && geminiRes.data?.summaries && typeof geminiRes.data.summaries === 'object') {
+        setAiCache(cacheKey, 'ai_library_context', geminiRes.data.summaries, geminiRes.model)
+        for (const item of itemsForAi) {
+          const desc = String(geminiRes.data.summaries[String(item.idx)] || '').trim()
+          if (desc) {
+            nextResults[item.idx] = { ...nextResults[item.idx], ai_summary: desc }
+          }
+        }
+      }
+    }
+  }
+
+  // Sigurni fallback za stavke koje još nemaju opisni sažetak
+  return nextResults.map((r) => {
+    if (r.ai_summary && r.ai_summary.trim().length >= 20) return r
+    const sectionLabel = r.book_section ? `u dijelu „${r.book_section}” ` : ''
+    const excerptPart = r.raw_excerpt
+      ? ` — isječak: „${r.raw_excerpt.slice(0, 240)}${r.raw_excerpt.length > 240 ? '…' : ''}”`
+      : r.ai_summary
+        ? ` — „${r.ai_summary}”`
+        : '.'
+    return {
+      ...r,
+      ai_summary: `Pojam povezan s upitom „${query}” pronađen je na str. ${r.book_page} ${sectionLabel}djela „${r.book_title}”${excerptPart}`,
+    }
+  })
 }

@@ -661,6 +661,17 @@ export async function simulateBackupRestore(
         "missing_from_collection",
         "missing_location_note",
         "source_url",
+        "is_digital_only",
+        "in_ai_index",
+        "ai_book_code",
+      ],
+      book_index_settings: [
+        "enabled",
+        "api_url",
+        "default_mode",
+        "default_min_similarity",
+        "daily_user_query_limit",
+        "daily_token_warning_threshold",
       ],
     }
     const missingColumns: string[] = []

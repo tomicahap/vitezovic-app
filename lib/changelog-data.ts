@@ -41,6 +41,14 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "novo",
         text: "Administratorski pregled tokena i potrošnje te pojedinačna prava pristupa za AI Knjižnicu (lib/inquiry-permissions.ts, lib/database.ts, src/db/client.ts, lib/backup.ts, app/api/admin/backup/route.ts): dodano je zasebno pravo pristupa modulu „ai_library” u Postavkama i Kartonu člana, tablice book_index_settings i book_index_search_usage pokrivene su u ZIP/JSON sigurnosnim kopijama i Dry-Run simulaciji, a Administrator u AI Knjižnici vidi dnevnu i ukupnu potrošnju tokena, maskirane pristupne tokene servisa, sustavnu Gemini kvotu te evidenciju pretraga."
+      },
+      {
+        type: "novo",
+        text: "Sinkronizacija digitalnih AI knjiga u Knjižnicu i nove oznake „Samo digitalno” / „U AI bazi” (shema v41 — lib/database.ts, src/db/client.ts, lib/backup.ts, lib/book-index-server.ts, app/api/book-index/books/sync/route.ts, components/library-content.tsx, lib/library-export.ts, lib/library-pdf.ts): sve knjige dodane digitalno u AI bazu automatski se upisuju i u Knjižnicu s oznakom „Samo digitalno”, a kod fizičkih knjiga dodane su oznake „Samo digitalno” i „Uvršteno u AI” uz filtere, Excel/CSV/PDF izvoz, gumb „Sinkroniziraj AI bazu” i izravno otvaranje kartona knjige putem /library?bookId=..."
+      },
+      {
+        type: "poboljsanje",
+        text: "Pametni fallback za „Opisno” i „Točan podatak”, obvezan opisni kontekst, citati u Istraživanja/Moj kutak i dnevni limiti (app/api/book-index/search/stream/route.ts, app/api/book-index/save-citation/route.ts, components/book-index-search.tsx, components/book-index-settings-card.tsx): kad načini „Opisno” ili „Točan podatak” ne vrate rezultat na zadanom pragu, tražilica automatski širi pretragu (niži prag, hibridni način i OCR varijanta bez dijakritika) te putem AI sažetka uvijek vraća kontekst u kojem se pojam spominje uz sažetak po knjigama, stranicama i dijelovima. Dodani su i filtriranje po odabranoj knjizi, isticanje pojmova, zadnjih 5 upita, spremanje citata u Istraživanja ili Moj kutak jednim klikom te opcijski dnevni limit upita i prag upozorenja potrošnje tokena."
       }
     ]
   },
