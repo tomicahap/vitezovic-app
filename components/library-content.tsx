@@ -39,6 +39,7 @@ import {
 import { confirmAction } from "@/components/ui/confirm-dialog"
 import { Linkify } from "./linkify"
 import { ExternalLibrariesContent } from "./external-libraries-content"
+import { BookIndexSearch } from "./book-index-search"
 import { LibraryContactLogsDialog } from "./library-contact-logs-dialog"
 import { BatchLibraryEnrichDialog } from "./library-batch-enrich-dialog"
 import { CoverLightbox } from "./library-cover-lightbox"
@@ -1999,7 +2000,7 @@ export function LibraryContent() {
   }, [user?.id])
   const canEdit = user?.role === "admin" || user?.accessRights?.library?.edit === true
 
-  const [activeTab, setActiveTab] = useState<"books" | "journals" | "external">("books")
+  const [activeTab, setActiveTab] = useState<"books" | "journals" | "external" | "ai-search">("books")
   const [selectedExternalLib, setSelectedExternalLib] = useState<ExternalLibrary | null>(null)
   const [search, setSearch] = useState("")
   const deferredSearch = useDeferredValue(search)
@@ -2284,7 +2285,7 @@ export function LibraryContent() {
                 </span>
               </Button>
             )}
-            {canEdit && (
+            {canEdit && activeTab !== "ai-search" && (
               <Button className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
                 onClick={() => activeTab === "books" ? setShowAddBook(true) : setShowAddJournal(true)}>
                 <Plus className="h-4 w-4" /> {activeTab === "books" ? "Nova knjiga" : "Novi časopis"}
@@ -2333,6 +2334,7 @@ export function LibraryContent() {
               { id: "books", label: "Knjige", icon: BookOpen, count: books.length },
               { id: "journals", label: "Časopisi", icon: Newspaper, count: journals.length },
               { id: "external", label: "Knjižnice i ustanove", shortLabel: "Ustanove", icon: Landmark },
+              { id: "ai-search", label: "Pretraga sadržaja (AI)", shortLabel: "AI pretraga", icon: Sparkles },
             ]}
           />
           {activeTab === "books" && (
@@ -2997,6 +2999,13 @@ export function LibraryContent() {
         {activeTab === "external" && (
           <div className="-mx-4 -my-4 md:-mx-8 md:-my-8">
             <ExternalLibrariesContent search={search} onSelect={setSelectedExternalLib} />
+          </div>
+        )}
+
+        {/* ── AI BOOK CONTENT SEARCH ── */}
+        {activeTab === "ai-search" && (
+          <div className="pt-2">
+            <BookIndexSearch />
           </div>
         )}
       </div>
