@@ -937,19 +937,22 @@ export function recordBookIndexSearchUsage(params: {
       toIntOrNull(rd.input_tokens) ??
       toIntOrNull(rd.prompt_tokens) ??
       toIntOrNull(usage.input_tokens) ??
-      toIntOrNull(usage.prompt_tokens)
+      toIntOrNull(usage.prompt_tokens) ??
+      toIntOrNull(usage.inputTokens)
     const exactOutput =
       toIntOrNull(rd.output_tokens) ??
       toIntOrNull(rd.completion_tokens) ??
       toIntOrNull(usage.output_tokens) ??
-      toIntOrNull(usage.completion_tokens)
+      toIntOrNull(usage.completion_tokens) ??
+      toIntOrNull(usage.outputTokens)
     const embeddingTokens =
       toIntOrNull(rd.embedding_tokens) ??
       toIntOrNull(usage.embedding_tokens) ??
       0
     const exactTotal =
       toIntOrNull(rd.total_tokens) ??
-      toIntOrNull(usage.total_tokens)
+      toIntOrNull(usage.total_tokens) ??
+      toIntOrNull(usage.totalTokens)
 
     let inputTokens = 0
     let outputTokens = 0
@@ -1421,6 +1424,7 @@ export interface NormalizedBookSearchResult {
   pages?: number[]
   book_section?: string | null
   ai_summary: string
+  kwic_excerpt?: string | null
   raw_excerpt?: string | null
   buy_or_borrow_url: string | null
   relevance_score: number
@@ -1487,6 +1491,7 @@ export function normalizeSearchResultItem(raw: any): NormalizedBookSearchResult 
   const matchPctRaw = Number(raw?.match_percent ?? Math.round((Number(raw?.relevance_score ?? 0) || 0) * 100))
   const matchPercent = Number.isFinite(matchPctRaw) ? Math.max(0, Math.min(100, Math.round(matchPctRaw))) : 0
 
+  const trimmed = String(rawSection || '').trim()
   return {
     book_code: raw?.book_code ? String(raw.book_code).trim() : null,
     book_title: String(raw?.book_title ?? raw?.title ?? 'Nepoznata knjiga').trim(),
@@ -1497,8 +1502,9 @@ export function normalizeSearchResultItem(raw: any): NormalizedBookSearchResult 
         : null,
     book_page: pageNum,
     pages: pagesArr.length > 0 ? (pagesArr as number[]) : [pageNum],
-    book_section: rawSection ? String(rawSection).trim() : null,
+    book_section: trimmed || null,
     ai_summary: rawSummary,
+    kwic_excerpt: null,
     raw_excerpt: rawExcerpt && rawExcerpt !== rawSummary ? rawExcerpt : null,
     buy_or_borrow_url: raw?.buy_or_borrow_url ? String(raw.buy_or_borrow_url).trim() : null,
     relevance_score: Number(raw?.relevance_score ?? matchPercent / 100),
@@ -1596,99 +1602,261 @@ export function buildBookOccurrencesSummary(
   )
 }
 
-export async function ensureDescriptiveContextSummaries(
+export function extractKwicExcerpt(
+  text: string,
   query: string,
-  mode: BookIndexSearchMode,
-  results: NormalizedBookSearchResult[],
-  aiEnabled: boolean
-): Promise<NormalizedBookSearchResult[]> {
-  if (!Array.isArray(results) || results.length === 0) return results
+  maxChars = 420
+): string {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!clean) return ''
+  if (clean.length <= maxChars) return clean
 
-  const needsSynthesisIndices: number[] = []
-  for (let i = 0; i < results.length; i++) {
-    const r = results[i]
-    if (!r.ai_summary || r.ai_summary.trim().length < 35 || !aiEnabled) {
-      needsSynthesisIndices.push(i)
+  const queryTokens = Array.from(
+    new Set(
+      stripCroatianDiacritics(query)
+        .toLowerCase()
+        .split(/\s+/)
+        .map((t) => t.replace(/[^a-z0-9]/g, ''))
+        .filter((t) => t.length >= 3)
+    )
+  )
+
+  const sentences = clean
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+  if (sentences.length > 1 && queryTokens.length > 0) {
+    let bestIdx = 0
+    let bestScore = -1
+    for (let i = 0; i < sentences.length; i++) {
+      const normSent = stripCroatianDiacritics(sentences[i]).toLowerCase()
+      let score = 0
+      for (const tok of queryTokens) {
+        if (normSent.includes(tok)) score += 1
+      }
+      if (score > bestScore) {
+        bestScore = score
+        bestIdx = i
+      }
     }
-  }
 
-  if (needsSynthesisIndices.length === 0) {
-    return results
-  }
-
-  const nextResults = [...results]
-
-  // Pokušaj sažeti kontekst iz dostupnih isječaka putem Geminija (uz ai_cache)
-  const itemsForAi = needsSynthesisIndices
-    .map((idx) => {
-      const r = nextResults[idx]
-      const sourceText = r.raw_excerpt || r.ai_summary || ''
-      if (!sourceText) return null
-      return {
-        idx,
-        book_title: r.book_title,
-        book_page: r.book_page,
-        book_section: r.book_section || '',
-        excerpt: sourceText.slice(0, 700),
+    if (bestScore > 0) {
+      const start = Math.max(0, bestIdx - 1)
+      const end = Math.min(sentences.length, bestIdx + 2)
+      const windowText = sentences.slice(start, end).join(' ').trim()
+      if (windowText.length <= maxChars) {
+        return `${start > 0 ? '… ' : ''}${windowText}${end < sentences.length ? ' …' : ''}`
       }
-    })
-    .filter((x): x is NonNullable<typeof x> => x !== null)
-
-  if (itemsForAi.length > 0) {
-    const hashInput = JSON.stringify({ query, mode, items: itemsForAi })
-    const cacheKey = `ai-library-ctx:${crypto.createHash('sha1').update(hashInput).digest('hex')}`
-    const cached = getAiCache<Record<string, string>>(cacheKey)
-
-    if (cached?.payload && typeof cached.payload === 'object') {
-      for (const item of itemsForAi) {
-        const desc = String(cached.payload[String(item.idx)] || '').trim()
-        if (desc) {
-          nextResults[item.idx] = { ...nextResults[item.idx], ai_summary: desc }
-        }
-      }
-    } else {
-      const prompt = [
-        'Ti si arhivski i rodoslovni asistent Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”.',
-        `Korisnik je pretražio AI Knjižnicu upitom: "${query}" (način: ${mode}).`,
-        'Za svaku pronađenu stavku napiši jasan, sažet opis (1-2 rečenice na hrvatskom jeziku) U KOJEM SE KONTEKSTU tražena riječ, ime, pojam ili opis spominje u tom dijelu knjige.',
-        'Ako je isječak kratak, jasno navedi što se na toj stranici/dijelu spominje bez izmišljanja činjenica kojih nema u tekstu.',
-        'Vrati isključivo JSON objekt u obliku: { "summaries": { "<idx>": "<opis konteksta>" } }',
-        '',
-        'Stavke:',
-        JSON.stringify(itemsForAi),
-      ].join('\n')
-
-      const geminiRes = await callGeminiJson<{ summaries?: Record<string, string> }>({
-        operation: 'ai_library_context',
-        prompt,
-        priority: 'operational',
-        timeoutMs: 15000,
-      })
-
-      if (geminiRes.ok && geminiRes.data?.summaries && typeof geminiRes.data.summaries === 'object') {
-        setAiCache(cacheKey, 'ai_library_context', geminiRes.data.summaries, geminiRes.model)
-        for (const item of itemsForAi) {
-          const desc = String(geminiRes.data.summaries[String(item.idx)] || '').trim()
-          if (desc) {
-            nextResults[item.idx] = { ...nextResults[item.idx], ai_summary: desc }
-          }
-        }
+      const single = sentences[bestIdx]
+      if (single.length <= maxChars) {
+        return `${bestIdx > 0 ? '… ' : ''}${single}${bestIdx + 1 < sentences.length ? ' …' : ''}`
       }
     }
   }
 
-  // Sigurni fallback za stavke koje još nemaju opisni sažetak
-  return nextResults.map((r) => {
-    if (r.ai_summary && r.ai_summary.trim().length >= 20) return r
+  // Fallback ako je jedna duga rečenica ili bez podudaranja tokena: centriraj oko prvog pogotka
+  const normClean = stripCroatianDiacritics(clean).toLowerCase()
+  let matchPos = -1
+  for (const tok of queryTokens) {
+    const idx = normClean.indexOf(tok)
+    if (idx !== -1) {
+      matchPos = idx
+      break
+    }
+  }
+
+  if (matchPos > 80) {
+    const startIdx = Math.max(0, matchPos - Math.floor(maxChars * 0.35))
+    const slice = clean.slice(startIdx, startIdx + maxChars).trim()
+    return `… ${slice}${startIdx + maxChars < clean.length ? ' …' : ''}`
+  }
+
+  const head = clean.slice(0, maxChars)
+  const lastSpace = head.lastIndexOf(' ')
+  return `${(lastSpace > 120 ? head.slice(0, lastSpace) : head).trim()} …`
+}
+
+export function applyKwicExcerpts(
+  query: string,
+  results: NormalizedBookSearchResult[]
+): NormalizedBookSearchResult[] {
+  if (!Array.isArray(results) || results.length === 0) return []
+  return results.map((r) => {
+    const sourceText = r.raw_excerpt || r.ai_summary || ''
+    const kwic = extractKwicExcerpt(sourceText, query, 420)
     const sectionLabel = r.book_section ? `u dijelu „${r.book_section}” ` : ''
-    const excerptPart = r.raw_excerpt
-      ? ` — isječak: „${r.raw_excerpt.slice(0, 240)}${r.raw_excerpt.length > 240 ? '…' : ''}”`
-      : r.ai_summary
-        ? ` — „${r.ai_summary}”`
-        : '.'
+    const fallbackSummary =
+      r.ai_summary && r.ai_summary.trim().length >= 12
+        ? r.ai_summary
+        : kwic ||
+          `Pojam povezan s upitom „${query}” pronađen je na str. ${r.book_page} ${sectionLabel}djela „${r.book_title}”.`
+
     return {
       ...r,
-      ai_summary: `Pojam povezan s upitom „${query}” pronađen je na str. ${r.book_page} ${sectionLabel}djela „${r.book_title}”${excerptPart}`,
+      kwic_excerpt: kwic || fallbackSummary,
+      ai_summary: fallbackSummary,
     }
   })
+}
+
+export interface BookIndexOverviewResult {
+  ok: boolean
+  summary?: string
+  model?: string
+  cached?: boolean
+  usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
+  reason?: string
+}
+
+export async function generateCombinedContextOverview(
+  query: string,
+  mode: BookIndexSearchMode,
+  results: NormalizedBookSearchResult[]
+): Promise<BookIndexOverviewResult> {
+  if (!Array.isArray(results) || results.length === 0) {
+    return { ok: false, reason: 'Nema pronađenih rezultata za sažetak.' }
+  }
+
+  const topItems = results.slice(0, 5).map((r, idx) => ({
+    idx: idx + 1,
+    book_title: r.book_title,
+    author: r.author || '',
+    year: r.year || null,
+    book_page: r.book_page,
+    book_section: r.book_section || '',
+    passage: String(r.raw_excerpt || r.kwic_excerpt || r.ai_summary || '').slice(0, 650),
+  }))
+
+  const hashPayload = JSON.stringify({
+    q: query.trim().toLowerCase(),
+    mode,
+    items: topItems,
+  })
+  const cacheKey = `ai-library-overview:${crypto.createHash('sha1').update(hashPayload).digest('hex')}`
+  const cached = getAiCache<{ summary?: string }>(cacheKey)
+  if (cached?.payload?.summary) {
+    return {
+      ok: true,
+      summary: String(cached.payload.summary).trim(),
+      model: cached.model || 'ai_cache',
+      cached: true,
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    }
+  }
+
+  const prompt = [
+    'Ti si arhivski i rodoslovni asistent Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”.',
+    `Korisnik je u AI Knjižnici pretražio upit: "${query}" (način: ${mode}).`,
+    'Na temelju isključivo priloženih isječaka iz top pronađenih dijelova knjiga napiši JEDAN jasan, pregledan opisni sažetak (4–6 rečenica na hrvatskom jeziku).',
+    'Objasni U KOJEM SE KONTEKSTU tražena riječ, ime, pojam ili opis spominju, uz navođenje naslova knjiga i brojeva stranica/dijelova.',
+    'Strogo se drži priloženog teksta — ništa ne izmišljaj.',
+    'Vrati isključivo JSON objekt oblika: { "summary": "..." }',
+    '',
+    'Pronađeni odlomci:',
+    JSON.stringify(topItems),
+  ].join('\n')
+
+  const res = await callGeminiJson<{ summary?: string }>({
+    operation: 'ai_library_overview',
+    prompt,
+    priority: 'operational',
+    timeoutMs: 18000,
+  })
+
+  if (!res.ok) {
+    return { ok: false, reason: res.reason }
+  }
+
+  const summary = String(res.data?.summary || '').trim()
+  if (!summary) {
+    return { ok: false, reason: 'AI nije vratio sažetak konteksta.' }
+  }
+
+  setAiCache(cacheKey, 'ai_library_overview', { summary }, res.model)
+  return {
+    ok: true,
+    summary,
+    model: res.model,
+    cached: false,
+    usage: res.usage || { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+  }
+}
+
+export interface BookIndexSingleExplainResult {
+  ok: boolean
+  explanation?: string
+  model?: string
+  cached?: boolean
+  usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
+  reason?: string
+}
+
+export async function explainSingleBookPassage(params: {
+  query: string
+  book_title: string
+  author?: string
+  year?: number | null
+  book_page: number
+  book_section?: string | null
+  passage: string
+}): Promise<BookIndexSingleExplainResult> {
+  const cleanPassage = String(params.passage || '').trim().slice(0, 1200)
+  if (!cleanPassage) {
+    return { ok: false, reason: 'Nema teksta odlomka za analizu.' }
+  }
+
+  const hashPayload = JSON.stringify({
+    q: params.query.trim().toLowerCase(),
+    title: params.book_title,
+    page: params.book_page,
+    passage: cleanPassage,
+  })
+  const cacheKey = `ai-library-single:${crypto.createHash('sha1').update(hashPayload).digest('hex')}`
+  const cached = getAiCache<{ explanation?: string }>(cacheKey)
+  if (cached?.payload?.explanation) {
+    return {
+      ok: true,
+      explanation: String(cached.payload.explanation).trim(),
+      model: cached.model || 'ai_cache',
+      cached: true,
+      usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    }
+  }
+
+  const prompt = [
+    'Ti si rodoslovni i knjižnični asistent Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”.',
+    `Korisnik traži: "${params.query}".`,
+    `Djelo: "${params.book_title}"${params.author ? `, autor: ${params.author}` : ''}${params.year ? ` (${params.year})` : ''}, stranica ${params.book_page}${params.book_section ? `, dio: ${params.book_section}` : ''}.`,
+    'Na temelju isključivo priloženog odlomka napiši kratko i jasno objašnjenje (2–3 rečenice na hrvatskom jeziku): u kojem se kontekstu traženi pojam ili opis ovdje spominje i kakav podatak odlomak donosi.',
+    'Vrati isključivo JSON objekt oblika: { "explanation": "..." }',
+    '',
+    'Odlomak:',
+    cleanPassage,
+  ].join('\n')
+
+  const res = await callGeminiJson<{ explanation?: string }>({
+    operation: 'ai_library_single_passage',
+    prompt,
+    priority: 'operational',
+    timeoutMs: 15000,
+  })
+
+  if (!res.ok) {
+    return { ok: false, reason: res.reason }
+  }
+
+  const explanation = String(res.data?.explanation || '').trim()
+  if (!explanation) {
+    return { ok: false, reason: 'AI nije vratio objašnjenje odlomka.' }
+  }
+
+  setAiCache(cacheKey, 'ai_library_single', { explanation }, res.model)
+  return {
+    ok: true,
+    explanation,
+    model: res.model,
+    cached: false,
+    usage: res.usage || { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+  }
 }

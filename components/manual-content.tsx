@@ -447,7 +447,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
         description:
           "Zasebni modul za pretragu sadržaja skeniranih i indeksiranih knjiga s bočnim popisom svih knjiga uključenih u AI bazu:",
         bullets: [
-          "Čista tražilica s minimalnim postavkama i automatskim proširenjem: odabir načina pretrage (Automatski, Točan podatak, Opisno) i praga sličnosti (35%–95%) s automatskim fallbackom kad uži upit nema rezultata te opisnim objašnjenjem konteksta u kojem se pojam spominje po knjigama, stranicama i dijelovima.",
+          "Čista tražilica s minimalnim postavkama i automatskim proširenjem: odabir načina pretrage (Automatski, Točan podatak, Opisno) i praga sličnosti (35%–95%) s automatskim fallbackom kad uži upit nema rezultata; svaka kartica odmah prikazuje izvorni isječak konteksta (0 tokena), za opisnu pretragu (ili jednim klikom u ostalim načinima) izrađuje se skupni AI pregled konteksta kroz knjige, a gumb „Objasni odlomak (AI)” analizira odabrani paragraf.",
           "Knjige u AI bazi i sužavanje pretrage: svi korisnici s pravom pristupa AI Knjižnici uz tražilicu vide popis knjiga obuhvaćenih AI bazom, mogu klikom ograničiti pretragu samo na odabrane knjige ili otvoriti njihov karton u Knjižnici.",
           "Spremanje citata i brzi rad: pronađeni rezultati ističu tražene pojmove, pamte zadnjih 5 upita i omogućuju kopiranje citata te spremanje jednim klikom u „Moj kutak” ili u otvoreni predmet „Istraživanja”.",
           "Pregled tokena i kvota za Administratora: isključivo Administrator ispod tražilice vidi dnevnu i ukupnu potrošnju tokena (ukupno i po korisniku), prag upozorenja, status pristupnih tokena servisa, sustavnu Gemini kvotu i evidenciju nedavnih pretraga."

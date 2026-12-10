@@ -104,6 +104,7 @@ export type CallGeminiJsonResult<T> =
       data: T
       model: string
       quota: GeminiQuotaGuardResult
+      usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
       groundingUrls?: Array<{ title: string; url: string }>
     }
   | {
@@ -287,12 +288,15 @@ export async function callGeminiJson<T = any>(
 
     const json = await res.json()
     const usageMeta = json?.usageMetadata || {}
+    const inputTokens = Number(usageMeta.promptTokenCount || 0)
+    const outputTokens = Number(usageMeta.candidatesTokenCount || 0)
+    const totalTokens = Number(usageMeta.totalTokenCount || inputTokens + outputTokens)
     recordApiUsage({
       provider: 'gemini',
       operation: params.operation,
       model: activeModel,
-      inputTokens: Number(usageMeta.promptTokenCount || 0),
-      outputTokens: Number(usageMeta.candidatesTokenCount || 0),
+      inputTokens,
+      outputTokens,
       statusCode: 200,
       success: true,
     })
@@ -327,6 +331,7 @@ export async function callGeminiJson<T = any>(
       data: parsed as T,
       model: activeModel,
       quota: getGeminiQuotaGuard(priority),
+      usage: { inputTokens, outputTokens, totalTokens },
       ...(groundingUrls.length > 0 ? { groundingUrls } : {}),
     }
   } catch (err: any) {

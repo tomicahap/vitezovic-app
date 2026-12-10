@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
+  applyKwicExcerpts,
   buildBookOccurrencesSummary,
   checkUserDailyBookIndexQuota,
-  ensureDescriptiveContextSummaries,
+  generateCombinedContextOverview,
   getBookIndexConfig,
   matchCatalogForSearchResults,
   normalizeBookMatchKey,
@@ -369,24 +370,73 @@ export async function POST(request: NextRequest) {
 
         sendEvent({
           type: 'progress',
-          percent: 88,
-          message: 'Pripremam opisni kontekst i poveznice na katalog...',
+          percent: 85,
+          message: 'Pripremam izvatke konteksta i poveznice na katalog...',
         })
 
         const normalizedItems = activeResults.map((item) => normalizeSearchResultItem(item))
-        const withContext = await ensureDescriptiveContextSummaries(
-          rawQuery,
-          activeMode,
-          normalizedItems,
-          Boolean(activeData?.ai_enabled)
-        )
-        const enrichedWithCatalog = matchCatalogForSearchResults(withContext)
+        const withKwic = applyKwicExcerpts(rawQuery, normalizedItems)
+        const enrichedWithCatalog = matchCatalogForSearchResults(withKwic)
         const occurrences = buildBookOccurrencesSummary(enrichedWithCatalog)
+
+        let aiOverview: {
+          summary: string
+          model: string
+          cached: boolean
+          usage: { inputTokens: number; outputTokens: number; totalTokens: number }
+        } | null = null
+
+        if (requestedMode === 'descriptive' && enrichedWithCatalog.length > 0) {
+          sendEvent({
+            type: 'progress',
+            percent: 92,
+            message: 'Pripremam skupni AI pregled konteksta (top 5 odlomaka)...',
+          })
+          const ov = await generateCombinedContextOverview(
+            rawQuery,
+            activeMode,
+            enrichedWithCatalog
+          )
+          if (ov.ok && ov.summary) {
+            aiOverview = {
+              summary: ov.summary,
+              model: ov.model || 'gemini',
+              cached: Boolean(ov.cached),
+              usage: ov.usage || { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+            }
+          }
+        }
 
         const totalTookMs = Math.max(
           Number(activeData?.took_ms ?? 0),
           Date.now() - startedAt
         )
+
+        const upInput = Number(
+          activeData?.input_tokens ??
+            activeData?.prompt_tokens ??
+            activeData?.usage?.input_tokens ??
+            activeData?.usage?.prompt_tokens ??
+            0
+        )
+        const upOutput = Number(
+          activeData?.output_tokens ??
+            activeData?.completion_tokens ??
+            activeData?.usage?.output_tokens ??
+            activeData?.usage?.completion_tokens ??
+            0
+        )
+        const upEmbed = Number(
+          activeData?.embedding_tokens ?? activeData?.usage?.embedding_tokens ?? 0
+        )
+        const ovInput = aiOverview && !aiOverview.cached ? aiOverview.usage.inputTokens : 0
+        const ovOutput = aiOverview && !aiOverview.cached ? aiOverview.usage.outputTokens : 0
+        const combinedInput = upInput + upEmbed + ovInput
+        const combinedOutput = upOutput + ovOutput
+        const combinedTotal =
+          combinedInput + combinedOutput > 0
+            ? combinedInput + combinedOutput
+            : Number(activeData?.total_tokens ?? activeData?.usage?.total_tokens ?? 0)
 
         const finalPayload = {
           query: rawQuery,
@@ -395,20 +445,18 @@ export async function POST(request: NextRequest) {
           min_similarity: activeSim,
           requested_min_similarity: requestedSim,
           filtered_out_count: Number(activeData?.filtered_out_count ?? 0),
-          ai_enabled: Boolean(activeData?.ai_enabled),
-          model_used: activeData?.model_used ?? null,
+          ai_enabled: Boolean(activeData?.ai_enabled || aiOverview),
+          model_used: activeData?.model_used || aiOverview?.model || null,
           took_ms: totalTookMs,
           fallback_applied: fallbackApplied,
           fallback_note: fallbackNote,
+          ai_overview: aiOverview,
           occurrences,
           results: enrichedWithCatalog,
           usage: activeData?.usage,
-          input_tokens: activeData?.input_tokens,
-          output_tokens: activeData?.output_tokens,
-          prompt_tokens: activeData?.prompt_tokens,
-          completion_tokens: activeData?.completion_tokens,
-          total_tokens: activeData?.total_tokens,
-          embedding_tokens: activeData?.embedding_tokens,
+          input_tokens: combinedInput > 0 ? combinedInput : undefined,
+          output_tokens: combinedOutput > 0 ? combinedOutput : undefined,
+          total_tokens: combinedTotal > 0 ? combinedTotal : undefined,
           cost_usd: activeData?.cost_usd,
           estimated_cost_usd: activeData?.estimated_cost_usd,
         }

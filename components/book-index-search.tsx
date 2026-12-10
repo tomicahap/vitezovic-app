@@ -45,6 +45,8 @@ interface SearchResultItem {
   pages?: number[]
   book_section?: string | null
   ai_summary: string
+  kwic_excerpt?: string | null
+  raw_excerpt?: string | null
   buy_or_borrow_url: string | null
   relevance_score: number
   match_percent: number
@@ -83,6 +85,12 @@ interface SearchResponse {
   took_ms: number
   fallback_applied?: boolean
   fallback_note?: string | null
+  ai_overview?: {
+    summary: string
+    model: string
+    cached: boolean
+    usage?: { inputTokens: number; outputTokens: number; totalTokens: number }
+  } | null
   occurrences?: BookOccurrenceSummary[]
   results: SearchResultItem[]
 }
@@ -392,6 +400,12 @@ export function BookIndexSearch() {
   >("actions_taken")
   const [savingCitation, setSavingCitation] = useState(false)
 
+  const [overviewLoading, setOverviewLoading] = useState(false)
+  const [singleExplanations, setSingleExplanations] = useState<
+    Record<string, { explanation: string; cached: boolean; totalTokens: number }>
+  >({})
+  const [singleExplainLoading, setSingleExplainLoading] = useState<Record<string, boolean>>({})
+
   const loadStatus = useCallback(async () => {
     try {
       const res = await fetch("/api/book-index/status", { cache: "no-store" })
@@ -478,6 +492,8 @@ export function BookIndexSearch() {
 
     setLoading(true)
     setError(null)
+    setSingleExplanations({})
+    setSingleExplainLoading({})
     setProgressPct(10)
     setProgressMsg("Pripremam pretragu...")
 
@@ -680,6 +696,84 @@ export function BookIndexSearch() {
       toast.error("Mrežna greška pri spremanju citata.")
     } finally {
       setSavingCitation(false)
+    }
+  }
+
+  async function handleGenerateOverview() {
+    if (!data || data.results.length === 0 || overviewLoading) return
+    setOverviewLoading(true)
+    try {
+      const res = await fetch("/api/book-index/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: "overview",
+          query: data.query,
+          mode: data.mode,
+          results: data.results.slice(0, 5),
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json?.summary) {
+        toast.error(json?.error || "AI sažetak konteksta nije uspio.")
+        return
+      }
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              ai_overview: {
+                summary: json.summary,
+                model: json.model || "gemini",
+                cached: Boolean(json.cached),
+                usage: json.usage,
+              },
+            }
+          : prev
+      )
+      if (isAdmin && !json.cached) {
+        loadAdminTelemetry()
+      }
+    } catch {
+      toast.error("Mrežna greška pri pripremi AI pregleda.")
+    } finally {
+      setOverviewLoading(false)
+    }
+  }
+
+  async function handleExplainSingle(item: SearchResultItem, itemKey: string) {
+    if (!data || singleExplainLoading[itemKey]) return
+    setSingleExplainLoading((prev) => ({ ...prev, [itemKey]: true }))
+    try {
+      const res = await fetch("/api/book-index/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: "single",
+          query: data.query,
+          item,
+        }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || !json?.explanation) {
+        toast.error(json?.error || "AI objašnjenje odlomka nije uspjelo.")
+        return
+      }
+      setSingleExplanations((prev) => ({
+        ...prev,
+        [itemKey]: {
+          explanation: String(json.explanation),
+          cached: Boolean(json.cached),
+          totalTokens: Number(json?.usage?.totalTokens || 0),
+        },
+      }))
+      if (isAdmin && !json.cached) {
+        loadAdminTelemetry()
+      }
+    } catch {
+      toast.error("Mrežna greška pri analizi odlomka.")
+    } finally {
+      setSingleExplainLoading((prev) => ({ ...prev, [itemKey]: false }))
     }
   }
 
@@ -996,8 +1090,67 @@ export function BookIndexSearch() {
                     <span> • šire ispod praga: {data.filtered_out_count}</span>
                   )}
                 </div>
-                <div className="font-mono text-xs">{data.took_ms} ms</div>
+                <div className="flex items-center gap-2.5">
+                  {data.results.length > 0 && !data.ai_overview && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={overviewLoading}
+                      onClick={handleGenerateOverview}
+                      className="h-7 px-3 text-xs gap-1.5 border-[#CEA369] bg-white text-[#1B2B36] hover:bg-amber-50"
+                    >
+                      {overviewLoading ? (
+                        <Loader2 className="h-3 w-3 animate-spin text-[#D97706]" />
+                      ) : (
+                        <Sparkles className="h-3 w-3 text-[#D97706]" />
+                      )}
+                      {overviewLoading ? "Sažimam..." : "Sažmi kontekst kroz knjige (AI)"}
+                    </Button>
+                  )}
+                  <span className="font-mono text-xs">{data.took_ms} ms</span>
+                </div>
               </div>
+
+              {/* Skupni AI pregled konteksta kroz top 5 odlomaka */}
+              {data.ai_overview?.summary && (
+                <div className="rounded-2xl border border-[#CEA369]/60 bg-white p-4 sm:p-5 shadow-xs space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="font-serif text-sm sm:text-base font-bold text-[#1B2B36] flex items-center gap-2">
+                      <Sparkles className="h-4 w-4 text-[#D97706]" />
+                      AI pregled konteksta kroz knjige
+                    </h4>
+                    <div className="flex items-center gap-2">
+                      {data.ai_overview.cached ? (
+                        <Badge variant="outline" className="text-[10px] bg-emerald-50 border-emerald-200 text-emerald-800">
+                          Predmemorija (0 tok.)
+                        </Badge>
+                      ) : isAdmin && (data.ai_overview.usage?.totalTokens ?? 0) > 0 ? (
+                        <Badge variant="outline" className="text-[10px] font-mono bg-amber-50 border-amber-200 text-amber-900">
+                          {formatNum(data.ai_overview.usage?.totalTokens || 0)} tok.
+                        </Badge>
+                      ) : null}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(data.ai_overview?.summary || "")
+                            toast.success("AI pregled je kopiran.")
+                          } catch {}
+                        }}
+                        className="h-7 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground"
+                      >
+                        <Copy className="h-3 w-3" /> Kopiraj
+                      </Button>
+                    </div>
+                  </div>
+                  <p className="text-sm text-foreground/90 leading-relaxed">
+                    {renderHighlightedText(data.ai_overview.summary, data.query)}
+                  </p>
+                </div>
+              )}
 
               {/* Sažetak pojavljivanja po knjigama (stranice i dijelovi) */}
               {data.occurrences && data.occurrences.length > 0 && (
@@ -1066,9 +1219,14 @@ export function BookIndexSearch() {
                 </div>
               ) : (
                 <div className="grid gap-3.5">
-                  {data.results.map((item, idx) => (
+                  {data.results.map((item, idx) => {
+                    const itemKey = `${item.book_title}-${item.book_page}-${idx}`
+                    const singleExp = singleExplanations[itemKey]
+                    const singleLoading = Boolean(singleExplainLoading[itemKey])
+                    const displayExcerpt = item.kwic_excerpt || item.ai_summary
+                    return (
                     <article
-                      key={`${item.book_title}-${item.book_page}-${idx}`}
+                      key={itemKey}
                       className="rounded-2xl border border-border bg-card p-5 shadow-xs space-y-3"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1114,11 +1272,51 @@ export function BookIndexSearch() {
                       </div>
 
                       <p className="text-sm sm:text-base text-foreground/90 leading-relaxed">
-                        {renderHighlightedText(item.ai_summary, data.query)}
+                        {renderHighlightedText(displayExcerpt, data.query)}
                       </p>
+
+                      {singleExp && (
+                        <div className="rounded-xl border border-amber-200/80 bg-[#FBF9F6] p-3 text-xs sm:text-sm space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#1B2B36] flex items-center gap-1.5 text-xs">
+                              <Sparkles className="h-3.5 w-3.5 text-[#D97706]" />
+                              AI objašnjenje odlomka
+                            </span>
+                            {singleExp.cached ? (
+                              <span className="text-[10px] text-emerald-700 font-medium">
+                                Predmemorija (0 tok.)
+                              </span>
+                            ) : isAdmin && singleExp.totalTokens > 0 ? (
+                              <span className="text-[10px] font-mono text-muted-foreground">
+                                {formatNum(singleExp.totalTokens)} tok.
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="text-foreground/90 leading-relaxed">
+                            {renderHighlightedText(singleExp.explanation, data.query)}
+                          </p>
+                        </div>
+                      )}
 
                       <div className="pt-2.5 border-t border-border flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {!singleExp && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={singleLoading}
+                              onClick={() => handleExplainSingle(item, itemKey)}
+                              className="h-7 px-2.5 text-xs gap-1 border-[#CEA369]/70 bg-amber-50/50 text-[#1B2B36] hover:bg-amber-50"
+                            >
+                              {singleLoading ? (
+                                <Loader2 className="h-3 w-3 animate-spin text-[#D97706]" />
+                              ) : (
+                                <Sparkles className="h-3 w-3 text-[#D97706]" />
+                              )}
+                              {singleLoading ? "Analiza..." : "Objasni odlomak (AI)"}
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="sm"
@@ -1170,7 +1368,8 @@ export function BookIndexSearch() {
                         </div>
                       </div>
                     </article>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

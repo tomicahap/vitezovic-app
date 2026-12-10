@@ -49,6 +49,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "poboljsanje",
         text: "Pametni fallback za „Opisno” i „Točan podatak”, obvezan opisni kontekst, citati u Istraživanja/Moj kutak i dnevni limiti (app/api/book-index/search/stream/route.ts, app/api/book-index/save-citation/route.ts, components/book-index-search.tsx, components/book-index-settings-card.tsx): kad načini „Opisno” ili „Točan podatak” ne vrate rezultat na zadanom pragu, tražilica automatski širi pretragu (niži prag, hibridni način i OCR varijanta bez dijakritika) te putem AI sažetka uvijek vraća kontekst u kojem se pojam spominje uz sažetak po knjigama, stranicama i dijelovima. Dodani su i filtriranje po odabranoj knjizi, isticanje pojmova, zadnjih 5 upita, spremanje citata u Istraživanja ili Moj kutak jednim klikom te opcijski dnevni limit upita i prag upozorenja potrošnje tokena."
+      },
+      {
+        type: "poboljsanje",
+        text: "Štedljivi hibridni prikaz konteksta u AI Knjižnici (lib/ai-assistant-server.ts, lib/book-index-server.ts, app/api/book-index/search/stream/route.ts, app/api/book-index/explain/route.ts, components/book-index-search.tsx): kartice rezultata odmah prikazuju izvorne KWIC izvatke od 2–3 rečenice oko pojma bez trošenja LLM tokena (0 tokena), u načinu „Opisno” (a u ostalima na klik gumba „Sažmi kontekst kroz knjige”) jednim skupnim AI pozivom izrađuje se sažeti pregled konteksta kroz top 5 odlomaka, a svaka kartica ima i gumb „Objasni odlomak (AI)” koji čita i sažima isključivo taj jedan paragraf uz trajnu pohranu u ai_cache i točno praćenje tokena."
       }
     ]
   },
