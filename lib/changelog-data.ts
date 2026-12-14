@@ -19,6 +19,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
     isLatest: true,
     changes: [
       {
+        type: "poboljsanje",
+        text: "Digitalna knjižnica prikazuje isključivo trenutačne rezultate iz kataloga i FTS5 indeksa stranica (components/standalone-library-portal.tsx, components/digital-library-ai-search.tsx, app/api/knjiznica/instant-search/route.ts): uklonjen je spor AI prikaz odgovora i citiranih odlomaka, povećan je limit rezultata na 100 te se u stvarnom vremenu prikazuju sve podudarne knjige u sekciji „Trenutačni rezultati iz kataloga” s oznakama stranica i evidencijom pretrage."
+      },
+      {
         type: "novo",
         text: "SQLite FTS5 indeks punog teksta svih stranica digitalnih knjiga (shema v45 — lib/database.ts, src/db/schema/library.ts, src/db/client.ts, app/api/knjiznica/sync-digital-book/route.ts, app/api/knjiznica/instant-search/route.ts, lib/backup.ts, app/api/admin/backup/route.ts): dodana je tablica digital_book_pages i virtualna FTS5 tablica digital_book_pages_fts (tokenize='unicode61 remove_diacritics 2') s automatskim okidačima. Endpoint POST /api/knjiznica/sync-digital-book sada uz metapodatke i .webp naslovnicu prima i niz pages ([{ pdf_page, printed_page_label, content }]) te ga idempotentno sprema u bazu, dok GET /api/knjiznica/instant-search trenutačno pretražuje sve stranice svih knjiga (< 50 ms) uz poštivanje razine vidljivosti stranica i punu podršku u backupu i Dry-Run simulaciji."
       },

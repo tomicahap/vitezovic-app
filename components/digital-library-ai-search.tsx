@@ -1,82 +1,21 @@
 "use client"
 
 import React, { useEffect, useMemo, useRef, useState } from "react"
-import Link from "next/link"
 import { toast } from "sonner"
 import {
-  AlertCircle,
   BookOpen,
   ChevronLeft,
   ChevronRight,
   Cloud,
-  Copy,
-  ExternalLink,
-  FileText,
   Loader2,
   RefreshCw,
   Search,
-  Sparkles,
   ZoomIn,
 } from "lucide-react"
 import type { Book } from "@/contexts/library-context"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 
 const DIGITAL_BOOKS_PAGE_SIZE = 18
-
-interface DigitalBookSummary {
-  id: number
-  broj: number | null
-  naslov: string
-  autor: string | null
-  godina: string | null
-  izdavac: string | null
-  signatura: string | null
-  cover_url: string | null
-  digital_page_count: number | null
-  google_file_search_doc_name: string | null
-  local_book_id: string | null
-  is_digital: number
-  catalogUrl: string
-}
-
-interface SourceChunkItem {
-  index: number
-  title: string
-  text: string
-  documentName: string | null
-  uri: string | null
-  pageNumber: number | null
-  pageReferences: string[]
-  book: DigitalBookSummary | null
-}
-
-interface MatchedBookItem extends DigitalBookSummary {
-  chunkCount: number
-  pageReferences: string[]
-}
-
-interface AiSearchResponse {
-  query: string
-  answer: string
-  model: string
-  model_used?: string
-  failoverOccurred?: boolean
-  failoverNote?: string | null
-  storeName: string
-  tookMs: number
-  duration_ms?: number
-  canSeePdfPages?: boolean
-  filteredDocName: string | null
-  filteredBook: DigitalBookSummary | null
-  sources: SourceChunkItem[]
-  matchedBooks: MatchedBookItem[]
-  usage: {
-    inputTokens: number
-    outputTokens: number
-    totalTokens: number
-  } | null
-}
 
 interface InstantCatalogBook {
   id: number
@@ -102,42 +41,6 @@ interface InstantCatalogBook {
   catalogUrl: string
 }
 
-interface StatusResponse {
-  configured: boolean
-  hasApiKey: boolean
-  storeNameConfigured: boolean
-  model: string
-  digitalBooksCount: number
-  syncedWithGoogleDocCount: number
-}
-
-function renderTextWithHighlightedPages(text: string): React.ReactNode {
-  if (!text) return null
-  const pattern = /(Fizička\s+knjiga:\s*str\.\s*[^|\n;)]+\|\s*PDF:\s*str\.\s*\d+|Stranica\s+u\s+knjizi:\s*str\.\s*[^|\n;).,]+|Knjiga:\s*str\.\s*[^|\n;).,]+|\bstr\.\s*\d+(?:\s*[-–]\s*\d+)?)/gi
-  const parts = text.split(pattern)
-  if (parts.length === 1) return text
-
-  return parts.map((part, idx) => {
-    if (!part) return null
-    const isPageCitation =
-      /^Fizička\s+knjiga:/i.test(part) ||
-      /^Stranica\s+u\s+knjizi:/i.test(part) ||
-      /^Knjiga:\s*str\./i.test(part) ||
-      /^str\.\s*\d+/i.test(part)
-    if (isPageCitation) {
-      return (
-        <span
-          key={idx}
-          className="inline-flex items-center rounded-md border border-[#CEA369] bg-amber-100/90 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#1B2B36] mx-0.5 align-baseline"
-        >
-          {part}
-        </span>
-      )
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>
-  })
-}
-
 export function DigitalLibraryAiSearch({
   books,
   canEdit = false,
@@ -152,12 +55,7 @@ export function DigitalLibraryAiSearch({
   onBooksSynced?: () => Promise<void> | void
 }) {
   const [query, setQuery] = useState("")
-  const [searching, setSearching] = useState(false)
-  const [searchElapsedMs, setSearchElapsedMs] = useState(0)
   const [syncingGoogle, setSyncingGoogle] = useState(false)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [result, setResult] = useState<AiSearchResponse | null>(null)
-  const [status, setStatus] = useState<StatusResponse | null>(null)
   const [instantResults, setInstantResults] = useState<InstantCatalogBook[]>([])
   const [instantTotalMatches, setInstantTotalMatches] = useState(0)
   const [instantDurationMs, setInstantDurationMs] = useState<number | null>(null)
@@ -167,20 +65,7 @@ export function DigitalLibraryAiSearch({
   const inputRef = useRef<HTMLInputElement>(null)
   const instantAbortRef = useRef<AbortController | null>(null)
 
-  useEffect(() => {
-    if (!searching) {
-      setSearchElapsedMs(0)
-      return
-    }
-    const start = Date.now()
-    setSearchElapsedMs(0)
-    const id = window.setInterval(() => {
-      setSearchElapsedMs(Date.now() - start)
-    }, 100)
-    return () => window.clearInterval(id)
-  }, [searching])
-
-  const runInstantSearch = React.useCallback(async (q: string) => {
+  const runInstantSearch = React.useCallback(async (q: string, opts?: { log?: boolean }) => {
     const trimmed = q.trim()
     instantAbortRef.current?.abort()
     if (trimmed.length < 2) {
@@ -194,8 +79,15 @@ export function DigitalLibraryAiSearch({
     instantAbortRef.current = controller
     setInstantLoading(true)
     try {
+      const params = new URLSearchParams({
+        q: trimmed,
+        limit: "100",
+      })
+      if (opts?.log) {
+        params.set("log", "1")
+      }
       const res = await fetch(
-        `/api/knjiznica/instant-search?q=${encodeURIComponent(trimmed)}&limit=9`,
+        `/api/knjiznica/instant-search?${params.toString()}`,
         { cache: "no-store", signal: controller.signal }
       )
       if (!res.ok) return
@@ -234,19 +126,6 @@ export function DigitalLibraryAiSearch({
     return () => window.clearTimeout(timer)
   }, [query, runInstantSearch])
 
-  const loadStatus = React.useCallback(async () => {
-    try {
-      const res = await fetch("/api/knjiznica/ai-search", { cache: "no-store" })
-      if (res.ok) {
-        setStatus(await res.json())
-      }
-    } catch {}
-  }, [])
-
-  useEffect(() => {
-    loadStatus()
-  }, [loadStatus])
-
   // Isključivo knjige podignute u Google File Search spremište
   const googleBooks = useMemo(() => {
     return books
@@ -275,7 +154,6 @@ export function DigitalLibraryAiSearch({
 
   async function handleSyncFromGoogle() {
     setSyncingGoogle(true)
-    setErrorMsg(null)
     try {
       const res = await fetch("/api/knjiznica/sync-from-google", { method: "POST" })
       const data = await res.json().catch(() => ({}))
@@ -285,7 +163,6 @@ export function DigitalLibraryAiSearch({
         return
       }
       await onBooksSynced?.()
-      await loadStatus()
       toast.success(
         `Google File Search sinkroniziran: ukupno ${data.totalInGoogleStore || 0} knjiga (${data.createdCount || 0} novih, ${data.linkedExistingCount || 0} povezanih s postojećim katalogom, ${data.alreadySyncedCount || 0} već povezanih).`
       )
@@ -299,38 +176,13 @@ export function DigitalLibraryAiSearch({
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault()
     const trimmed = query.trim()
-    if (!trimmed) {
-      toast.error("Unesite pitanje ili pojam za pretragu digitalnih knjiga.")
+    if (trimmed.length < 2) {
+      toast.error("Unesite barem 2 znaka (prezime, mjesto ili pojam) za pretragu digitalnih knjiga.")
       inputRef.current?.focus()
       return
     }
 
-    setSearching(true)
-    setErrorMsg(null)
-    runInstantSearch(trimmed)
-    try {
-      const res = await fetch("/api/knjiznica/ai-search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: trimmed,
-        }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        const msg = data?.error || "Pretraga digitalnih knjiga trenutno nije uspjela."
-        setErrorMsg(msg)
-        toast.error(msg)
-        return
-      }
-      setResult(data as AiSearchResponse)
-    } catch {
-      const msg = "Mrežna greška pri komunikaciji s AI pretragom."
-      setErrorMsg(msg)
-      toast.error(msg)
-    } finally {
-      setSearching(false)
-    }
+    await runInstantSearch(trimmed, { log: true })
   }
 
   function handleOpenBookById(bookId: number) {
@@ -342,40 +194,21 @@ export function DigitalLibraryAiSearch({
 
   return (
     <div className="space-y-6">
-      {/* AI Tražilica */}
+      {/* Tražilica Digitalne knjižnice */}
       <section className="rounded-2xl border-2 border-[#CEA369]/60 bg-card shadow-sm overflow-hidden">
         <div className="bg-[#1B2B36] text-[#F2EFE9] px-5 py-4 border-b-2 border-[#CEA369] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#CEA369]" />
+              <Search className="h-4 w-4 text-[#CEA369]" />
               <h3 className="font-serif text-lg font-bold tracking-tight">
-                Digitalna knjižnica — AI pretraga knjiga
+                Digitalna knjižnica — Pretraga knjiga i sadržaja
               </h3>
-              <Badge className="bg-[#CEA369]/20 text-[#F3D19C] border border-[#CEA369]/50 text-[10px] font-mono">
-                Google Gemini File Search
-              </Badge>
             </div>
             <p className="text-xs text-[#F2EFE9]/80">
-              Pretražujte sva skenirana i obrađena izdanja podignuta u Google File Search bazu uz točne reference stranica i citirane odlomke.
+              Trenutačna pretraga kataloga i punog teksta svih obrađenih i skeniranih knjiga uz prikaz pronađenih stranica.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
-            {status && (
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold border ${
-                  status.configured
-                    ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
-                    : "border-amber-400/50 bg-amber-500/20 text-amber-200"
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    status.configured ? "bg-emerald-400" : "bg-amber-400"
-                  }`}
-                />
-                {status.configured ? `Povezano (${status.model})` : "Nedostaje GEMINI_API_KEY"}
-              </span>
-            )}
             {canEdit && (
               <Button
                 type="button"
@@ -412,7 +245,7 @@ export function DigitalLibraryAiSearch({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder='npr. "Gdje se spominje prezime Happ u Antunovcu?"'
+                placeholder='npr. "Kovačević" ili "Antunovac"'
                 className="w-full h-11 rounded-xl border-2 border-border bg-white pl-10 pr-4 text-sm text-[#1B2B36] placeholder:text-muted-foreground/70 focus:outline-none focus:border-[#CEA369]"
               />
             </div>
@@ -420,32 +253,32 @@ export function DigitalLibraryAiSearch({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
-              Lokalna pretraga kataloga je trenutačna, a AI daje kratki opisni odgovor s oznakom stranice u knjizi (članovi tijela Društva vide i PDF stranicu).
+              Pretraga kataloga i OCR stranica je trenutačna i prikazuje pronađene knjige s brojevima stranica.
             </p>
             <Button
               type="submit"
-              disabled={searching}
+              disabled={instantLoading}
               className="min-h-10 rounded-full bg-[#1B2B36] text-[#F2EFE9] border-2 border-[#CEA369] hover:bg-[#1B2B36]/90 px-5 font-bold gap-2 shadow-sm"
             >
-              {searching ? (
+              {instantLoading ? (
                 <Loader2 className="h-4 w-4 animate-spin text-[#CEA369]" />
               ) : (
-                <Sparkles className="h-4 w-4 text-[#CEA369]" />
+                <Search className="h-4 w-4 text-[#CEA369]" />
               )}
-              {searching ? "AI pretražuje knjige..." : "AI pretraga sadržaja knjiga"}
+              {instantLoading ? "Pretražujem…" : "Pretraži katalog"}
             </Button>
           </div>
         </form>
       </section>
 
-      {/* Trenutačni lokalni rezultati iz SQLite baze (< 100 ms) */}
-      {query.trim().length >= 2 && (instantLoading || instantResults.length > 0) && (
+      {/* Trenutačni rezultati iz kataloga (< 50 ms) */}
+      {query.trim().length >= 2 && (
         <section className="rounded-2xl border border-[#CEA369]/50 bg-white p-4 sm:p-5 shadow-xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
             <div className="flex items-center gap-2">
               <Search className="h-4 w-4 text-[#D97706]" />
               <h4 className="font-serif text-sm sm:text-base font-bold text-[#1B2B36]">
-                Trenutačni rezultati u katalogu ({instantTotalMatches})
+                Trenutačni rezultati iz kataloga ({instantTotalMatches})
               </h4>
             </div>
             <div className="flex items-center gap-2 text-[11px] text-muted-foreground font-mono">
@@ -459,7 +292,7 @@ export function DigitalLibraryAiSearch({
             </div>
           </div>
 
-          {instantResults.length > 0 && (
+          {instantResults.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
               {instantResults.map((ib) => (
                 <div
@@ -539,284 +372,12 @@ export function DigitalLibraryAiSearch({
                 </div>
               ))}
             </div>
-          )}
+          ) : !instantLoading ? (
+            <p className="text-xs text-muted-foreground py-2">
+              Nema pronađenih knjiga za upit „{query.trim()}”. Pokušajte s drugim pojmom.
+            </p>
+          ) : null}
         </section>
-      )}
-
-      {/* Status napretka AI pretrage (2-4 s) */}
-      {searching && (
-        <div className="rounded-2xl border-2 border-[#CEA369]/70 bg-[#FBF9F6] p-4 sm:p-5 shadow-xs space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-semibold text-[#1B2B36]">
-            <span className="inline-flex items-center gap-2">
-              <Loader2 className="h-4 w-4 animate-spin text-[#D97706]" />
-              Pretražujem sadržaj digitaliziranih knjiga putem Google File Searcha…
-            </span>
-            <span className="font-mono text-xs text-muted-foreground">
-              {(searchElapsedMs / 1000).toFixed(1).replace(".", ",")} s (obično 2–4 s)
-            </span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8E4DE]">
-            <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-[#1B2B36] via-[#CEA369] to-[#1B2B36]" />
-          </div>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 flex items-start gap-2.5">
-          <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold">Pretraga nije uspjela</p>
-            <p className="text-xs text-red-800 mt-0.5">{errorMsg}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Prikaz AI odgovora i izvora */}
-      {result && (
-        <div className="space-y-5">
-          <article className="rounded-2xl border-2 border-[#CEA369] bg-white shadow-sm overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-[#FBF9F6] px-5 py-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <Sparkles className="h-4 w-4 text-[#D97706]" />
-                <span className="font-serif text-base font-bold text-[#1B2B36]">
-                  Odgovor iz digitalizirane građe
-                </span>
-                <Badge
-                  className={
-                    result.canSeePdfPages
-                      ? "bg-amber-50 text-amber-900 border border-amber-300 text-[10px]"
-                      : "bg-slate-100 text-slate-800 border border-slate-300 text-[10px]"
-                  }
-                >
-                  {result.canSeePdfPages ? "Stranice: knjiga + PDF" : "Stranica u knjizi"}
-                </Badge>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                <span className="font-mono" title="Model koji je uspješno obradio upit">
-                  Aktivni model: <strong className="text-[#1B2B36]">{result.model}</strong>
-                </span>
-                {result.failoverOccurred && (
-                  <Badge
-                    variant="outline"
-                    className="border-amber-300 bg-amber-50 text-amber-900 text-[10px]"
-                    title={result.failoverNote || "Automatsko prebacivanje na slobodni model"}
-                  >
-                    Automatski prebačeno
-                  </Badge>
-                )}
-                <span>·</span>
-                <span>{(result.tookMs / 1000).toFixed(2)} s</span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1 rounded-full text-xs bg-white"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(result.answer)
-                    toast.success("Odgovor kopiran u međuspremnik.")
-                  }}
-                >
-                  <Copy className="h-3 w-3" /> Kopiraj
-                </Button>
-              </div>
-            </div>
-
-            <div className="p-5 sm:p-6 space-y-3">
-              {result.answer.split(/\n{2,}/).map((para, idx) => (
-                <p
-                  key={idx}
-                  className="text-sm leading-relaxed text-[#1B2B36] whitespace-pre-wrap"
-                >
-                  {renderTextWithHighlightedPages(para)}
-                </p>
-              ))}
-              {!result.canSeePdfPages && (
-                <p className="pt-1 text-xs italic text-muted-foreground">
-                  Prikazan je sažeti opis i broj stranice u knjizi. Za uvid u cjeloviti tekst ili presliku stranice obratite se knjižnici Društva.
-                </p>
-              )}
-              <div className="pt-2 border-t border-border/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span>
-                  Odgovor generiran za{" "}
-                  {(((result.duration_ms ?? result.tookMs) || 0) / 1000)
-                    .toFixed(1)
-                    .replace(".", ",")}{" "}
-                  s
-                </span>
-                <span className="font-mono opacity-80">
-                  {result.model_used || result.model}
-                </span>
-              </div>
-            </div>
-          </article>
-
-          {/* Korištene knjige */}
-          {result.matchedBooks.length > 0 && (
-            <div className="space-y-3">
-              <h4 className="font-serif text-base font-bold text-[#1B2B36] flex items-center gap-2">
-                <BookOpen className="h-4 w-4 text-[#CEA369]" />
-                Korištene knjige iz kataloga ({result.matchedBooks.length})
-              </h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {result.matchedBooks.map((mb) => (
-                  <div
-                    key={mb.id}
-                    className="rounded-xl border border-border bg-white p-3.5 flex gap-3.5 shadow-2xs hover:border-[#CEA369] transition-colors"
-                  >
-                    <div className="shrink-0">
-                      {mb.cover_url ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenCover?.({
-                              url: mb.cover_url!,
-                              name: mb.naslov,
-                              subtitle: mb.autor || undefined,
-                            })
-                          }
-                          className="group relative h-28 w-20 rounded-lg border border-border overflow-hidden bg-slate-50 shadow-xs"
-                        >
-                          <img
-                            src={mb.cover_url}
-                            alt={mb.naslov}
-                            className="h-full w-full object-cover"
-                          />
-                          <span className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-white opacity-0 group-hover:opacity-100 transition-opacity">
-                            <ZoomIn className="h-3 w-3" />
-                          </span>
-                        </button>
-                      ) : (
-                        <div className="flex h-28 w-20 flex-col items-center justify-center rounded-lg border border-[#CEA369]/45 bg-[#1B2B36] text-[#CEA369] px-1 text-center">
-                          <BookOpen className="h-5 w-5" />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
-                      <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-900">
-                            <Cloud className="h-2.5 w-2.5" /> Digitalno
-                          </span>
-                          {mb.broj && (
-                            <span className="text-[11px] font-mono text-muted-foreground">
-                              #{mb.broj}
-                            </span>
-                          )}
-                          <span className="text-[11px] text-muted-foreground">
-                            {mb.chunkCount}{" "}
-                            {mb.chunkCount === 1 ? "citirani odlomak" : "citirana odlomka"}
-                          </span>
-                        </div>
-                        <p className="font-serif text-sm font-bold text-[#1B2B36] line-clamp-2">
-                          {mb.naslov}
-                        </p>
-                        {(mb.autor || mb.godina) && (
-                          <p className="text-xs text-muted-foreground truncate">
-                            {[mb.autor, mb.godina].filter(Boolean).join(" · ")}
-                          </p>
-                        )}
-                        {mb.pageReferences.length > 0 && (
-                          <div className="flex flex-wrap gap-1 pt-0.5">
-                            {mb.pageReferences.map((ref, idx) => (
-                              <span
-                                key={idx}
-                                className="rounded border border-[#CEA369]/70 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#1B2B36]"
-                              >
-                                {ref}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleOpenBookById(mb.id)}
-                          className="h-7 rounded-full border-[#CEA369] text-xs text-[#1B2B36] hover:bg-amber-50 gap-1"
-                        >
-                          <BookOpen className="h-3 w-3 text-[#D97706]" />
-                          Detalji u katalogu
-                        </Button>
-                        <Link
-                          href={mb.catalogUrl}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
-                        >
-                          Otvori zapis <ExternalLink className="h-3 w-3" />
-                        </Link>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Citirani odlomci iz groundingMetadata (samo za članove tijela Društva / moderatore / admina) */}
-          {result.canSeePdfPages && result.sources.length > 0 && (
-            <div className="space-y-3">
-              <h4 className="font-serif text-base font-bold text-[#1B2B36] flex items-center gap-2">
-                <FileText className="h-4 w-4 text-[#CEA369]" />
-                Citirani odlomci iz dokumenata ({result.sources.length})
-              </h4>
-              <div className="space-y-2.5">
-                {result.sources.map((src) => (
-                  <div
-                    key={src.index}
-                    className="rounded-xl border border-border bg-white p-4 space-y-2 shadow-2xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#1B2B36] px-1.5 font-mono text-[10px] font-bold text-[#CEA369]">
-                          {src.index}
-                        </span>
-                        <span className="font-semibold text-xs text-[#1B2B36]">
-                          {src.book?.naslov || src.title}
-                        </span>
-                        {src.book?.autor && (
-                          <span className="text-xs text-muted-foreground">
-                            — {src.book.autor}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {src.pageReferences.map((ref, idx) => (
-                          <span
-                            key={idx}
-                            className="rounded border border-[#CEA369] bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1B2B36]"
-                          >
-                            {ref}
-                          </span>
-                        ))}
-                        {src.book && (
-                          <button
-                            type="button"
-                            onClick={() => handleOpenBookById(src.book!.id)}
-                            className="text-[11px] font-semibold text-blue-700 hover:underline ml-1"
-                          >
-                            Karton knjige
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    {src.text ? (
-                      <p className="text-xs leading-relaxed text-slate-700 whitespace-pre-wrap">
-                        {renderTextWithHighlightedPages(src.text)}
-                      </p>
-                    ) : (
-                      <p className="text-xs italic text-muted-foreground">
-                        Odlomak je korišten kao kontekst bez vraćenog tekstualnog isječka.
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
       )}
 
       {/* Katalog knjiga u Google File Search bazi */}

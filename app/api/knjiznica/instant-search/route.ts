@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { DigitalBookPagesDB, getAppDb } from '@/lib/database'
+import { DigitalBookPagesDB, DigitalLibraryTelemetryDB, getAppDb } from '@/lib/database'
 import { requireModuleAccess } from '@/lib/module-auth-server'
 import { isBoardMember } from '@/lib/utils'
 
@@ -159,8 +159,10 @@ export async function GET(request: NextRequest) {
 
   const startedAt = Date.now()
   const q = (request.nextUrl.searchParams.get('q') || '').trim()
-  const limitParam = Number(request.nextUrl.searchParams.get('limit') || 12)
-  const limit = Number.isFinite(limitParam) ? Math.min(Math.max(Math.trunc(limitParam), 1), 30) : 12
+  const limitParam = Number(request.nextUrl.searchParams.get('limit') || 50)
+  const limit = Number.isFinite(limitParam) ? Math.min(Math.max(Math.trunc(limitParam), 1), 200) : 50
+  const shouldLog = request.nextUrl.searchParams.get('log') === '1'
+  const sessionKey = (request.nextUrl.searchParams.get('sessionKey') || '').trim()
 
   if (q.length < 2) {
     return NextResponse.json(
@@ -354,6 +356,35 @@ export async function GET(request: NextRequest) {
     })
 
     const durationMs = Date.now() - startedAt
+
+    if (shouldLog) {
+      if (sessionKey) {
+        DigitalLibraryTelemetryDB.upsertPresence({
+          sessionKey,
+          userId: auth.actor.id,
+          userName: auth.actor.name,
+          userEmail: auth.actor.email,
+          userRole: auth.actor.role,
+          status: 'browsing',
+          currentQuery: q.slice(0, 240),
+        })
+      }
+
+      DigitalLibraryTelemetryDB.insertSearchHistory({
+        userId: auth.actor.id,
+        userName: auth.actor.name,
+        userEmail: auth.actor.email,
+        userRole: auth.actor.role,
+        query: q,
+        googleDocName: null,
+        filteredBookTitle: null,
+        sourcesCount: scored.length,
+        tookMs: durationMs,
+        modelUsed: 'sqlite-fts5',
+        answerPreview: `Pronađeno knjiga: ${scored.length}, stranica: ${ftsResult.totalMatches}`,
+      })
+    }
+
     return NextResponse.json(
       {
         query: q,
