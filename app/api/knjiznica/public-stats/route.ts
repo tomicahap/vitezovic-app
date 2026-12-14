@@ -17,6 +17,8 @@ export async function GET() {
       {
         totalBooks: stats.totalBooks,
         totalScannedPages: stats.totalScannedPages,
+        totalSourcePages: stats.totalSourcePages,
+        totalOcrPages: stats.totalOcrPages,
         societyName: 'Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”',
         logoUrl: hasLogo ? `/api/settings/asset?type=logo&v=${logoVersion}` : null,
       },
@@ -28,6 +30,8 @@ export async function GET() {
       {
         totalBooks: 0,
         totalScannedPages: 0,
+        totalSourcePages: 0,
+        totalOcrPages: 0,
         societyName: 'Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”',
         logoUrl: null,
       },

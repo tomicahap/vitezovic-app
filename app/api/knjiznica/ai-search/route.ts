@@ -77,11 +77,6 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const googleDocName =
-    typeof body.google_doc_name === 'string' && body.google_doc_name.trim()
-      ? body.google_doc_name.trim()
-      : null
-
   const sessionKey =
     typeof body.session_key === 'string' && body.session_key.trim()
       ? body.session_key.trim()
@@ -104,7 +99,6 @@ export async function POST(request: NextRequest) {
   try {
     const result = await searchDigitalLibraryWithGemini({
       query,
-      googleDocName,
       canSeePdfPages,
     })
 
@@ -118,8 +112,8 @@ export async function POST(request: NextRequest) {
       userEmail: auth.actor.email,
       userRole: auth.actor.role,
       query,
-      googleDocName,
-      filteredBookTitle: result.filteredBook?.naslov || null,
+      googleDocName: null,
+      filteredBookTitle: null,
       sourcesCount: result.sources.length,
       tookMs: result.tookMs,
       modelUsed: result.model || null,
@@ -145,9 +139,7 @@ export async function POST(request: NextRequest) {
         userName: auth.actor.name,
         userRole: auth.actor.role,
         action: 'AI pretraga digitalnih knjiga',
-        details: `Upit: „${query}”${
-          result.filteredBook ? ` (knjiga: ${result.filteredBook.naslov})` : ''
-        } — izvora: ${result.sources.length}, trajanje: ${result.tookMs} ms`,
+        details: `Upit: „${query}” — izvora: ${result.sources.length}, trajanje: ${result.tookMs} ms`,
       })
     } catch {}
 

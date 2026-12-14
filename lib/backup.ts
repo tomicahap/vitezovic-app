@@ -652,6 +652,7 @@ export async function simulateBackupRestore(
         "birthdayEmailSubject",
         "googleDriveResearchFolderId",
         "googleDriveEventsFolderId",
+        "digital_library_stats",
       ],
       trash_items: ["entity_type", "data_json", "deleted_by_name", "status"],
       board_announcements: ["subject", "message", "sender_name", "recipients_json", "attachments", "sent_at"],

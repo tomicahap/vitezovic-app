@@ -76,11 +76,9 @@ const PAGE_SIZE = 18
 function BookDetailDialog({
   book: initial,
   onClose,
-  onSearchDigitalBook,
 }: {
   book: Book
   onClose: () => void
-  onSearchDigitalBook?: (docName: string) => void
 }) {
   const { updateBook, deleteBook } = useLibrary()
   const { members } = useMembers()
@@ -1477,21 +1475,6 @@ function BookDetailDialog({
                         <Cloud className="h-3.5 w-3.5 text-sky-700" />
                         Podaci digitalne knjižnice (Gemini File Search)
                       </span>
-                      {book.google_file_search_doc_name && onSearchDigitalBook && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => {
-                            const doc = book.google_file_search_doc_name!
-                            onClose()
-                            onSearchDigitalBook(doc)
-                          }}
-                          className="h-7 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] hover:bg-[#1B2B36]/90 text-[11px] px-3 gap-1"
-                        >
-                          <Sparkles className="h-3 w-3 text-[#CEA369]" />
-                          Pretraži sadržaj ove knjige
-                        </Button>
-                      )}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-700">
                       {book.local_book_id && (
@@ -2169,7 +2152,6 @@ export function LibraryContent() {
   const canEdit = user?.role === "admin" || user?.accessRights?.library?.edit === true
 
   const [activeTab, setActiveTab] = useState<"books" | "digital" | "journals" | "external">("books")
-  const [preselectedDigitalDoc, setPreselectedDigitalDoc] = useState<string | null>(null)
   const [selectedExternalLib, setSelectedExternalLib] = useState<ExternalLibrary | null>(null)
   const [search, setSearch] = useState("")
   const deferredSearch = useDeferredValue(search)
@@ -3145,7 +3127,6 @@ export function LibraryContent() {
           <DigitalLibraryAiSearch
             books={books}
             canEdit={canEdit}
-            preselectedDocName={preselectedDigitalDoc}
             onOpenBook={(book) => setSelectedBook(book)}
             onOpenCover={(info) => setCoverLightbox(info)}
             onBooksSynced={refreshBooks}
@@ -3382,10 +3363,6 @@ export function LibraryContent() {
         <BookDetailDialog
           book={liveBook}
           onClose={() => setSelectedBook(null)}
-          onSearchDigitalBook={(docName) => {
-            setPreselectedDigitalDoc(docName)
-            setActiveTab("digital")
-          }}
         />
       )}
       {liveJournal && <JournalDetailDialog journal={liveJournal} onClose={() => setSelectedJournal(null)} />}

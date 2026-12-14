@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 43
+const DRIZZLE_SCHEMA_VERSION = 44
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -471,6 +471,7 @@ try {
     ensureColumn('library_books', 'digital_metadata', 'TEXT');
     ensureColumn('book_index_settings', 'daily_user_query_limit', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('book_index_settings', 'daily_token_warning_threshold', 'INTEGER NOT NULL DEFAULT 0');
+    ensureColumn('settings', 'digital_library_stats', 'TEXT');
     const hasCoreTables = (sqlite.pragma('table_info(members)') as any[]).length > 0;
     if (hasCoreTables && currentVersion >= 19) {
       try { sqlite.pragma(`user_version = ${DRIZZLE_SCHEMA_VERSION}`); } catch {}

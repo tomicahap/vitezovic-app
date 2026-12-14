@@ -83,6 +83,7 @@ export const settings = sqliteTable('settings', {
   birthdayEmailBody: text('birthdayEmailBody'),
   missingDataEmailSubject: text('missingDataEmailSubject'),
   missingDataEmailBody: text('missingDataEmailBody'),
+  digitalLibraryStats: text('digital_library_stats'),
 });
 
 export const payments = sqliteTable('payments', {

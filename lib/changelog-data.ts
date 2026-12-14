@@ -19,6 +19,18 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
     isLatest: true,
     changes: [
       {
+        type: "ispravak",
+        text: "Riješena greška HTTP 400 INVALID_ARGUMENT na Gemini File Searchu i uklonjeno ograničavanje pretrage na jednu knjigu (lib/digital-library-ai.ts, app/api/knjiznica/ai-search/route.ts, components/digital-library-ai-search.tsx, components/standalone-library-portal.tsx, components/library-content.tsx): pretraga sada uvijek obuhvaća cjelokupno spremište knjiga bez izbornika za pojedinačnu knjigu, a klijent Gemini API-ja automatski prelazi kroz kompatibilne profile (gemini-3.5-flash-lite → gemini-3.0-flash → gemini-2.5-flash-lite → gemini-2.5-flash, uz ThinkingLevel.MINIMAL / thinkingBudget: 0 / bez thinkingConfig / bez topK fallback) s pamćenjem ispravnog profila."
+      },
+      {
+        type: "ispravak",
+        text: "Točan broj skeniranih i OCR stranica (shema v44 — lib/database.ts, src/db/client.ts, src/db/schema/other.ts, lib/backup.ts, app/api/knjiznica/public-stats/route.ts, app/api/knjiznica/admin-telemetry/route.ts, app/api/knjiznica/sync-digital-book/route.ts): uveden stupac settings.digital_library_stats (početno sinkroniziran na 29.910 izvornih i 29.304 OCR stranica), ispravljeno parsiranje tisućica i svih polja stranica iz sinkronizacije te dodan administratorski prikaz i korekcija na portalu /knjiznica."
+      },
+      {
+        type: "poboljsanje",
+        text: "Pojačano pravilo kratkih opisnih AI odgovora i stroga razina prikaza stranica (lib/digital-library-ai.ts): obični članovi dobivaju sažet opis (2–3 rečenice po nalazu) koji potvrđuje točnost podatka bez prepisivanja cijelih stranica te isključivo stranicu fizičke knjige (`Stranica u knjizi: str. X`), dok članovi tijela Društva, moderatori i administrator vide i PDF stranicu (`Fizička knjiga: str. X | PDF: str. Y`) i citirane odlomke."
+      },
+      {
         type: "poboljsanje",
         text: "Optimizacija pretrage Digitalne knjižnice (< 100 ms katalog, 2–4 s AI odgovor — lib/digital-library-ai.ts, app/api/knjiznica/ai-search/route.ts, app/api/knjiznica/instant-search/route.ts, components/digital-library-ai-search.tsx, components/standalone-library-portal.tsx): uklonjeni su spori pozivi models.list() i Pro modeli iz pretrage te je fiksiran brzi lanac gemini-3.5-flash-lite → gemini-3.0-flash → gemini-2.5-flash-lite uz strogi 15-sekundni AbortController timeout, thinkingConfig { thinkingBudget: 0 }, maxOutputTokens: 1000 i topK: 5. Dodana je trenutačna lokalna SQLite pretraga pojmova tijekom tipkanja, jasan status napretka uz gumb „AI pretraga sadržaja knjiga” te dijagnostika duration_ms i model_used."
       },

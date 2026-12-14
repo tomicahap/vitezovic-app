@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 43
+const DB_SCHEMA_VERSION = 44
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -857,7 +857,8 @@ db.exec(`
     paymentSlipUrl TEXT,
     paymentQrUrl TEXT,
     paymentEmailSignature TEXT,
-    projectContributorTemplates TEXT
+    projectContributorTemplates TEXT,
+    digital_library_stats TEXT
   );
 
   CREATE TABLE IF NOT EXISTS meetings (
@@ -1789,6 +1790,18 @@ try { db.exec('ALTER TABLE projects ADD COLUMN contributor_template_id TEXT') } 
 try { db.exec("ALTER TABLE board_announcements ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'") } catch (e) {}
 try { db.exec('ALTER TABLE inquiry_feedback ADD COLUMN payment_info_sent_at TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE inquiry_feedback ADD COLUMN payment_info_sent_to TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE settings ADD COLUMN digital_library_stats TEXT') } catch (e) {}
+try {
+  const baselineStats = JSON.stringify({
+    totalSourcePages: 29910,
+    totalOcrPages: 29304,
+    source: 'scanner_baseline',
+    updatedAt: new Date().toISOString(),
+  })
+  db.prepare(
+    `UPDATE settings SET digital_library_stats = ? WHERE id = 1 AND (digital_library_stats IS NULL OR TRIM(digital_library_stats) = '')`
+  ).run(baselineStats)
+} catch (e) {}
 try {
   db.exec(`
     CREATE TABLE IF NOT EXISTS inquiry_feedback (
@@ -2745,6 +2758,7 @@ export class DatabaseService {
         "ALTER TABLE board_announcements ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'",
         'ALTER TABLE inquiry_feedback ADD COLUMN payment_info_sent_at TEXT',
         'ALTER TABLE inquiry_feedback ADD COLUMN payment_info_sent_to TEXT',
+        'ALTER TABLE settings ADD COLUMN digital_library_stats TEXT',
       ]
       for (const sql of postRestoreCols) {
         try { db.exec(sql) } catch {}
@@ -3678,20 +3692,34 @@ function parsePositivePageNumber(val: unknown): number {
   }
   const str = String(val).trim()
   if (!str) return 0
-  if (/^\d+$/.test(str)) {
-    const n = Number.parseInt(str, 10)
+  const normalizedThousands = str.replace(/(\d)[.,](\d{3})(?!\d)/g, '$1$2')
+  if (/^\d+$/.test(normalizedThousands)) {
+    const n = Number.parseInt(normalizedThousands, 10)
     return Number.isFinite(n) && n > 0 ? n : 0
   }
-  const matches = str.match(/\d+/g)
+  const matches = normalizedThousands.match(/\d+/g)
   if (!matches) return 0
   let maxVal = 0
   for (const m of matches) {
     const n = Number.parseInt(m, 10)
-    if (Number.isFinite(n) && n > maxVal && n < 50000) {
+    if (Number.isFinite(n) && n > maxVal && n < 100000) {
       maxVal = n
     }
   }
   return maxVal
+}
+
+function parseBookDigitalMetadata(row: any): Record<string, any> | null {
+  if (row?.digital_metadata && typeof row.digital_metadata === 'object') {
+    return row.digital_metadata
+  }
+  if (typeof row?.digital_metadata === 'string' && row.digital_metadata.trim()) {
+    try {
+      const parsed = JSON.parse(row.digital_metadata)
+      if (parsed && typeof parsed === 'object') return parsed
+    } catch {}
+  }
+  return null
 }
 
 function resolveBookScannedPageCount(row: any): number {
@@ -3699,29 +3727,33 @@ function resolveBookScannedPageCount(row: any): number {
   candidates.push(parsePositivePageNumber(row?.digital_page_count))
   candidates.push(parsePositivePageNumber(row?.stranice))
 
-  let meta: Record<string, any> | null = null
-  if (row?.digital_metadata && typeof row.digital_metadata === 'object') {
-    meta = row.digital_metadata
-  } else if (typeof row?.digital_metadata === 'string' && row.digital_metadata.trim()) {
-    try {
-      const parsed = JSON.parse(row.digital_metadata)
-      if (parsed && typeof parsed === 'object') meta = parsed
-    } catch {}
-  }
-
+  const meta = parseBookDigitalMetadata(row)
   if (meta) {
     const sources: Array<Record<string, any>> = [meta]
     if (meta.google_custom_metadata && typeof meta.google_custom_metadata === 'object') {
       sources.push(meta.google_custom_metadata)
     }
     const keys = [
+      'source_pages',
+      'sourcePages',
+      'izvorne_stranice',
+      'original_pages',
+      'originalPages',
       'pdf_page_count',
+      'pdfPageCount',
       'pdf_pages',
+      'pdfPages',
       'scanned_pages',
+      'scannedPages',
       'total_pages',
+      'totalPages',
       'page_count',
+      'pageCount',
+      'pages_count',
+      'pagesCount',
       'pages',
       'num_pages',
+      'numPages',
       'broj_stranica',
       'stranice',
     ]
@@ -3729,16 +3761,130 @@ function resolveBookScannedPageCount(row: any): number {
       for (const k of keys) {
         candidates.push(parsePositivePageNumber(src[k]))
       }
+      for (const [k, v] of Object.entries(src)) {
+        if (/(page|stran)/i.test(k) && !/ocr/i.test(k)) {
+          candidates.push(parsePositivePageNumber(v))
+        }
+      }
     }
   }
 
   return candidates.reduce((max, cur) => (cur > max ? cur : max), 0)
 }
 
+function resolveBookOcrPageCount(row: any): number {
+  const meta = parseBookDigitalMetadata(row)
+  if (!meta) return 0
+  const candidates: number[] = []
+  const sources: Array<Record<string, any>> = [meta]
+  if (meta.google_custom_metadata && typeof meta.google_custom_metadata === 'object') {
+    sources.push(meta.google_custom_metadata)
+  }
+  const keys = [
+    'ocr_pages',
+    'ocrPages',
+    'ocr_page_count',
+    'ocrPageCount',
+    'ocr_stranice',
+    'indexed_pages',
+    'processed_pages',
+  ]
+  for (const src of sources) {
+    for (const k of keys) {
+      candidates.push(parsePositivePageNumber(src[k]))
+    }
+  }
+  return candidates.reduce((max, cur) => (cur > max ? cur : max), 0)
+}
+
+export interface ScannerLibraryStatsOverride {
+  totalSourcePages: number
+  totalOcrPages: number
+  totalBooks?: number | null
+  source?: string | null
+  updatedAt?: string | null
+}
+
 export const DigitalLibraryTelemetryDB = {
+  getScannerStatsOverride(): ScannerLibraryStatsOverride | null {
+    try {
+      const row = db
+        .prepare('SELECT digital_library_stats FROM settings WHERE id = 1 LIMIT 1')
+        .get() as { digital_library_stats?: string | null } | undefined
+      const raw = row?.digital_library_stats
+      if (!raw || !String(raw).trim()) {
+        return {
+          totalSourcePages: 29910,
+          totalOcrPages: 29304,
+          source: 'scanner_baseline',
+          updatedAt: null,
+        }
+      }
+      const parsed = JSON.parse(String(raw))
+      const totalSourcePages = parsePositivePageNumber(parsed?.totalSourcePages)
+      const totalOcrPages = parsePositivePageNumber(parsed?.totalOcrPages)
+      return {
+        totalSourcePages,
+        totalOcrPages,
+        totalBooks:
+          parsed?.totalBooks !== undefined && parsed?.totalBooks !== null
+            ? Number(parsed.totalBooks)
+            : null,
+        source: parsed?.source ? String(parsed.source) : null,
+        updatedAt: parsed?.updatedAt ? String(parsed.updatedAt) : null,
+      }
+    } catch {
+      return {
+        totalSourcePages: 29910,
+        totalOcrPages: 29304,
+        source: 'scanner_baseline',
+        updatedAt: null,
+      }
+    }
+  },
+
+  setScannerStatsOverride(patch: {
+    totalSourcePages?: number | null
+    totalOcrPages?: number | null
+    totalBooks?: number | null
+    source?: string | null
+  }): ScannerLibraryStatsOverride {
+    const prev = this.getScannerStatsOverride() || {
+      totalSourcePages: 29910,
+      totalOcrPages: 29304,
+    }
+    const next: ScannerLibraryStatsOverride = {
+      totalSourcePages:
+        patch.totalSourcePages !== undefined && patch.totalSourcePages !== null
+          ? Math.max(0, Math.trunc(Number(patch.totalSourcePages) || 0))
+          : prev.totalSourcePages,
+      totalOcrPages:
+        patch.totalOcrPages !== undefined && patch.totalOcrPages !== null
+          ? Math.max(0, Math.trunc(Number(patch.totalOcrPages) || 0))
+          : prev.totalOcrPages,
+      totalBooks:
+        patch.totalBooks !== undefined ? patch.totalBooks : (prev.totalBooks ?? null),
+      source: patch.source || 'manual_or_sync',
+      updatedAt: new Date().toISOString(),
+    }
+    const serialized = JSON.stringify(next)
+    const info = db
+      .prepare('UPDATE settings SET digital_library_stats = ? WHERE id = 1')
+      .run(serialized)
+    if (info.changes === 0) {
+      db.prepare('INSERT OR IGNORE INTO settings (id, digital_library_stats) VALUES (1, ?)').run(
+        serialized
+      )
+    }
+    return next
+  },
+
   getPublicLibraryStats(): {
     totalBooks: number
     totalScannedPages: number
+    totalSourcePages: number
+    totalOcrPages: number
+    catalogScannedPages: number
     booksWithPageCount: number
     booksMissingPageCount: number
   } {
@@ -3763,30 +3909,52 @@ export const DigitalLibraryTelemetryDB = {
       )
       const activeSet = strictDigitalRows.length > 0 ? strictDigitalRows : rows
 
-      let totalScannedPages = 0
+      let catalogScannedPages = 0
+      let catalogOcrPages = 0
       let booksWithPageCount = 0
       let booksMissingPageCount = 0
 
       for (const row of rows) {
         const pages = resolveBookScannedPageCount(row)
+        const ocr = resolveBookOcrPageCount(row)
         if (pages > 0) {
-          totalScannedPages += pages
+          catalogScannedPages += pages
           booksWithPageCount += 1
         } else {
           booksMissingPageCount += 1
         }
+        if (ocr > 0) {
+          catalogOcrPages += ocr
+        }
       }
+
+      const scannerOverride = this.getScannerStatsOverride()
+      const totalSourcePages = Math.max(
+        catalogScannedPages,
+        scannerOverride?.totalSourcePages || 0
+      )
+      const totalOcrPages = Math.max(
+        catalogOcrPages,
+        scannerOverride?.totalOcrPages || 0
+      )
+      const totalScannedPages = Math.max(totalSourcePages, totalOcrPages)
 
       return {
         totalBooks: activeSet.length,
         totalScannedPages,
+        totalSourcePages,
+        totalOcrPages,
+        catalogScannedPages,
         booksWithPageCount,
         booksMissingPageCount,
       }
     } catch {
       return {
         totalBooks: 0,
-        totalScannedPages: 0,
+        totalScannedPages: 29910,
+        totalSourcePages: 29910,
+        totalOcrPages: 29304,
+        catalogScannedPages: 0,
         booksWithPageCount: 0,
         booksMissingPageCount: 0,
       }

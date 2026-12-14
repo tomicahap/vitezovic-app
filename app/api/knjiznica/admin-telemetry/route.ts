@@ -91,6 +91,11 @@ export async function GET(request: NextRequest) {
         stats: {
           totalBooks: libraryStats.totalBooks,
           totalScannedPages: libraryStats.totalScannedPages,
+          totalSourcePages: libraryStats.totalSourcePages,
+          totalOcrPages: libraryStats.totalOcrPages,
+          catalogScannedPages: libraryStats.catalogScannedPages,
+          booksWithPageCount: libraryStats.booksWithPageCount,
+          booksMissingPageCount: libraryStats.booksMissingPageCount,
           totalSearches: searchStats.totalSearches,
           searchesToday: searchStats.searchesToday,
           uniqueSearchers: searchStats.uniqueSearchers,
@@ -108,6 +113,59 @@ export async function GET(request: NextRequest) {
     console.error('[Library Admin Telemetry GET Error]:', error)
     return NextResponse.json(
       { error: error?.message || 'Greška pri dohvaćanju podataka za nadzor knjižnice.' },
+      { status: 500 }
+    )
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  if (!isAdminAuthorized(request)) {
+    return NextResponse.json(
+      { error: 'Pristup odbijen. Uređivanje statistike dopušteno je isključivo administratoru.' },
+      { status: 403 }
+    )
+  }
+
+  try {
+    const body = (await request.json().catch(() => ({}))) as Record<string, any>
+    const totalSourcePages = Number(body.totalSourcePages)
+    const totalOcrPages = Number(body.totalOcrPages)
+
+    if (
+      !Number.isFinite(totalSourcePages) ||
+      totalSourcePages < 0 ||
+      !Number.isFinite(totalOcrPages) ||
+      totalOcrPages < 0
+    ) {
+      return NextResponse.json(
+        { error: 'Unesite valjane nenegativne brojeve stranica.' },
+        { status: 400 }
+      )
+    }
+
+    const updated = DigitalLibraryTelemetryDB.setScannerStatsOverride({
+      totalSourcePages: Math.trunc(totalSourcePages),
+      totalOcrPages: Math.trunc(totalOcrPages),
+      source: 'admin_manual',
+    })
+    const stats = DigitalLibraryTelemetryDB.getPublicLibraryStats()
+    const actor = extractActor(request, body)
+
+    try {
+      DatabaseService.insertLog({
+        userId: actor.id,
+        userName: actor.name,
+        userRole: actor.role || 'admin',
+        action: 'Ažuriranje broja skeniranih stranica',
+        details: `Administrator ${actor.name} ažurirao je statistiku Digitalne knjižnice (Izvorne: ${updated.totalSourcePages}, OCR: ${updated.totalOcrPages}).`,
+      })
+    } catch {}
+
+    return NextResponse.json({ success: true, stats, override: updated })
+  } catch (error: any) {
+    console.error('[Library Admin Telemetry PATCH Error]:', error)
+    return NextResponse.json(
+      { error: error?.message || 'Greška pri spremanju broja skeniranih stranica.' },
       { status: 500 }
     )
   }

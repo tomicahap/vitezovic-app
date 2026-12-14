@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
-import { DatabaseService, LibraryDB, getAppDb } from '@/lib/database'
+import {
+  DatabaseService,
+  DigitalLibraryTelemetryDB,
+  LibraryDB,
+  getAppDb,
+} from '@/lib/database'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -173,6 +178,37 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Ako alat za skeniranje šalje ukupne brojače (izvorne / OCR stranice), spremi ih
+    const scannerSourcePages = normalizePositiveInt(
+      body.scanner_total_source_pages ??
+        body.total_source_pages ??
+        body.izvorne_stranice_ukupno ??
+        body.total_scanned_pages
+    )
+    const scannerOcrPages = normalizePositiveInt(
+      body.scanner_total_ocr_pages ??
+        body.total_ocr_pages ??
+        body.ocr_stranice_ukupno
+    )
+    const scannerTotalBooks = normalizePositiveInt(
+      body.scanner_total_books ?? body.total_books_in_scanner
+    )
+    if (scannerSourcePages !== null || scannerOcrPages !== null) {
+      DigitalLibraryTelemetryDB.setScannerStatsOverride({
+        ...(scannerSourcePages !== null ? { totalSourcePages: scannerSourcePages } : {}),
+        ...(scannerOcrPages !== null ? { totalOcrPages: scannerOcrPages } : {}),
+        ...(scannerTotalBooks !== null ? { totalBooks: scannerTotalBooks } : {}),
+        source: 'scanner_sync',
+      })
+      if (body.stats_only === true) {
+        return NextResponse.json({
+          status: 'ok',
+          action: 'stats_updated',
+          stats: DigitalLibraryTelemetryDB.getPublicLibraryStats(),
+        })
+      }
+    }
+
     const localBookId = normalizeText(body.local_book_id) || null
     const googleDocName = normalizeText(body.google_file_search_doc_name) || null
     const title = normalizeText(body.title)
@@ -188,15 +224,18 @@ export async function POST(request: NextRequest) {
     const keywords = normalizeStringArray(body.keywords)
     const surnames = normalizeStringArray(body.surnames)
     const places = normalizeStringArray(body.places)
-    const pdfPageCount = normalizePositiveInt(body.pdf_page_count)
+    const sourcePages = normalizePositiveInt(body.source_pages ?? body.sourcePages ?? body.izvorne_stranice ?? body.original_pages)
+    const ocrPages = normalizePositiveInt(body.ocr_pages ?? body.ocrPages ?? body.ocr_stranice ?? body.ocr_page_count)
+    const pdfPageCount = normalizePositiveInt(body.pdf_page_count ?? body.pdfPageCount)
     const pdfPages = normalizePositiveInt(body.pdf_pages)
     const scannedPages = normalizePositiveInt(body.scanned_pages)
-    const totalPages = normalizePositiveInt(body.total_pages)
-    const rawPageCount = normalizePositiveInt(body.page_count)
-    const pagesVal = normalizePositiveInt(body.pages)
+    const totalPages = normalizePositiveInt(body.total_pages ?? body.totalPages)
+    const rawPageCount = normalizePositiveInt(body.page_count ?? body.pageCount)
+    const pagesVal = normalizePositiveInt(body.pages ?? body.pages_count)
     const numPages = normalizePositiveInt(body.num_pages)
     const brojStranica = normalizePositiveInt(body.broj_stranica)
     const allPageCandidates = [
+      sourcePages,
       pdfPageCount,
       pdfPages,
       scannedPages,
@@ -205,6 +244,7 @@ export async function POST(request: NextRequest) {
       pagesVal,
       numPages,
       brojStranica,
+      ocrPages,
     ].filter((n): n is number => n !== null && n > 0)
     const pageCount = allPageCandidates.length > 0 ? Math.max(...allPageCandidates) : null
 
@@ -265,6 +305,8 @@ export async function POST(request: NextRequest) {
       ...(keywords.length > 0 ? { keywords } : {}),
       ...(surnames.length > 0 ? { surnames } : {}),
       ...(places.length > 0 ? { places } : {}),
+      ...(sourcePages !== null ? { source_pages: sourcePages } : {}),
+      ...(ocrPages !== null ? { ocr_pages: ocrPages } : {}),
       ...(pdfPageCount !== null ? { pdf_page_count: pdfPageCount } : {}),
       ...(pdfPages !== null ? { pdf_pages: pdfPages } : {}),
       ...(scannedPages !== null ? { scanned_pages: scannedPages } : {}),

@@ -52,6 +52,8 @@ import { MembershipApplicationForm } from "@/components/membership-application-f
 interface PublicStats {
   totalBooks: number
   totalScannedPages: number
+  totalSourcePages?: number
+  totalOcrPages?: number
   societyName: string
   logoUrl: string | null
 }
@@ -174,6 +176,11 @@ interface AdminTelemetryData {
   stats: {
     totalBooks: number
     totalScannedPages: number
+    totalSourcePages?: number
+    totalOcrPages?: number
+    catalogScannedPages?: number
+    booksWithPageCount?: number
+    booksMissingPageCount?: number
     totalSearches: number
     searchesToday: number
     uniqueSearchers: number
@@ -188,7 +195,7 @@ interface AdminTelemetryData {
 function renderTextWithHighlightedPages(text: string): React.ReactNode {
   if (!text) return null
   const pattern =
-    /(Fizička\s+knjiga:\s*str\.\s*[^|\n;)]+\|\s*PDF:\s*str\.\s*\d+|Knjiga:\s*str\.\s*[^|\n;).,]+|\bstr\.\s*\d+(?:\s*[-–]\s*\d+)?)/gi
+    /(Fizička\s+knjiga:\s*str\.\s*[^|\n;)]+\|\s*PDF:\s*str\.\s*\d+|Stranica\s+u\s+knjizi:\s*str\.\s*[^|\n;).,]+|Knjiga:\s*str\.\s*[^|\n;).,]+|\bstr\.\s*\d+(?:\s*[-–]\s*\d+)?)/gi
   const parts = text.split(pattern)
   if (parts.length === 1) return text
 
@@ -196,6 +203,7 @@ function renderTextWithHighlightedPages(text: string): React.ReactNode {
     if (!part) return null
     const isPageCitation =
       /^Fizička\s+knjiga:/i.test(part) ||
+      /^Stranica\s+u\s+knjizi:/i.test(part) ||
       /^Knjiga:\s*str\./i.test(part) ||
       /^str\.\s*\d+/i.test(part)
     if (isPageCitation) {
@@ -254,10 +262,11 @@ export function StandaloneLibraryPortal() {
   const [stats, setStats] = useState<PublicStats>({
     totalBooks: 0,
     totalScannedPages: 0,
+    totalSourcePages: 0,
+    totalOcrPages: 0,
     societyName: "Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”",
     logoUrl: null,
   })
-  const [books, setBooks] = useState<BookOption[]>([])
 
   // Login form state
   const [loginEmail, setLoginEmail] = useState("")
@@ -278,7 +287,6 @@ export function StandaloneLibraryPortal() {
 
   // AI search & instant catalog search state
   const [query, setQuery] = useState("")
-  const [selectedDocName, setSelectedDocName] = useState("")
   const [searching, setSearching] = useState(false)
   const [searchElapsedMs, setSearchElapsedMs] = useState(0)
   const [searchError, setSearchError] = useState<string | null>(null)
@@ -293,6 +301,9 @@ export function StandaloneLibraryPortal() {
   const [historyFilter, setHistoryFilter] = useState("")
   const [approvingMemberId, setApprovingMemberId] = useState<number | null>(null)
   const [syncingGoogle, setSyncingGoogle] = useState(false)
+  const [sourcePagesDraft, setSourcePagesDraft] = useState("")
+  const [ocrPagesDraft, setOcrPagesDraft] = useState("")
+  const [savingScannerStats, setSavingScannerStats] = useState(false)
 
   const sessionKeyRef = useRef<string>("")
   const searchingRef = useRef<boolean>(false)
@@ -314,17 +325,6 @@ export function StandaloneLibraryPortal() {
     } catch {}
   }, [])
 
-  const loadBooks = useCallback(async () => {
-    if (!isAuthenticated || user?.isTempPassword) return
-    try {
-      const res = await fetch("/api/knjiznica/books", { cache: "no-store" })
-      if (res.ok) {
-        const data = await res.json()
-        setBooks(Array.isArray(data?.books) ? data.books : [])
-      }
-    } catch {}
-  }, [isAuthenticated, user?.isTempPassword])
-
   const loadAdminTelemetry = useCallback(
     async (filterVal?: string) => {
       if (!isAdmin || user?.isTempPassword) return
@@ -335,7 +335,18 @@ export function StandaloneLibraryPortal() {
         }`
         const res = await fetch(url, { cache: "no-store" })
         if (res.ok) {
-          setTelemetry(await res.json())
+          const data = (await res.json()) as AdminTelemetryData
+          setTelemetry(data)
+          setSourcePagesDraft((prev) =>
+            prev === "" && data?.stats?.totalSourcePages !== undefined
+              ? String(data.stats.totalSourcePages)
+              : prev
+          )
+          setOcrPagesDraft((prev) =>
+            prev === "" && data?.stats?.totalOcrPages !== undefined
+              ? String(data.stats.totalOcrPages)
+              : prev
+          )
         }
       } catch {}
     },
@@ -348,10 +359,9 @@ export function StandaloneLibraryPortal() {
 
   useEffect(() => {
     if (isAuthenticated && !user?.isTempPassword) {
-      loadBooks()
       loadPublicStats()
     }
-  }, [isAuthenticated, user?.isTempPassword, loadBooks, loadPublicStats])
+  }, [isAuthenticated, user?.isTempPassword, loadPublicStats])
 
   // Real-time presence heartbeat for authenticated library users
   useEffect(() => {
@@ -481,11 +491,6 @@ export function StandaloneLibraryPortal() {
     return () => window.clearTimeout(timer)
   }, [query, isAuthenticated, user?.isTempPassword, runInstantSearch])
 
-  const googleBooks = useMemo(
-    () => books.filter((b) => Boolean(b.google_file_search_doc_name?.trim())),
-    [books]
-  )
-
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setLocalLoginError("")
@@ -546,7 +551,6 @@ export function StandaloneLibraryPortal() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query: trimmed,
-          google_doc_name: selectedDocName || null,
           session_key: sessionKeyRef.current || undefined,
         }),
       })
@@ -602,11 +606,40 @@ export function StandaloneLibraryPortal() {
       toast.success(
         `Sinkronizacija završena: ukupno ${data.totalInGoogleStore || 0} knjiga u spremištu (novoupisanih: ${data.createdCount || 0}, povezanih s katalogom: ${data.linkedExistingCount || 0}, već sinkroniziranih: ${data.alreadySyncedCount || 0}).`
       )
-      await Promise.all([loadPublicStats(), loadBooks(), loadAdminTelemetry()])
+      await Promise.all([loadPublicStats(), loadAdminTelemetry()])
     } catch {
       toast.error("Mrežna pogreška prilikom sinkronizacije.")
     } finally {
       setSyncingGoogle(false)
+    }
+  }
+
+  const handleSaveScannerStats = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const totalSourcePages = Number(sourcePagesDraft.replace(/\./g, "").trim())
+    const totalOcrPages = Number(ocrPagesDraft.replace(/\./g, "").trim())
+    if (!Number.isFinite(totalSourcePages) || totalSourcePages < 0 || !Number.isFinite(totalOcrPages) || totalOcrPages < 0) {
+      toast.error("Unesite valjane brojeve izvornih i OCR stranica.")
+      return
+    }
+    setSavingScannerStats(true)
+    try {
+      const res = await fetch("/api/knjiznica/admin-telemetry", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ totalSourcePages, totalOcrPages }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(data?.error || "Spremanje broja skeniranih stranica nije uspjelo.")
+        return
+      }
+      toast.success("Broj skeniranih i OCR stranica je ažuriran.")
+      await Promise.all([loadPublicStats(), loadAdminTelemetry()])
+    } catch {
+      toast.error("Mrežna pogreška pri spremanju statistike.")
+    } finally {
+      setSavingScannerStats(false)
     }
   }
 
@@ -677,6 +710,11 @@ export function StandaloneLibraryPortal() {
                 <p className="mt-1 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
                   Skeniranih stranica
                 </p>
+                {Number(stats.totalOcrPages || 0) > 0 && (
+                  <p className="mt-0.5 text-[10px] font-mono text-[#6B7280]">
+                    OCR: {Number(stats.totalOcrPages).toLocaleString("hr-HR")}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -976,6 +1014,11 @@ export function StandaloneLibraryPortal() {
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] mt-0.5">
                 Skeniranih stranica
               </p>
+              {Number(stats.totalOcrPages || 0) > 0 && (
+                <p className="text-[10px] font-mono text-[#6B7280] mt-0.5">
+                  OCR: {Number(stats.totalOcrPages).toLocaleString("hr-HR")}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1012,35 +1055,6 @@ export function StandaloneLibraryPortal() {
                 )}
               </Button>
             </div>
-
-            {googleBooks.length > 0 && (
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
-                <label
-                  htmlFor="standalone-book-filter"
-                  className="text-xs font-semibold text-[#6B7280] shrink-0"
-                >
-                  Ograniči na knjigu (opcionalno):
-                </label>
-                <select
-                  id="standalone-book-filter"
-                  value={selectedDocName}
-                  onChange={(e) => setSelectedDocName(e.target.value)}
-                  className="flex-1 h-9 rounded-xl border border-[#E8E4DE] bg-[#FBF9F6] px-3 text-xs text-[#1B2B36] focus:outline-none focus:ring-2 focus:ring-[#CEA369]"
-                >
-                  <option value="">Sve digitalne knjige ({googleBooks.length})</option>
-                  {googleBooks.map((b) => (
-                    <option
-                      key={b.id}
-                      value={b.google_file_search_doc_name || ""}
-                    >
-                      {b.naslov}
-                      {b.autor ? ` — ${b.autor}` : ""}
-                      {b.godina ? ` (${b.godina})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
 
             {searchError && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2">
@@ -1105,15 +1119,6 @@ export function StandaloneLibraryPortal() {
                             </span>
                           ))}
                         </div>
-                        {ib.google_file_search_doc_name && (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedDocName(ib.google_file_search_doc_name || "")}
-                            className="text-[11px] font-semibold text-[#1F77C5] hover:underline"
-                          >
-                            Ograniči AI pretragu na ovu knjigu
-                          </button>
-                        )}
                       </div>
                     </div>
                   ))}
@@ -1151,11 +1156,16 @@ export function StandaloneLibraryPortal() {
                       Rezultat pretrage
                     </h3>
                   </div>
-                  {searchResult.filteredBook && (
-                    <Badge variant="outline" className="text-xs border-[#CEA369]">
-                      Knjiga: {searchResult.filteredBook.naslov}
-                    </Badge>
-                  )}
+                  <Badge
+                    variant="outline"
+                    className={
+                      searchResult.canSeePdfPages
+                        ? "text-xs border-amber-400 bg-amber-50 text-amber-900"
+                        : "text-xs border-[#E8E4DE] bg-[#FBF9F6] text-[#1B2B36]"
+                    }
+                  >
+                    {searchResult.canSeePdfPages ? "Stranice: knjiga + PDF" : "Stranica u knjizi"}
+                  </Badge>
                 </div>
 
                 <div className="whitespace-pre-wrap text-sm sm:text-[15px] leading-relaxed text-[#1B2B36]">
@@ -1309,8 +1319,12 @@ export function StandaloneLibraryPortal() {
               {[
                 { label: "Knjiga u bazi", value: telemetry?.stats.totalBooks ?? stats.totalBooks },
                 {
-                  label: "Skeniranih stranica",
+                  label: "Skeniranih (izvorne)",
                   value: telemetry?.stats.totalScannedPages ?? stats.totalScannedPages,
+                },
+                {
+                  label: "OCR stranice",
+                  value: telemetry?.stats.totalOcrPages ?? stats.totalOcrPages ?? 0,
                 },
                 {
                   label: "Spojeni uživo",
@@ -1321,10 +1335,6 @@ export function StandaloneLibraryPortal() {
                   label: "Pretražuju sada",
                   value: telemetry?.stats.searchingCount ?? 0,
                   highlight: true,
-                },
-                {
-                  label: "Pretraga danas",
-                  value: telemetry?.stats.searchesToday ?? 0,
                 },
                 {
                   label: "Ukupno pretraga",
@@ -1350,6 +1360,63 @@ export function StandaloneLibraryPortal() {
                 </div>
               ))}
             </div>
+
+            {/* Usklađivanje broja skeniranih i OCR stranica iz alata za skeniranje */}
+            <form
+              onSubmit={handleSaveScannerStats}
+              className="rounded-2xl border border-[#E8E4DE] bg-white p-4 flex flex-col lg:flex-row lg:items-end justify-between gap-3 shadow-2xs"
+            >
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-[#1B2B36]">
+                  Broj skeniranih stranica iz alata za obradu (katalog upisano:{" "}
+                  <span className="font-mono">
+                    {telemetry?.stats.booksWithPageCount ?? 0}/
+                    {(telemetry?.stats.booksWithPageCount ?? 0) +
+                      (telemetry?.stats.booksMissingPageCount ?? 0)}
+                  </span>{" "}
+                  knjiga, zbroj kataloga:{" "}
+                  <span className="font-mono">
+                    {Number(telemetry?.stats.catalogScannedPages ?? 0).toLocaleString("hr-HR")}
+                  </span>
+                  )
+                </p>
+                <p className="text-[11px] text-[#6B7280]">
+                  Ako sve knjige u katalogu nemaju pojedinačni metapodatak stranica, ovdje su trajno pohranjeni zbirni brojači iz alata za skeniranje.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-end gap-2 shrink-0">
+                <div className="space-y-1">
+                  <Label htmlFor="admin-source-pages" className="text-[10px] uppercase">
+                    Izvorne str.
+                  </Label>
+                  <Input
+                    id="admin-source-pages"
+                    value={sourcePagesDraft}
+                    onChange={(e) => setSourcePagesDraft(e.target.value)}
+                    className="h-8 w-28 font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="admin-ocr-pages" className="text-[10px] uppercase">
+                    OCR str.
+                  </Label>
+                  <Input
+                    id="admin-ocr-pages"
+                    value={ocrPagesDraft}
+                    onChange={(e) => setOcrPagesDraft(e.target.value)}
+                    className="h-8 w-28 font-mono text-xs"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={savingScannerStats}
+                  className="h-8 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] hover:bg-[#1B2B36]/90 text-xs font-bold px-3.5"
+                >
+                  {savingScannerStats ? "Spremam…" : "Spremi brojač"}
+                </Button>
+              </div>
+            </form>
 
             {/* Članstva na čekanju odobrenja */}
             {telemetry && telemetry.pendingApplications.length > 0 && (

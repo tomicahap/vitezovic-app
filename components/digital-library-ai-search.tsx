@@ -107,7 +107,7 @@ interface StatusResponse {
 
 function renderTextWithHighlightedPages(text: string): React.ReactNode {
   if (!text) return null
-  const pattern = /(Fizička\s+knjiga:\s*str\.\s*[^|\n;)]+\|\s*PDF:\s*str\.\s*\d+|Knjiga:\s*str\.\s*[^|\n;).,]+|\bstr\.\s*\d+(?:\s*[-–]\s*\d+)?)/gi
+  const pattern = /(Fizička\s+knjiga:\s*str\.\s*[^|\n;)]+\|\s*PDF:\s*str\.\s*\d+|Stranica\s+u\s+knjizi:\s*str\.\s*[^|\n;).,]+|Knjiga:\s*str\.\s*[^|\n;).,]+|\bstr\.\s*\d+(?:\s*[-–]\s*\d+)?)/gi
   const parts = text.split(pattern)
   if (parts.length === 1) return text
 
@@ -115,6 +115,7 @@ function renderTextWithHighlightedPages(text: string): React.ReactNode {
     if (!part) return null
     const isPageCitation =
       /^Fizička\s+knjiga:/i.test(part) ||
+      /^Stranica\s+u\s+knjizi:/i.test(part) ||
       /^Knjiga:\s*str\./i.test(part) ||
       /^str\.\s*\d+/i.test(part)
     if (isPageCitation) {
@@ -134,20 +135,17 @@ function renderTextWithHighlightedPages(text: string): React.ReactNode {
 export function DigitalLibraryAiSearch({
   books,
   canEdit = false,
-  preselectedDocName,
   onOpenBook,
   onOpenCover,
   onBooksSynced,
 }: {
   books: Book[]
   canEdit?: boolean
-  preselectedDocName?: string | null
   onOpenBook: (book: Book) => void
   onOpenCover?: (info: { url: string; name: string; subtitle?: string }) => void
   onBooksSynced?: () => Promise<void> | void
 }) {
   const [query, setQuery] = useState("")
-  const [selectedDocName, setSelectedDocName] = useState<string>(preselectedDocName || "")
   const [searching, setSearching] = useState(false)
   const [searchElapsedMs, setSearchElapsedMs] = useState(0)
   const [syncingGoogle, setSyncingGoogle] = useState(false)
@@ -162,12 +160,6 @@ export function DigitalLibraryAiSearch({
   const [bookListPage, setBookListPage] = useState(1)
   const inputRef = useRef<HTMLInputElement>(null)
   const instantAbortRef = useRef<AbortController | null>(null)
-
-  useEffect(() => {
-    if (preselectedDocName !== undefined && preselectedDocName !== null) {
-      setSelectedDocName(preselectedDocName)
-    }
-  }, [preselectedDocName])
 
   useEffect(() => {
     if (!searching) {
@@ -316,7 +308,6 @@ export function DigitalLibraryAiSearch({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query: trimmed,
-          google_doc_name: selectedDocName.trim() || null,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -400,53 +391,24 @@ export function DigitalLibraryAiSearch({
         </div>
 
         <form onSubmit={handleSearch} className="p-4 sm:p-6 space-y-4 bg-[#FBF9F6]">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-            <div className="lg:col-span-7 space-y-1.5">
-              <label
-                htmlFor="digital-ai-query"
-                className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
-              >
-                Upit za pretragu sadržaja
-              </label>
-              <div className="relative">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <input
-                  id="digital-ai-query"
-                  ref={inputRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder='npr. "Gdje se spominje prezime Happ u Antunovcu?"'
-                  className="w-full h-11 rounded-xl border-2 border-border bg-white pl-10 pr-4 text-sm text-[#1B2B36] placeholder:text-muted-foreground/70 focus:outline-none focus:border-[#CEA369]"
-                />
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 space-y-1.5">
-              <label
-                htmlFor="digital-ai-book-filter"
-                className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
-              >
-                Odabir knjige (opcionalno)
-              </label>
-              <select
-                id="digital-ai-book-filter"
-                value={selectedDocName}
-                onChange={(e) => setSelectedDocName(e.target.value)}
-                className="w-full h-11 rounded-xl border-2 border-border bg-white px-3 text-sm text-[#1B2B36] focus:outline-none focus:border-[#CEA369]"
-              >
-                <option value="">
-                  Sve knjige u Google File Search bazi ({googleBooks.length})
-                </option>
-                {googleBooks.map((b) => (
-                  <option key={b.id} value={b.google_file_search_doc_name || ""}>
-                    {b.naslov}
-                    {b.autor ? ` — ${b.autor}` : ""}
-                    {b.godina ? ` (${b.godina})` : ""}
-                    {b.digital_page_count ? ` [${b.digital_page_count} str.]` : ""}
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="digital-ai-query"
+              className="block text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
+            >
+              Upit za pretragu sadržaja (pretražuje sve knjige u bazi: {googleBooks.length})
+            </label>
+            <div className="relative">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <input
+                id="digital-ai-query"
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder='npr. "Gdje se spominje prezime Happ u Antunovcu?"'
+                className="w-full h-11 rounded-xl border-2 border-border bg-white pl-10 pr-4 text-sm text-[#1B2B36] placeholder:text-muted-foreground/70 focus:outline-none focus:border-[#CEA369]"
+              />
             </div>
           </div>
 
@@ -534,20 +496,8 @@ export function DigitalLibraryAiSearch({
                         onClick={() => handleOpenBookById(ib.id)}
                         className="text-[11px] font-semibold text-blue-700 hover:underline"
                       >
-                        Detalji
+                        Detalji u katalogu
                       </button>
-                      {ib.google_file_search_doc_name && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedDocName(ib.google_file_search_doc_name || "")
-                            inputRef.current?.focus()
-                          }}
-                          className="text-[11px] font-semibold text-[#1B2B36] hover:underline"
-                        >
-                          Ograniči AI na ovu knjigu
-                        </button>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -595,11 +545,15 @@ export function DigitalLibraryAiSearch({
                 <span className="font-serif text-base font-bold text-[#1B2B36]">
                   Odgovor iz digitalizirane građe
                 </span>
-                {result.filteredBook && (
-                  <Badge className="bg-sky-50 text-sky-900 border border-sky-200 text-[10px]">
-                    Knjiga: {result.filteredBook.naslov}
-                  </Badge>
-                )}
+                <Badge
+                  className={
+                    result.canSeePdfPages
+                      ? "bg-amber-50 text-amber-900 border border-amber-300 text-[10px]"
+                      : "bg-slate-100 text-slate-800 border border-slate-300 text-[10px]"
+                  }
+                >
+                  {result.canSeePdfPages ? "Stranice: knjiga + PDF" : "Stranica u knjizi"}
+                </Badge>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                 <span className="font-mono" title="Model koji je uspješno obradio upit">
@@ -878,18 +832,10 @@ export function DigitalLibraryAiSearch({
           <>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {pagedGoogleBooks.map((book) => {
-                const isSelectedForSearch =
-                  Boolean(selectedDocName) &&
-                  book.google_file_search_doc_name === selectedDocName
-
                 return (
                   <div
                     key={`digital-${book.id}`}
-                    className={`rounded-2xl border p-3.5 bg-white flex gap-3.5 shadow-2xs transition-all ${
-                      isSelectedForSearch
-                        ? "border-[#CEA369] ring-2 ring-[#CEA369]/40"
-                        : "border-border hover:border-[#CEA369]/80"
-                    }`}
+                    className="rounded-2xl border border-border hover:border-[#CEA369]/80 p-3.5 bg-white flex gap-3.5 shadow-2xs transition-all"
                   >
                     <div className="shrink-0">
                       {book.cover_url ? (
@@ -956,21 +902,6 @@ export function DigitalLibraryAiSearch({
                         >
                           Detalji
                         </Button>
-                        {book.google_file_search_doc_name && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            onClick={() => {
-                              setSelectedDocName(book.google_file_search_doc_name || "")
-                              inputRef.current?.focus()
-                              window.scrollTo({ top: 0, behavior: "smooth" })
-                            }}
-                            className="h-7 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] hover:bg-[#1B2B36]/90 text-[11px] px-2.5 gap-1"
-                          >
-                            <Search className="h-3 w-3 text-[#CEA369]" />
-                            Pretraži knjigu
-                          </Button>
-                        )}
                       </div>
                     </div>
                   </div>
