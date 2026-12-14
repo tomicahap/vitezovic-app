@@ -89,6 +89,12 @@ interface InstantCatalogBook {
   digital_page_count: number | null
   google_file_search_doc_name: string | null
   matchedIn: string[]
+  matchedPageCount?: number
+  pageMatches?: Array<{
+    printed_page_label?: string | null
+    pdf_page?: number
+    snippet?: string
+  }>
   summarySnippet: string | null
   surnames: string[]
   places: string[]
@@ -490,6 +496,36 @@ export function DigitalLibraryAiSearch({
                         </span>
                       ))}
                     </div>
+                    {Array.isArray(ib.pageMatches) && ib.pageMatches.length > 0 && (
+                      <div className="text-[11px] text-[#7C2D12] font-medium space-y-0.5">
+                        <p className="truncate">
+                          {ib.pageMatches.some((pm) => pm.printed_page_label)
+                            ? `Str. u knjizi: ${ib.pageMatches
+                                .map((pm) =>
+                                  pm.printed_page_label
+                                    ? pm.pdf_page
+                                      ? `${pm.printed_page_label} (PDF ${pm.pdf_page})`
+                                      : pm.printed_page_label
+                                    : pm.pdf_page
+                                      ? `PDF ${pm.pdf_page}`
+                                      : ""
+                                )
+                                .filter(Boolean)
+                                .join(", ")}`
+                            : ib.pageMatches.some((pm) => pm.pdf_page)
+                              ? `PDF str.: ${ib.pageMatches
+                                  .map((pm) => pm.pdf_page)
+                                  .filter(Boolean)
+                                  .join(", ")}`
+                              : `${ib.matchedPageCount || ib.pageMatches.length} podudarnih stranica`}
+                        </p>
+                        {ib.pageMatches[0]?.snippet && (
+                          <p className="text-[10px] text-muted-foreground line-clamp-2 italic">
+                            {ib.pageMatches[0].snippet}
+                          </p>
+                        )}
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">
                       <button
                         type="button"

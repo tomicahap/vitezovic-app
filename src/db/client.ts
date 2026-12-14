@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 44
+const DRIZZLE_SCHEMA_VERSION = 45
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -455,6 +455,40 @@ try {
       last_seen_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_dl_presence_last_seen ON digital_library_presence(last_seen_at DESC);
+    CREATE TABLE IF NOT EXISTS digital_book_pages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id INTEGER NOT NULL,
+      pdf_page INTEGER NOT NULL,
+      printed_page_label TEXT DEFAULT '',
+      content TEXT NOT NULL DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (book_id) REFERENCES library_books(id) ON DELETE CASCADE,
+      UNIQUE(book_id, pdf_page)
+    );
+    CREATE INDEX IF NOT EXISTS idx_digital_book_pages_book_id ON digital_book_pages(book_id);
+    CREATE INDEX IF NOT EXISTS idx_digital_book_pages_book_pdf ON digital_book_pages(book_id, pdf_page);
+    CREATE VIRTUAL TABLE IF NOT EXISTS digital_book_pages_fts USING fts5(
+      content,
+      printed_page_label,
+      content='digital_book_pages',
+      content_rowid='id',
+      tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ai AFTER INSERT ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
+      VALUES (new.id, new.content, new.printed_page_label);
+    END;
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ad AFTER DELETE ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
+      VALUES ('delete', old.id, old.content, old.printed_page_label);
+    END;
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_au AFTER UPDATE ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
+      VALUES ('delete', old.id, old.content, old.printed_page_label);
+      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
+      VALUES (new.id, new.content, new.printed_page_label);
+    END;
     CREATE INDEX IF NOT EXISTS idx_members_app_status ON members(membership_application_status);
   `);
     ensureColumn('board_announcements', 'attachments', "TEXT NOT NULL DEFAULT '[]'");

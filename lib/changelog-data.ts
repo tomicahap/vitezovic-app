@@ -14,10 +14,14 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
     version: "v14.12.2026",
     dateLabel: "14/12/2026",
-    title: "Samostalni članski portal Digitalne knjižnice (/knjiznica), pristupnica i nadzor u realnom vremenu (shema v43)",
+    title: "Samostalni članski portal Digitalne knjižnice (/knjiznica), pristupnica i FTS5 pretraga stranica (shema v45)",
     badge: "Najnovije izdanje",
     isLatest: true,
     changes: [
+      {
+        type: "novo",
+        text: "SQLite FTS5 indeks punog teksta svih stranica digitalnih knjiga (shema v45 — lib/database.ts, src/db/schema/library.ts, src/db/client.ts, app/api/knjiznica/sync-digital-book/route.ts, app/api/knjiznica/instant-search/route.ts, lib/backup.ts, app/api/admin/backup/route.ts): dodana je tablica digital_book_pages i virtualna FTS5 tablica digital_book_pages_fts (tokenize='unicode61 remove_diacritics 2') s automatskim okidačima. Endpoint POST /api/knjiznica/sync-digital-book sada uz metapodatke i .webp naslovnicu prima i niz pages ([{ pdf_page, printed_page_label, content }]) te ga idempotentno sprema u bazu, dok GET /api/knjiznica/instant-search trenutačno pretražuje sve stranice svih knjiga (< 50 ms) uz poštivanje razine vidljivosti stranica i punu podršku u backupu i Dry-Run simulaciji."
+      },
       {
         type: "ispravak",
         text: "Riješena greška HTTP 400 INVALID_ARGUMENT na Gemini File Searchu i uklonjeno ograničavanje pretrage na jednu knjigu (lib/digital-library-ai.ts, app/api/knjiznica/ai-search/route.ts, components/digital-library-ai-search.tsx, components/standalone-library-portal.tsx, components/library-content.tsx): pretraga sada uvijek obuhvaća cjelokupno spremište knjiga bez izbornika za pojedinačnu knjigu, a klijent Gemini API-ja automatski prelazi kroz kompatibilne profile (gemini-3.5-flash-lite → gemini-3.0-flash → gemini-2.5-flash-lite → gemini-2.5-flash, uz ThinkingLevel.MINIMAL / thinkingBudget: 0 / bez thinkingConfig / bez topK fallback) s pamćenjem ispravnog profila."

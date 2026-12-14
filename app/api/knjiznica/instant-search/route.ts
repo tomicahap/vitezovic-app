@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getAppDb } from '@/lib/database'
+import { DigitalBookPagesDB, getAppDb } from '@/lib/database'
 import { requireModuleAccess } from '@/lib/module-auth-server'
+import { isBoardMember } from '@/lib/utils'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -12,6 +13,34 @@ function authorizeLibraryOrAiLibrary(request: NextRequest) {
   const aiAuth = requireModuleAccess(request, 'ai_library')
   if (aiAuth.ok) return aiAuth
   return libAuth
+}
+
+function resolveCanSeePdfPages(actor: { id: string; email?: string; role: string }): boolean {
+  const role = String(actor.role || '').trim().toLowerCase()
+  if (role === 'admin' || role === 'moderator') return true
+
+  try {
+    const db = getAppDb()
+    const numId = Number(actor.id)
+    let memberRow: any = null
+    if (Number.isFinite(numId) && numId > 0 && numId !== 2579) {
+      memberRow = db
+        .prepare('SELECT id, functions, expelled, deceased FROM members WHERE id = ? LIMIT 1')
+        .get(numId)
+    }
+    if (!memberRow && actor.email) {
+      memberRow = db
+        .prepare(
+          'SELECT id, functions, expelled, deceased FROM members WHERE lower(trim(email)) = ? LIMIT 1'
+        )
+        .get(actor.email.trim().toLowerCase())
+    }
+    if (!memberRow) return false
+    if (memberRow.deceased === 1 || memberRow.expelled === 1) return false
+    return isBoardMember(memberRow)
+  } catch {
+    return false
+  }
 }
 
 const CROATIAN_STOP_WORDS = new Set([
@@ -160,6 +189,47 @@ export async function GET(request: NextRequest) {
     }
 
     const db = getAppDb()
+    const canSeePdfPages = resolveCanSeePdfPages(auth.actor)
+    const ftsResult = DigitalBookPagesDB.searchPages(q, { limit: 150 })
+
+    const pageHitsByBook = new Map<
+      number,
+      {
+        bestRank: number
+        hitCount: number
+        pages: Array<{
+          printed_page_label: string | null
+          pdf_page?: number
+          snippet?: string
+        }>
+      }
+    >()
+
+    for (const hit of ftsResult.hits) {
+      let bucket = pageHitsByBook.get(hit.bookId)
+      if (!bucket) {
+        bucket = { bestRank: hit.rank, hitCount: 0, pages: [] }
+        pageHitsByBook.set(hit.bookId, bucket)
+      }
+      bucket.hitCount += 1
+      if (hit.rank < bucket.bestRank) {
+        bucket.bestRank = hit.rank
+      }
+      if (bucket.pages.length < 5) {
+        bucket.pages.push(
+          canSeePdfPages
+            ? {
+                printed_page_label: hit.printedPageLabel || null,
+                pdf_page: hit.pdfPage,
+                snippet: hit.snippet || undefined,
+              }
+            : {
+                printed_page_label: hit.printedPageLabel || null,
+              }
+        )
+      }
+    }
+
     const rows = db
       .prepare(
         `SELECT
@@ -168,7 +238,8 @@ export async function GET(request: NextRequest) {
            cover_url, google_file_search_doc_name, local_book_id, digital_metadata
          FROM library_books
          WHERE COALESCE(is_digital, 0) = 1
-            OR TRIM(COALESCE(google_file_search_doc_name, '')) != ''`
+            OR TRIM(COALESCE(google_file_search_doc_name, '')) != ''
+            OR id IN (SELECT DISTINCT book_id FROM digital_book_pages)`
       )
       .all() as any[]
 
@@ -179,6 +250,8 @@ export async function GET(request: NextRequest) {
     }> = []
 
     for (const row of rows) {
+      const bookId = Number(row.id)
+      const ftsBucket = pageHitsByBook.get(bookId)
       const meta = parseDigitalMetadata(row.digital_metadata)
       const surnames = toStringArray(meta.surnames)
       const places = toStringArray(meta.places)
@@ -223,6 +296,11 @@ export async function GET(request: NextRequest) {
         }
       }
 
+      if (ftsBucket && ftsBucket.hitCount > 0) {
+        matchedLabels.add('Sadržaj stranica')
+        score += 18 + Math.min(ftsBucket.hitCount, 12) * 2
+      }
+
       if (score <= 0) continue
 
       const normalizedFullQuery = normalizeSearchText(q)
@@ -234,12 +312,14 @@ export async function GET(request: NextRequest) {
       }
 
       const rawPageCount = Number(row.digital_page_count || row.stranice || 0)
+      const ftsSnippet =
+        canSeePdfPages && ftsBucket?.pages?.[0]?.snippet ? ftsBucket.pages[0].snippet : null
 
       scored.push({
         score,
-        matchedTokenCount: matchedTokens.size,
+        matchedTokenCount: Math.max(matchedTokens.size, ftsBucket ? tokens.length : 0),
         item: {
-          id: Number(row.id),
+          id: bookId,
           broj: row.broj ?? null,
           naslov: String(row.naslov || ''),
           autor: row.autor || null,
@@ -250,11 +330,15 @@ export async function GET(request: NextRequest) {
           digital_page_count: Number.isFinite(rawPageCount) && rawPageCount > 0 ? rawPageCount : null,
           google_file_search_doc_name: row.google_file_search_doc_name || null,
           matchedIn: Array.from(matchedLabels),
-          summarySnippet: summary ? (summary.length > 180 ? `${summary.slice(0, 177)}…` : summary) : null,
+          matchedPageCount: ftsBucket?.hitCount || 0,
+          pageMatches: ftsBucket?.pages || [],
+          summarySnippet:
+            ftsSnippet ||
+            (summary ? (summary.length > 180 ? `${summary.slice(0, 177)}…` : summary) : null),
           surnames: surnames.slice(0, 8),
           places: places.slice(0, 8),
           keywords: keywords.slice(0, 8),
-          catalogUrl: `/library?bookId=${Number(row.id)}`,
+          catalogUrl: `/library?bookId=${bookId}`,
         },
       })
     }
@@ -275,6 +359,9 @@ export async function GET(request: NextRequest) {
         query: q,
         books: scored.slice(0, limit).map((s) => s.item),
         totalMatches: scored.length,
+        ftsMatchedPages: ftsResult.totalMatches,
+        canSeePdfPages,
+        searchEngine: 'sqlite-fts5+catalog',
         duration_ms: durationMs,
       },
       { headers: { 'Cache-Control': 'no-store' } }

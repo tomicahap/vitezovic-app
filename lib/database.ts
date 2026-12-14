@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 44
+const DB_SCHEMA_VERSION = 45
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -123,6 +123,8 @@ function ensurePerformanceIndexes(conn: Database.Database) {
     'CREATE INDEX IF NOT EXISTS idx_dl_search_history_created ON digital_library_search_history(created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_dl_search_history_user ON digital_library_search_history(user_id)',
     'CREATE INDEX IF NOT EXISTS idx_dl_presence_last_seen ON digital_library_presence(last_seen_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_digital_book_pages_book_id ON digital_book_pages(book_id)',
+    'CREATE INDEX IF NOT EXISTS idx_digital_book_pages_book_pdf ON digital_book_pages(book_id, pdf_page)',
   ]
   for (const sql of indexStatements) {
     try { conn.exec(sql) } catch {}
@@ -1485,6 +1487,38 @@ try {
       connected_at TEXT NOT NULL,
       last_seen_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS digital_book_pages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id INTEGER NOT NULL,
+      pdf_page INTEGER NOT NULL,
+      printed_page_label TEXT DEFAULT '',
+      content TEXT NOT NULL DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (book_id) REFERENCES library_books(id) ON DELETE CASCADE,
+      UNIQUE(book_id, pdf_page)
+    );
+    CREATE VIRTUAL TABLE IF NOT EXISTS digital_book_pages_fts USING fts5(
+      content,
+      printed_page_label,
+      content='digital_book_pages',
+      content_rowid='id',
+      tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ai AFTER INSERT ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
+      VALUES (new.id, new.content, new.printed_page_label);
+    END;
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ad AFTER DELETE ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
+      VALUES ('delete', old.id, old.content, old.printed_page_label);
+    END;
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_au AFTER UPDATE ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
+      VALUES ('delete', old.id, old.content, old.printed_page_label);
+      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
+      VALUES (new.id, new.content, new.printed_page_label);
+    END;
   `);
 } catch (e) {}
 
@@ -1919,6 +1953,38 @@ try {
       connected_at TEXT NOT NULL,
       last_seen_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS digital_book_pages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id INTEGER NOT NULL,
+      pdf_page INTEGER NOT NULL,
+      printed_page_label TEXT DEFAULT '',
+      content TEXT NOT NULL DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (book_id) REFERENCES library_books(id) ON DELETE CASCADE,
+      UNIQUE(book_id, pdf_page)
+    );
+    CREATE VIRTUAL TABLE IF NOT EXISTS digital_book_pages_fts USING fts5(
+      content,
+      printed_page_label,
+      content='digital_book_pages',
+      content_rowid='id',
+      tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ai AFTER INSERT ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
+      VALUES (new.id, new.content, new.printed_page_label);
+    END;
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ad AFTER DELETE ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
+      VALUES ('delete', old.id, old.content, old.printed_page_label);
+    END;
+    CREATE TRIGGER IF NOT EXISTS digital_book_pages_au AFTER UPDATE ON digital_book_pages BEGIN
+      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
+      VALUES ('delete', old.id, old.content, old.printed_page_label);
+      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
+      VALUES (new.id, new.content, new.printed_page_label);
+    END;
   `)
 } catch (e) {}
 try { db.pragma(`user_version = ${DB_SCHEMA_VERSION}`) } catch (e) {}
@@ -2983,6 +3049,38 @@ export class DatabaseService {
             connected_at TEXT NOT NULL,
             last_seen_at TEXT NOT NULL
           );
+          CREATE TABLE IF NOT EXISTS digital_book_pages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_id INTEGER NOT NULL,
+            pdf_page INTEGER NOT NULL,
+            printed_page_label TEXT DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (book_id) REFERENCES library_books(id) ON DELETE CASCADE,
+            UNIQUE(book_id, pdf_page)
+          );
+          CREATE VIRTUAL TABLE IF NOT EXISTS digital_book_pages_fts USING fts5(
+            content,
+            printed_page_label,
+            content='digital_book_pages',
+            content_rowid='id',
+            tokenize='unicode61 remove_diacritics 2'
+          );
+          CREATE TRIGGER IF NOT EXISTS digital_book_pages_ai AFTER INSERT ON digital_book_pages BEGIN
+            INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
+            VALUES (new.id, new.content, new.printed_page_label);
+          END;
+          CREATE TRIGGER IF NOT EXISTS digital_book_pages_ad AFTER DELETE ON digital_book_pages BEGIN
+            INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
+            VALUES ('delete', old.id, old.content, old.printed_page_label);
+          END;
+          CREATE TRIGGER IF NOT EXISTS digital_book_pages_au AFTER UPDATE ON digital_book_pages BEGIN
+            INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
+            VALUES ('delete', old.id, old.content, old.printed_page_label);
+            INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
+            VALUES (new.id, new.content, new.printed_page_label);
+          END;
         `)
       } catch {}
       try {
@@ -3449,7 +3547,10 @@ export const LibraryDB = {
     }
     const cols = Object.keys(clean); if (cols.length === 0) return; const sets = cols.map(c => `${c}=:${c}`); db.prepare(`UPDATE library_books SET ${sets.join(',')}, updated_at=CURRENT_TIMESTAMP WHERE id=:id`).run({ ...clean, id })
   },
-  deleteBook(id: number): void { db.prepare('DELETE FROM library_books WHERE id = ?').run(id) }
+  deleteBook(id: number): void {
+    try { db.prepare('DELETE FROM digital_book_pages WHERE book_id = ?').run(id) } catch {}
+    db.prepare('DELETE FROM library_books WHERE id = ?').run(id)
+  }
 }
 
 export const ContactsDB = { getAll(): any[] { return db.prepare('SELECT * FROM contacts ORDER BY name ASC').all() }, insert(c: any): number { const cols = Object.keys(c); const vals = cols.map(v => `:${v}`); return db.prepare(`INSERT INTO contacts (${cols.join(',')}) VALUES (${vals.join(',')})`).run(c).lastInsertRowid as number }, update(id: number, c: any): void { const cols = Object.keys(c); const sets = cols.map(v => `${v}=:${v}`); db.prepare(`UPDATE contacts SET ${sets.join(',')}, updated_at=CURRENT_TIMESTAMP WHERE id=:id`).run({ ...c, id }) }, delete(id: number): void { db.prepare('DELETE FROM contacts WHERE id = ?').run(id) } }
@@ -4150,6 +4251,190 @@ export const DigitalLibraryTelemetryDB = {
     } catch (e) {
       console.error('[DigitalLibraryTelemetryDB] listActivePresence error:', e)
       return []
+    }
+  },
+}
+
+const FTS_CROATIAN_STOP_WORDS = new Set([
+  'gdje', 'se', 'spominje', 'spominju', 'prezime', 'prezimena', 'ime', 'imena',
+  'u', 'o', 'za', 'je', 'su', 'koje', 'koji', 'koja', 'knjige', 'knjiga', 'knjizi',
+  'ima', 'li', 'tko', 'sto', 'šta', 'sta', 'na', 'iz', 'od', 'do', 'po', 'sa', 's',
+  'ili', 'da', 'ne', 'te', 'kao', 'sve', 'mi', 'recite', 'pronadi', 'pronađi',
+  'trazi', 'traži', 'podatak', 'podatke', 'mjesto', 'mjestu',
+])
+
+function buildFtsTokenExpr(rawToken: string): string | null {
+  const clean = rawToken.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
+  if (clean.length < 2) return null
+
+  const variants = new Set<string>([clean])
+  if (clean.includes('đ')) {
+    variants.add(clean.replace(/đ/g, 'd'))
+    variants.add(clean.replace(/đ/g, 'dj'))
+  }
+  if (clean.includes('dj')) {
+    variants.add(clean.replace(/dj/g, 'đ'))
+  }
+
+  const terms = Array.from(variants).map((v) => `"${v}"*`)
+  return terms.length > 1 ? `(${terms.join(' OR ')})` : terms[0]
+}
+
+function extractFtsTerms(rawQuery: string): string[] {
+  const matches = String(rawQuery || '').match(/[\p{L}\p{N}]+/gu) || []
+  const lowered = matches.map((t) => t.toLowerCase()).filter((t) => t.length >= 2)
+  const filtered = lowered.filter((t) => !FTS_CROATIAN_STOP_WORDS.has(t))
+  const chosen = filtered.length > 0 ? filtered : lowered
+  const unique = Array.from(new Set(chosen)).slice(0, 8)
+  return unique
+    .map((t) => buildFtsTokenExpr(t))
+    .filter((expr): expr is string => Boolean(expr))
+}
+
+export interface DigitalBookPageInput {
+  pdf_page: number
+  printed_page_label: string
+  content: string
+}
+
+export interface DigitalBookPageHit {
+  pageId: number
+  bookId: number
+  pdfPage: number
+  printedPageLabel: string
+  snippet: string
+  rank: number
+}
+
+export const DigitalBookPagesDB = {
+  replaceBookPages(
+    bookId: number,
+    pages: DigitalBookPageInput[]
+  ): { savedPages: number; nonEmptyPages: number } {
+    const deduped = new Map<number, DigitalBookPageInput>()
+    for (const p of pages) {
+      const pdfPage = Math.trunc(Number(p.pdf_page))
+      if (!Number.isFinite(pdfPage) || pdfPage < 1) continue
+      deduped.set(pdfPage, {
+        pdf_page: pdfPage,
+        printed_page_label: String(p.printed_page_label ?? '').trim(),
+        content: String(p.content ?? '').trim(),
+      })
+    }
+
+    const sorted = Array.from(deduped.values()).sort((a, b) => a.pdf_page - b.pdf_page)
+    let nonEmptyPages = 0
+
+    const tx = db.transaction((targetBookId: number, rows: DigitalBookPageInput[]) => {
+      db.prepare('DELETE FROM digital_book_pages WHERE book_id = ?').run(targetBookId)
+      const insertStmt = db.prepare(`
+        INSERT INTO digital_book_pages (book_id, pdf_page, printed_page_label, content, updated_at)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+      `)
+      for (const row of rows) {
+        if (row.content.length > 0) nonEmptyPages += 1
+        insertStmt.run(targetBookId, row.pdf_page, row.printed_page_label, row.content)
+      }
+    })
+
+    tx(bookId, sorted)
+    return { savedPages: sorted.length, nonEmptyPages }
+  },
+
+  countPagesForBook(bookId: number): number {
+    try {
+      const row = db
+        .prepare('SELECT COUNT(*) AS c FROM digital_book_pages WHERE book_id = ?')
+        .get(bookId) as { c?: number } | undefined
+      return Number(row?.c || 0)
+    } catch {
+      return 0
+    }
+  },
+
+  getTotalIndexedPages(): number {
+    try {
+      const row = db
+        .prepare('SELECT COUNT(*) AS c FROM digital_book_pages')
+        .get() as { c?: number } | undefined
+      return Number(row?.c || 0)
+    } catch {
+      return 0
+    }
+  },
+
+  searchPages(
+    rawQuery: string,
+    options?: { limit?: number; bookId?: number }
+  ): { hits: DigitalBookPageHit[]; totalMatches: number } {
+    const terms = extractFtsTerms(rawQuery)
+    if (terms.length === 0) {
+      return { hits: [], totalMatches: 0 }
+    }
+
+    const limit = Math.min(Math.max(Math.trunc(options?.limit ?? 120), 1), 300)
+    const bookId =
+      typeof options?.bookId === 'number' && Number.isFinite(options.bookId) && options.bookId > 0
+        ? Math.trunc(options.bookId)
+        : null
+
+    const runFts = (matchExpr: string): { hits: DigitalBookPageHit[]; totalMatches: number } => {
+      const whereBook = bookId !== null ? 'AND p.book_id = ?' : ''
+      const paramsList: any[] = bookId !== null ? [matchExpr, bookId, limit] : [matchExpr, limit]
+      const countParams: any[] = bookId !== null ? [matchExpr, bookId] : [matchExpr]
+
+      const rows = db
+        .prepare(
+          `SELECT
+             p.id AS pageId,
+             p.book_id AS bookId,
+             p.pdf_page AS pdfPage,
+             p.printed_page_label AS printedPageLabel,
+             snippet(digital_book_pages_fts, 0, '«', '»', '…', 20) AS snippet,
+             bm25(digital_book_pages_fts) AS rank
+           FROM digital_book_pages_fts
+           JOIN digital_book_pages p ON p.id = digital_book_pages_fts.rowid
+           WHERE digital_book_pages_fts MATCH ?
+             ${whereBook}
+           ORDER BY bm25(digital_book_pages_fts) ASC, p.pdf_page ASC
+           LIMIT ?`
+        )
+        .all(...paramsList) as any[]
+
+      const countRow = db
+        .prepare(
+          `SELECT COUNT(*) AS c
+           FROM digital_book_pages_fts
+           JOIN digital_book_pages p ON p.id = digital_book_pages_fts.rowid
+           WHERE digital_book_pages_fts MATCH ?
+             ${whereBook}`
+        )
+        .get(...countParams) as { c?: number } | undefined
+
+      return {
+        hits: rows.map((r) => ({
+          pageId: Number(r.pageId),
+          bookId: Number(r.bookId),
+          pdfPage: Number(r.pdfPage),
+          printedPageLabel: String(r.printedPageLabel || '').trim(),
+          snippet: String(r.snippet || '').trim(),
+          rank: Number(r.rank || 0),
+        })),
+        totalMatches: Number(countRow?.c || rows.length),
+      }
+    }
+
+    try {
+      const andExpr = terms.join(' AND ')
+      const primary = runFts(andExpr)
+      if (primary.hits.length > 0 || terms.length < 2) {
+        return primary
+      }
+      const orExpr = terms.join(' OR ')
+      return runFts(orExpr)
+    } catch (e) {
+      console.error('[DigitalBookPagesDB] searchPages error:', e)
+      return { hits: [], totalMatches: 0 }
     }
   },
 }

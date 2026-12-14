@@ -4,6 +4,8 @@ import fs from 'fs'
 import path from 'path'
 import {
   DatabaseService,
+  DigitalBookPagesDB,
+  type DigitalBookPageInput,
   DigitalLibraryTelemetryDB,
   LibraryDB,
   getAppDb,
@@ -65,6 +67,37 @@ function normalizePositiveInt(value: unknown): number | null {
   if (!Number.isFinite(num)) return null
   const intVal = Math.trunc(num)
   return intVal > 0 ? intVal : null
+}
+
+function normalizePagesPayload(raw: unknown): DigitalBookPageInput[] | null {
+  if (!Array.isArray(raw)) return null
+  const result: DigitalBookPageInput[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const pdfPage = normalizePositiveInt(
+      rec.pdf_page ?? rec.pdfPage ?? rec.page_number ?? rec.page
+    )
+    if (pdfPage === null) continue
+
+    const printedPageLabel = normalizeText(
+      rec.printed_page_label ?? rec.printedPageLabel ?? rec.printed_page ?? rec.page_label
+    )
+    const rawContent = rec.content ?? rec.text ?? ''
+    const content =
+      typeof rawContent === 'string'
+        ? rawContent.trim()
+        : typeof rawContent === 'number' && Number.isFinite(rawContent)
+          ? String(rawContent).trim()
+          : ''
+
+    result.push({
+      pdf_page: pdfPage,
+      printed_page_label: printedPageLabel,
+      content,
+    })
+  }
+  return result
 }
 
 function parseInventoryBroj(value: unknown): number | null {
@@ -224,6 +257,9 @@ export async function POST(request: NextRequest) {
     const keywords = normalizeStringArray(body.keywords)
     const surnames = normalizeStringArray(body.surnames)
     const places = normalizeStringArray(body.places)
+    const incomingPages = normalizePagesPayload(body.pages)
+    const pagesArrayCount =
+      incomingPages && incomingPages.length > 0 ? incomingPages.length : null
     const sourcePages = normalizePositiveInt(body.source_pages ?? body.sourcePages ?? body.izvorne_stranice ?? body.original_pages)
     const ocrPages = normalizePositiveInt(body.ocr_pages ?? body.ocrPages ?? body.ocr_stranice ?? body.ocr_page_count)
     const pdfPageCount = normalizePositiveInt(body.pdf_page_count ?? body.pdfPageCount)
@@ -231,7 +267,9 @@ export async function POST(request: NextRequest) {
     const scannedPages = normalizePositiveInt(body.scanned_pages)
     const totalPages = normalizePositiveInt(body.total_pages ?? body.totalPages)
     const rawPageCount = normalizePositiveInt(body.page_count ?? body.pageCount)
-    const pagesVal = normalizePositiveInt(body.pages ?? body.pages_count)
+    const pagesVal = Array.isArray(body.pages)
+      ? normalizePositiveInt(body.pages_count)
+      : normalizePositiveInt(body.pages ?? body.pages_count)
     const numPages = normalizePositiveInt(body.num_pages)
     const brojStranica = normalizePositiveInt(body.broj_stranica)
     const allPageCandidates = [
@@ -245,6 +283,7 @@ export async function POST(request: NextRequest) {
       numPages,
       brojStranica,
       ocrPages,
+      pagesArrayCount,
     ].filter((n): n is number => n !== null && n > 0)
     const pageCount = allPageCandidates.length > 0 ? Math.max(...allPageCandidates) : null
 
@@ -285,11 +324,19 @@ export async function POST(request: NextRequest) {
     }
 
     // 2. Spremanje naslovnice ako je poslana
-    const savedCoverUrl = saveCoverImage(
-      body.cover_webp_base64,
-      body.cover_filename,
-      localBookId || title || signature || 'digitalna-knjiga'
-    )
+    let savedCoverUrl: string | null = null
+    try {
+      savedCoverUrl = saveCoverImage(
+        body.cover_webp_base64,
+        body.cover_filename,
+        localBookId || title || signature || 'digitalna-knjiga'
+      )
+    } catch (coverErr: any) {
+      return NextResponse.json(
+        { error: coverErr?.message || 'Neispravna slika naslovnice.' },
+        { status: 400 }
+      )
+    }
 
     const existingParsed = existingRow ? LibraryDB.getBook(Number(existingRow.id)) : null
     const prevDigitalMeta =
@@ -362,6 +409,25 @@ export async function POST(request: NextRequest) {
       }
 
       LibraryDB.updateBook(Number(existingParsed.id), updates)
+
+      let pagesIndexed = 0
+      if (incomingPages !== null && (incomingPages.length > 0 || body.clear_pages === true)) {
+        const pageRes = DigitalBookPagesDB.replaceBookPages(
+          Number(existingParsed.id),
+          incomingPages
+        )
+        pagesIndexed = pageRes.savedPages
+      }
+      const totalIndexedPages = DigitalBookPagesDB.countPagesForBook(Number(existingParsed.id))
+      if (pagesIndexed > 0 || (incomingPages !== null && body.clear_pages === true)) {
+        LibraryDB.updateBook(Number(existingParsed.id), {
+          digital_metadata: {
+            ...mergedDigitalMetadata,
+            indexed_pages_count: totalIndexedPages,
+          },
+        })
+      }
+
       const updatedBook = LibraryDB.getBook(Number(existingParsed.id))
 
       try {
@@ -370,7 +436,7 @@ export async function POST(request: NextRequest) {
           userName: 'Digitalna knjižnica (Sync)',
           userRole: 'system',
           action: 'Sinkronizacija digitalne knjige',
-          details: `Ažurirana digitalna knjiga #${updatedBook.id} „${updatedBook.naslov}” (uparivanje: ${matchedBy || 'id'})`,
+          details: `Ažurirana digitalna knjiga #${updatedBook.id} „${updatedBook.naslov}” (uparivanje: ${matchedBy || 'id'}${pagesIndexed > 0 ? `, FTS5 stranica: ${pagesIndexed}` : ''})`,
         })
       } catch {}
 
@@ -380,6 +446,8 @@ export async function POST(request: NextRequest) {
         matched_by: matchedBy,
         library_book_id: updatedBook.id,
         cover_url: updatedBook.cover_url || null,
+        pages_indexed: pagesIndexed,
+        total_indexed_pages: totalIndexedPages,
       })
     }
 
@@ -414,6 +482,21 @@ export async function POST(request: NextRequest) {
       digital_metadata: mergedDigitalMetadata,
     })
 
+    let pagesIndexed = 0
+    if (incomingPages !== null && incomingPages.length > 0) {
+      const pageRes = DigitalBookPagesDB.replaceBookPages(newBookId, incomingPages)
+      pagesIndexed = pageRes.savedPages
+    }
+    const totalIndexedPages = DigitalBookPagesDB.countPagesForBook(newBookId)
+    if (pagesIndexed > 0) {
+      LibraryDB.updateBook(newBookId, {
+        digital_metadata: {
+          ...mergedDigitalMetadata,
+          indexed_pages_count: totalIndexedPages,
+        },
+      })
+    }
+
     const createdBook = LibraryDB.getBook(newBookId)
 
     try {
@@ -422,7 +505,7 @@ export async function POST(request: NextRequest) {
         userName: 'Digitalna knjižnica (Sync)',
         userRole: 'system',
         action: 'Sinkronizacija digitalne knjige',
-        details: `Dodana nova digitalna knjiga #${createdBook.id} „${createdBook.naslov}” (local_book_id: ${localBookId || '—'})`,
+        details: `Dodana nova digitalna knjiga #${createdBook.id} „${createdBook.naslov}” (local_book_id: ${localBookId || '—'}${pagesIndexed > 0 ? `, FTS5 stranica: ${pagesIndexed}` : ''})`,
       })
     } catch {}
 
@@ -432,6 +515,8 @@ export async function POST(request: NextRequest) {
       matched_by: null,
       library_book_id: createdBook.id,
       cover_url: createdBook.cover_url || null,
+      pages_indexed: pagesIndexed,
+      total_indexed_pages: totalIndexedPages,
     })
   } catch (error: any) {
     console.error('[Sync Digital Book] Error:', error)

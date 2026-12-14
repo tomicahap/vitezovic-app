@@ -523,6 +523,8 @@ export async function simulateBackupRestore(
       { name: "book_index_search_usage", label: "Evidencija pretraga i tokena AI Knjižnice" },
       { name: "digital_library_search_history", label: "Povijest pretraga Digitalne knjižnice" },
       { name: "digital_library_presence", label: "Aktivne sesije Digitalne knjižnice" },
+      { name: "digital_book_pages", label: "Indeksirane stranice digitalnih knjiga (OCR)" },
+      { name: "digital_book_pages_fts", label: "FTS5 indeks punog teksta digitalnih knjiga" },
       { name: "settings", label: "Postavke sustava (uklj. Ime Administratora)" }
     ]
 
@@ -687,6 +689,7 @@ export async function simulateBackupRestore(
         "daily_user_query_limit",
         "daily_token_warning_threshold",
       ],
+      digital_book_pages: ["book_id", "pdf_page", "printed_page_label", "content"],
     }
     const missingColumns: string[] = []
     for (const [tbl, cols] of Object.entries(criticalColumnsSpec)) {

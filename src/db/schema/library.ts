@@ -97,3 +97,13 @@ export const digitalLibraryPresence = sqliteTable('digital_library_presence', {
   connectedAt: text('connected_at').notNull(),
   lastSeenAt: text('last_seen_at').notNull(),
 });
+
+export const digitalBookPages = sqliteTable('digital_book_pages', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  bookId: integer('book_id').notNull().references(() => libraryBooks.id, { onDelete: 'cascade' }),
+  pdfPage: integer('pdf_page').notNull(),
+  printedPageLabel: text('printed_page_label').default(''),
+  content: text('content').notNull().default(''),
+  createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
+});

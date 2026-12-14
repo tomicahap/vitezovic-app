@@ -99,6 +99,7 @@ export async function GET(request: NextRequest) {
       book_index_search_usage: safeAll('book_index_search_usage'),
       digital_library_search_history: safeAll('digital_library_search_history'),
       digital_library_presence: safeAll('digital_library_presence'),
+      digital_book_pages: safeAll('digital_book_pages'),
       settings: DatabaseService.getSettings(),
       activity_logs: DatabaseService.getLogs(10000),
       donations: donationsData,
