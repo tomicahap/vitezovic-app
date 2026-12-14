@@ -5,6 +5,9 @@ services:
     # Promjena: Mapiramo port 3001 sa servera na port 3000 unutar kontejnera
     ports:
       - "3001:3000"
+    # Učitava GEMINI_API_KEY, GEMINI_FILE_SEARCH_STORE_NAME, GEMINI_SEARCH_MODEL i DIGITAL_LIBRARY_SYNC_SECRET iz .env na serveru
+    env_file:
+      - .env
     volumes:
       - /var/data/prv_data:/var/data/prv_data
     extra_hosts:

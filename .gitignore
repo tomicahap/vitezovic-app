@@ -9,7 +9,8 @@ next.user-config.*
 
 # Environment variables (Lozinke i ključevi)
 .env
-.env*.local
+.env.*
+!.env.example
 
 # Python / Virtual Environment (Ovo ti je važno jer imaš .venv na slici)
 .venv/
