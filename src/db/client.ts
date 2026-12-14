@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 41
+const DRIZZLE_SCHEMA_VERSION = 42
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -424,9 +424,15 @@ try {
     ensureColumn('board_announcements', 'attachments', "TEXT NOT NULL DEFAULT '[]'");
     ensureColumn('inquiry_feedback', 'payment_info_sent_at', 'TEXT');
     ensureColumn('inquiry_feedback', 'payment_info_sent_to', 'TEXT');
+    ensureColumn('library_books', 'is_digital', 'INTEGER DEFAULT 0');
     ensureColumn('library_books', 'is_digital_only', 'INTEGER DEFAULT 0');
     ensureColumn('library_books', 'in_ai_index', 'INTEGER DEFAULT 0');
     ensureColumn('library_books', 'ai_book_code', "TEXT DEFAULT ''");
+    ensureColumn('library_books', 'local_book_id', 'TEXT');
+    ensureColumn('library_books', 'google_file_search_doc_name', 'TEXT');
+    ensureColumn('library_books', 'digital_page_count', 'INTEGER');
+    ensureColumn('library_books', 'udk', 'TEXT');
+    ensureColumn('library_books', 'digital_metadata', 'TEXT');
     ensureColumn('book_index_settings', 'daily_user_query_limit', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('book_index_settings', 'daily_token_warning_threshold', 'INTEGER NOT NULL DEFAULT 0');
     const hasCoreTables = (sqlite.pragma('table_info(members)') as any[]).length > 0;

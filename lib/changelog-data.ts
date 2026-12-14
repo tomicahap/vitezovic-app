@@ -12,11 +12,35 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v14.12.2026",
+    dateLabel: "14/12/2026",
+    title: "Digitalna knjižnica — izravna integracija s Google Gemini File Search spremištem i automatska sinkronizacija knjiga (shema v42)",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Proširenje sheme knjižnice (v42 — lib/database.ts, src/db/schema/library.ts, src/db/client.ts, lib/backup.ts): u tablicu library_books dodana su polja is_digital, local_book_id, google_file_search_doc_name, digital_page_count, udk i digital_metadata uz migraciju, indekse, povrat starijih sigurnosnih kopija i Dry-Run provjeru."
+      },
+      {
+        type: "novo",
+        text: "Zaštićeni endpoint za automatski idempotentni upis i ažuriranje digitalnih knjiga (POST /api/knjiznica/sync-digital-book): provjerava zaglavlje X-Sync-Secret, dekodira cover_webp_base64 i sprema naslovnicu u UPLOAD_FOLDER (/api/uploads/...), povezuje knjige po local_book_id, google_file_search_doc_name, signaturi ili inventarnom broju te čuva postojeće fizičke podatke u katalogu uz dodavanje oznake Digitalno."
+      },
+      {
+        type: "novo",
+        text: "Izravna AI pretraga digitaliziranih knjiga putem Google Gemini File Searcha (@google/genai, lib/digital-library-ai.ts, POST /api/knjiznica/ai-search): pretražuje središnje File Search spremište (s opcionalnim filtriranjem po odabranoj knjizi), odgovara isključivo na temelju indeksiranog sadržaja uz točne reference stranica (Fizička knjiga: str. X | PDF: str. Y) te uparuje groundingChunks izvore s knjigama, naslovnicama i zapisima u našem katalogu."
+      },
+      {
+        type: "novo",
+        text: "Nova kartica „Digitalna knjižnica” i oznaka/filter „Digitalno” (components/digital-library-ai-search.tsx, components/library-content.tsx, lib/library-export.ts, lib/library-pdf.ts): dodana je AI tražilica sadržaja digitalnih knjiga s istaknutim brojevima stranica, prikazom korištenih knjiga i citiranih odlomaka, galerijom digitalnih knjiga te filterom i značkom „Digitalno” kroz katalog, detalje knjige i izvoze."
+      }
+    ]
+  },
+  {
     version: "v10.12.2026",
     dateLabel: "10/12/2026",
     title: "Slanje svih sistemskih i donacijskih e-mailova putem Google Workspace Gmail API-ja (DKIM)",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",

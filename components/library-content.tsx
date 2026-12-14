@@ -43,6 +43,7 @@ import { ExternalLibrariesContent } from "./external-libraries-content"
 import { LibraryContactLogsDialog } from "./library-contact-logs-dialog"
 import { BatchLibraryEnrichDialog } from "./library-batch-enrich-dialog"
 import { CoverLightbox } from "./library-cover-lightbox"
+import { DigitalLibraryAiSearch } from "./digital-library-ai-search"
 import { ExternalLibrary } from "@/types/external-library"
 import { UnsavedChangesGuard } from "@/components/unsaved-changes-guard"
 import {
@@ -72,7 +73,15 @@ const PAGE_SIZE = 18
 
 // ─── Book Detail Dialog ───────────────────────────────────────────────────────
 
-function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () => void }) {
+function BookDetailDialog({
+  book: initial,
+  onClose,
+  onSearchDigitalBook,
+}: {
+  book: Book
+  onClose: () => void
+  onSearchDigitalBook?: (docName: string) => void
+}) {
   const { updateBook, deleteBook } = useLibrary()
   const { members } = useMembers()
   const { user } = useAuth()
@@ -487,6 +496,11 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
           <div className="flex-1 min-w-0">
             <div className="mb-1 flex flex-wrap items-center gap-2">
               {book.broj && <span className="text-xs font-mono text-muted-foreground">#{book.broj}</span>}
+              {book.is_digital === 1 && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-900">
+                  <Cloud className="h-2.5 w-2.5" /> DIGITALNO
+                </span>
+              )}
               {book.is_digital_only === 1 && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800">
                   <Cloud className="h-2.5 w-2.5" /> SAMO DIGITALNO
@@ -1025,6 +1039,7 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                   { label: "Jezik", key: "jezik" },
                   { label: "Signatura", key: "signatura" },
                   { label: "Polica", key: "polica" },
+                  { label: "UDK", key: "udk" },
                 ].map(({ label, key, full }) => {
                   const isAiFilled = aiFieldsList.includes(key)
                   return (
@@ -1416,6 +1431,28 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                   </div>
                 </div>
 
+                <div className="col-span-1 p-4 rounded-lg border border-sky-200 bg-sky-50/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <Label className="text-[10px] font-bold uppercase tracking-wider text-sky-900">DIGITALNO</Label>
+                      <p className="text-[10px] text-sky-800/80">Digitalno izdanje / sinkronizirano</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = book.is_digital === 1 ? 0 : 1
+                        patch({
+                          is_digital: next,
+                          ...(next === 1 ? { is_digitized: 1 } : {}),
+                        })
+                      }}
+                      className={`h-5 w-10 rounded-full transition-colors relative ${book.is_digital === 1 ? "bg-sky-700" : "bg-muted"}`}
+                    >
+                      <div className={`absolute top-1 h-3 w-3 rounded-full bg-white transition-all ${book.is_digital === 1 ? "left-6" : "left-1"}`} />
+                    </button>
+                  </div>
+                </div>
+
                 <div className="col-span-1 p-4 rounded-lg border border-sky-200 bg-sky-50/40 space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
@@ -1471,6 +1508,61 @@ function BookDetailDialog({ book: initial, onClose }: { book: Book; onClose: () 
                       placeholder="npr. KNJ-001"
                       className="w-full rounded-lg border border-border bg-white px-3 py-1.5 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-emerald-600"
                     />
+                  </div>
+                )}
+
+                {(book.is_digital === 1 || book.local_book_id || book.google_file_search_doc_name || book.digital_metadata) && (
+                  <div className="col-span-2 rounded-xl border border-sky-200 bg-sky-50/40 p-3.5 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-sky-950 flex items-center gap-1.5">
+                        <Cloud className="h-3.5 w-3.5 text-sky-700" />
+                        Podaci digitalne knjižnice (Gemini File Search)
+                      </span>
+                      {book.google_file_search_doc_name && onSearchDigitalBook && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            const doc = book.google_file_search_doc_name!
+                            onClose()
+                            onSearchDigitalBook(doc)
+                          }}
+                          className="h-7 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] hover:bg-[#1B2B36]/90 text-[11px] px-3 gap-1"
+                        >
+                          <Sparkles className="h-3 w-3 text-[#CEA369]" />
+                          Pretraži sadržaj ove knjige
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-slate-700">
+                      {book.local_book_id && (
+                        <p><span className="font-semibold">Local Book ID:</span> <code className="font-mono">{book.local_book_id}</code></p>
+                      )}
+                      {(book.digital_page_count || book.stranice) && (
+                        <p><span className="font-semibold">Broj digitalnih stranica:</span> {book.digital_page_count || book.stranice}</p>
+                      )}
+                      {book.google_file_search_doc_name && (
+                        <p className="sm:col-span-2 truncate" title={book.google_file_search_doc_name}>
+                          <span className="font-semibold">Google File Search Doc:</span>{" "}
+                          <code className="font-mono text-[10px]">{book.google_file_search_doc_name}</code>
+                        </p>
+                      )}
+                      {book.digital_metadata?.keywords && book.digital_metadata.keywords.length > 0 && (
+                        <p className="sm:col-span-2">
+                          <span className="font-semibold">Ključne riječi:</span> {book.digital_metadata.keywords.join(", ")}
+                        </p>
+                      )}
+                      {book.digital_metadata?.surnames && book.digital_metadata.surnames.length > 0 && (
+                        <p className="sm:col-span-2">
+                          <span className="font-semibold">Prezimena:</span> {book.digital_metadata.surnames.join(", ")}
+                        </p>
+                      )}
+                      {book.digital_metadata?.places && book.digital_metadata.places.length > 0 && (
+                        <p className="sm:col-span-2">
+                          <span className="font-semibold">Mjesta:</span> {book.digital_metadata.places.join(", ")}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1843,9 +1935,11 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
     isbn: "",
     stranice: "",
     jezik: "",
+    udk: "",
     source_url: "",
     napomena: "",
     is_digitized: 0,
+    is_digital: 0,
     is_digital_only: 0,
     in_ai_index: 0,
   })
@@ -1957,22 +2051,40 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
             <div><label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Jezik</label>
               <input value={form.jezik} onChange={e => patch({ jezik: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" /></div>
           </div>
-          <div>
-            <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Web stranica izvora (URL — opcionalno)</label>
-            <input type="url" value={form.source_url} onChange={e => patch({ source_url: e.target.value })} placeholder="https://www.superknjizara.hr/..." className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">UDK (opcionalno)</label>
+              <input value={form.udk} onChange={e => patch({ udk: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
+            </div>
+            <div>
+              <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Web stranica izvora (URL — opcionalno)</label>
+              <input type="url" value={form.source_url} onChange={e => patch({ source_url: e.target.value })} placeholder="https://www.superknjizara.hr/..." className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
+            </div>
           </div>
           <div>
             <label className="mb-1 block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Napomena</label>
             <textarea rows={2} value={form.napomena} onChange={e => patch({ napomena: e.target.value })} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-accent" />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-border bg-[#FBF9F6] p-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-border bg-[#FBF9F6] p-3">
+            <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={form.is_digital === 1}
+                onChange={e => patch({
+                  is_digital: e.target.checked ? 1 : 0,
+                  ...(e.target.checked ? { is_digitized: 1 } : {}),
+                })}
+                className="h-4 w-4 accent-sky-700"
+              />
+              <span>Digitalno (Digitalna knjižnica)</span>
+            </label>
             <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={form.is_digital_only === 1}
                 onChange={e => patch({
                   is_digital_only: e.target.checked ? 1 : 0,
-                  ...(e.target.checked ? { is_digitized: 1 } : {}),
+                  ...(e.target.checked ? { is_digitized: 1, is_digital: 1 } : {}),
                 })}
                 className="h-4 w-4 accent-sky-600"
               />
@@ -2024,9 +2136,11 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
                     isbn: form.isbn.trim() || undefined,
                     stranice: form.stranice ? parseInt(form.stranice, 10) || undefined : undefined,
                     jezik: form.jezik.trim() || undefined,
+                    udk: form.udk.trim() || undefined,
                     source_url: form.source_url.trim() || undefined,
                     napomena: form.napomena.trim() || undefined,
                     is_digitized: form.is_digitized,
+                    is_digital: form.is_digital,
                     is_digital_only: form.is_digital_only,
                     in_ai_index: form.in_ai_index,
                   })
@@ -2109,7 +2223,8 @@ export function LibraryContent() {
   }, [user?.id])
   const canEdit = user?.role === "admin" || user?.accessRights?.library?.edit === true
 
-  const [activeTab, setActiveTab] = useState<"books" | "journals" | "external">("books")
+  const [activeTab, setActiveTab] = useState<"books" | "digital" | "journals" | "external">("books")
+  const [preselectedDigitalDoc, setPreselectedDigitalDoc] = useState<string | null>(null)
   const [selectedExternalLib, setSelectedExternalLib] = useState<ExternalLibrary | null>(null)
   const [search, setSearch] = useState("")
   const deferredSearch = useDeferredValue(search)
@@ -2119,7 +2234,7 @@ export function LibraryContent() {
   const [selectedJournal, setSelectedJournal] = useState<Journal | null>(null)
   const [showAddBook, setShowAddBook] = useState(false)
   const [showAddJournal, setShowAddJournal] = useState(false)
-  const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized' | 'digital_only' | 'in_ai' | 'missing'>('all')
+  const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized' | 'digital' | 'digital_only' | 'in_ai' | 'missing'>('all')
   const [booksViewMode, setBooksViewMode] = useState<"cards" | "table">("cards")
   const [selectedBookIds, setSelectedBookIds] = useState<number[]>([])
   const [showBatchEnrich, setShowBatchEnrich] = useState(false)
@@ -2130,6 +2245,12 @@ export function LibraryContent() {
   const [quickTitleValue, setQuickTitleValue] = useState("")
   const [savingQuickTitle, setSavingQuickTitle] = useState(false)
   const [exportingFormat, setExportingFormat] = useState<null | "xlsx" | "csv" | "pdf">(null)
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const tabParam = new URLSearchParams(window.location.search).get("tab")
+    if (tabParam === "digital") setActiveTab("digital")
+  }, [])
 
   useEffect(() => {
     if (handledUrlBookIdRef.current || books.length === 0 || typeof window === "undefined") return
@@ -2170,6 +2291,9 @@ export function LibraryContent() {
     const s = !q || b.naslov.toLowerCase().includes(q) ||
       (b.autor ?? "").toLowerCase().includes(q) ||
       (b.isbn ?? "").toLowerCase().includes(q) ||
+      (b.signatura ?? "").toLowerCase().includes(q) ||
+      (b.udk ?? "").toLowerCase().includes(q) ||
+      (b.local_book_id ?? "").toLowerCase().includes(q) ||
       (b.missing_location_note ?? "").toLowerCase().includes(q) ||
       (b.broj?.toString() ?? "").includes(q)
     const l = !loanedOnly || !!b.loan_member_name
@@ -2177,6 +2301,7 @@ export function LibraryContent() {
               rightsFilter === 'with' ? b.rights_consent === 1 : 
               rightsFilter === 'scanned' ? b.is_scanned === 1 :
               rightsFilter === 'digitized' ? b.is_digitized === 1 :
+              rightsFilter === 'digital' ? (b.is_digital === 1 || Boolean(b.google_file_search_doc_name?.trim())) :
               rightsFilter === 'digital_only' ? b.is_digital_only === 1 :
               rightsFilter === 'in_ai' ? b.in_ai_index === 1 :
               rightsFilter === 'missing' ? b.missing_from_collection === 1 :
@@ -2203,6 +2328,7 @@ export function LibraryContent() {
   const totalJournalPages = Math.ceil(filteredJournals.length / PAGE_SIZE)
 
   const loanedCount = books.filter(b => !!b.loan_member_name).length
+  const digitalCount = books.filter(b => b.is_digital === 1 || Boolean(b.google_file_search_doc_name?.trim())).length
   const missingCount = books.filter(b => b.missing_from_collection === 1).length
   const hasActiveBookFilter = filteredBooks.length !== books.length
 
@@ -2452,8 +2578,8 @@ export function LibraryContent() {
             )}
             {canEdit && (
               <Button className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
-                onClick={() => activeTab === "books" ? setShowAddBook(true) : setShowAddJournal(true)}>
-                <Plus className="h-4 w-4" /> {activeTab === "books" ? "Nova knjiga" : "Novi časopis"}
+                onClick={() => (activeTab === "journals" ? setShowAddJournal(true) : setShowAddBook(true))}>
+                <Plus className="h-4 w-4" /> {activeTab === "journals" ? "Novi časopis" : "Nova knjiga"}
               </Button>
             )}
           </div>
@@ -2467,9 +2593,10 @@ export function LibraryContent() {
             <h2 className="font-serif text-2xl font-bold md:text-4xl">Knjižnica društva</h2>
             <p className="mt-2 text-muted-foreground">Katalog knjiga i periodike u vlasništvu društva.</p>
           </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
             {[
               { value: books.length, label: "Knjiga" },
+              { value: digitalCount, label: "Digitalno" },
               { value: books.filter(b => b.is_scanned === 1).length, label: "Skenirano" },
               { value: books.filter(b => b.is_digitized === 1).length, label: "Digitalizirano" },
               { value: books.filter(b => b.is_digital_only === 1).length, label: "Samo digitalno" },
@@ -2481,6 +2608,8 @@ export function LibraryContent() {
                 <p className={`text-xl sm:text-2xl font-bold ${
                   s.label === "Nije u fondu" && s.value > 0
                     ? "text-red-600"
+                    : s.label === "Digitalno"
+                    ? "text-sky-800"
                     : s.label === "U AI bazi"
                     ? "text-emerald-700"
                     : s.label === "Samo digitalno"
@@ -2507,6 +2636,7 @@ export function LibraryContent() {
             ariaLabel="Sekcije knjižnice"
             tabs={[
               { id: "books", label: "Knjige", icon: BookOpen, count: books.length },
+              { id: "digital", label: "Digitalna knjižnica", shortLabel: "Digitalno", icon: Sparkles, count: digitalCount },
               { id: "journals", label: "Časopisi", icon: Newspaper, count: journals.length },
               { id: "external", label: "Knjižnice i ustanove", shortLabel: "Ustanove", icon: Landmark },
             ]}
@@ -2521,6 +2651,7 @@ export function LibraryContent() {
               <div className="flex flex-wrap rounded-lg border border-border bg-card p-1 gap-0.5">
                 {[
                   { id: 'all', label: 'Sva prava' },
+                  { id: 'digital', label: 'Digitalno', icon: Cloud },
                   { id: 'with', label: 'S pravima', icon: Check },
                   { id: 'scanned', label: 'Skenirano', icon: ScanLine },
                   { id: 'digitized', label: 'Digitalizirano', icon: HardDrive },
@@ -2730,6 +2861,15 @@ export function LibraryContent() {
                                   <span className="text-[11px] font-mono font-semibold text-muted-foreground">
                                     #{book.broj ?? "—"}
                                   </span>
+                                  {book.is_digital === 1 && (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 rounded-full border border-sky-300 bg-sky-100/80 px-1.5 py-0.2 text-[9px] font-bold text-sky-900"
+                                      title="Digitalno izdanje u Digitalnoj knjižnici"
+                                    >
+                                      <Cloud className="h-2.5 w-2.5" />
+                                      Digitalno
+                                    </span>
+                                  )}
                                   {book.is_digital_only === 1 && (
                                     <span
                                       className="inline-flex items-center gap-0.5 rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.2 text-[9px] font-bold text-sky-800"
@@ -2967,12 +3107,20 @@ export function LibraryContent() {
                                           <Edit3 className="h-3 w-3" />
                                         </button>
                                       )}
+                                      {book.is_digital === 1 && (
+                                        <span
+                                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-sky-300 bg-sky-100/80 px-1.5 py-0.2 text-[9px] font-bold text-sky-900"
+                                          title="Digitalno izdanje u Digitalnoj knjižnici"
+                                        >
+                                          Digitalno
+                                        </span>
+                                      )}
                                       {book.is_digital_only === 1 && (
                                         <span
                                           className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.2 text-[9px] font-bold text-sky-800"
                                           title="Samo digitalno izdanje"
                                         >
-                                          Digitalno
+                                          Samo digitalno
                                         </span>
                                       )}
                                       {book.in_ai_index === 1 && (
@@ -3094,6 +3242,16 @@ export function LibraryContent() {
               </>
             )}
           </>
+        )}
+
+        {/* ── DIGITAL LIBRARY & AI SEARCH ── */}
+        {activeTab === "digital" && (
+          <DigitalLibraryAiSearch
+            books={books}
+            preselectedDocName={preselectedDigitalDoc}
+            onOpenBook={(book) => setSelectedBook(book)}
+            onOpenCover={(info) => setCoverLightbox(info)}
+          />
         )}
 
         {/* ── JOURNALS ── */}
@@ -3322,7 +3480,16 @@ export function LibraryContent() {
           onCompleted={() => setSelectedBookIds([])}
         />
       )}
-      {liveBook && <BookDetailDialog book={liveBook} onClose={() => setSelectedBook(null)} />}
+      {liveBook && (
+        <BookDetailDialog
+          book={liveBook}
+          onClose={() => setSelectedBook(null)}
+          onSearchDigitalBook={(docName) => {
+            setPreselectedDigitalDoc(docName)
+            setActiveTab("digital")
+          }}
+        />
+      )}
       {liveJournal && <JournalDetailDialog journal={liveJournal} onClose={() => setSelectedJournal(null)} />}
       {showAddBook && <AddBookDialog onClose={() => setShowAddBook(false)} />}
       {showAddJournal && <AddJournalDialog onClose={() => setShowAddJournal(false)} />}

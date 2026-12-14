@@ -438,6 +438,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Časopisi i periodika: evidencija izdanja glasila „Rodoslovlje” i drugih stručnih časopisa.",
           "Oznake „Skenirano” i „Digitalizirano”: svaka publikacija može imati oznaku je li skenirana i/ili digitalizirana (OCR), uz mogućnost prilaganja digitalnih datoteka (PDF).",
           "Oznake „Samo digitalno” i „U AI bazi”: za knjige koje postoje isključivo u digitalnom obliku koristi se oznaka „Samo digitalno”, a za fizičke digitalizirane knjige i digitalna izdanja uvrštena u AI pretragu oznaka „Uvršteno u AI” (uz automatsko upisivanje digitalnih knjiga iz AI baze i gumb „Sinkroniziraj AI bazu”).",
+          "Digitalna knjižnica i oznaka „Digitalno” (Google Gemini File Search): na kartici „Digitalna knjižnica” unutar modula Knjižnica možete postavljati pitanja prirodnim jezikom (za sve digitalne knjige ili odabranu knjigu) uz izravne reference stranica (`Fizička knjiga: str. X | PDF: str. Y`), citirane odlomke, naslovnice i poveznice na katalog, dok filter „Digitalno” u katalogu odmah prikazuje sve sinkronizirane i digitalne knjige.",
           "Knjige izvan fonda („Nije u fondu”): ako određene knjige više nema u fondu Društva, u njezinim podacima možete je označiti te po želji upisati napomenu gdje se nalazi (ili ostaviti prazno ako nije poznato) uz poseban filter „Nije u fondu”.",
           "Vanjske knjižnice: popis povezanih kataloga drugih ustanova."
         ]
@@ -782,7 +783,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
       {
         title: "Praćenje verzije i Popis promjena (/changelog)",
         description:
-          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v10.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
+          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v14.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
       }
     ]
   },
@@ -927,7 +928,7 @@ export function ManualContent() {
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <Badge className="bg-blue-600 text-white hover:bg-blue-700 font-mono text-xs">
-                  Sustav „Rodoslovac” • v10.12.2026
+                  Sustav „Rodoslovac” • v14.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
                   Cjeloviti edukacijski priručnik (18 poglavlja + FAQ)
@@ -1324,14 +1325,14 @@ export function ManualContent() {
           </div>
           <Link href="/changelog" className="shrink-0 print:hidden">
             <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800 text-white">
-              Pregledaj Changelog (v10.12.2026)
+              Pregledaj Changelog (v14.12.2026)
             </Button>
           </Link>
         </CardContent>
       </Card>
 
       <footer className="pt-6 border-t border-border flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-muted-foreground">
-        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v10.12.2026</p>
+        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v14.12.2026</p>
         <div className="flex gap-5 font-medium text-blue-600">
           <span className="flex items-center gap-1">
             <Check className="h-3.5 w-3.5" /> Centralizirana baza /var/data/prv_data/db/

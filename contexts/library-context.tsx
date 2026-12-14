@@ -39,9 +39,23 @@ export interface Book {
   rights_attachment?: string
   is_scanned?: number
   is_digitized?: number
+  is_digital?: number
   is_digital_only?: number
   in_ai_index?: number
   ai_book_code?: string
+  local_book_id?: string | null
+  google_file_search_doc_name?: string | null
+  digital_page_count?: number | null
+  udk?: string | null
+  digital_metadata?: {
+    udk?: string
+    inventory_number?: string
+    summary?: string
+    keywords?: string[]
+    surnames?: string[]
+    places?: string[]
+    synced_at?: string
+  } | null
   missing_from_collection?: number
   missing_location_note?: string
   attachments?: { id: string; name: string; url: string; fileType: string; size?: number }[]

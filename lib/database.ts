@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 41
+const DB_SCHEMA_VERSION = 42
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -105,6 +105,9 @@ function ensurePerformanceIndexes(conn: Database.Database) {
     'CREATE INDEX IF NOT EXISTS idx_lectures_status_date_tbd ON lectures(status, date_tbd)',
     'CREATE INDEX IF NOT EXISTS idx_library_books_created_at ON library_books(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_library_books_ai_index ON library_books(in_ai_index, is_digital_only)',
+    'CREATE INDEX IF NOT EXISTS idx_library_books_is_digital ON library_books(is_digital)',
+    'CREATE INDEX IF NOT EXISTS idx_library_books_local_book_id ON library_books(local_book_id)',
+    'CREATE INDEX IF NOT EXISTS idx_library_books_gfs_doc ON library_books(google_file_search_doc_name)',
     'CREATE INDEX IF NOT EXISTS idx_projects_created_at ON projects(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_board_announcements_sent_at ON board_announcements(sent_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_archive_member_contacts_member_id ON archive_member_contacts(member_id)',
@@ -993,9 +996,15 @@ db.exec(`
       rights_attachment TEXT,
       is_scanned INTEGER DEFAULT 0,
       is_digitized INTEGER DEFAULT 0,
+      is_digital INTEGER DEFAULT 0,
       is_digital_only INTEGER DEFAULT 0,
       in_ai_index INTEGER DEFAULT 0,
       ai_book_code TEXT DEFAULT '',
+      local_book_id TEXT,
+      google_file_search_doc_name TEXT,
+      digital_page_count INTEGER,
+      udk TEXT,
+      digital_metadata TEXT,
       missing_from_collection INTEGER DEFAULT 0,
       missing_location_note TEXT,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -1720,9 +1729,16 @@ try { db.exec('ALTER TABLE lectures ADD COLUMN notification_sent_at TEXT') } cat
 try { db.exec('ALTER TABLE lectures ADD COLUMN notification_recipients TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN is_scanned INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN is_digitized INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN is_digital INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN is_digital_only INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN in_ai_index INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec("ALTER TABLE library_books ADD COLUMN ai_book_code TEXT DEFAULT ''") } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN local_book_id TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN google_file_search_doc_name TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN digital_page_count INTEGER') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN udk TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE library_books ADD COLUMN digital_metadata TEXT') } catch (e) {}
+try { db.exec('UPDATE library_books SET is_digital = 1 WHERE COALESCE(is_digital_only, 0) = 1 AND COALESCE(is_digital, 0) = 0') } catch (e) {}
 try { db.exec('ALTER TABLE book_index_settings ADD COLUMN daily_user_query_limit INTEGER NOT NULL DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE book_index_settings ADD COLUMN daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE library_books ADD COLUMN cover_url TEXT') } catch (e) {}
@@ -2577,9 +2593,15 @@ export class DatabaseService {
         'ALTER TABLE library_books ADD COLUMN attachments TEXT',
         'ALTER TABLE library_books ADD COLUMN is_scanned INTEGER DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN is_digitized INTEGER DEFAULT 0',
+        'ALTER TABLE library_books ADD COLUMN is_digital INTEGER DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN is_digital_only INTEGER DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN in_ai_index INTEGER DEFAULT 0',
         "ALTER TABLE library_books ADD COLUMN ai_book_code TEXT DEFAULT ''",
+        'ALTER TABLE library_books ADD COLUMN local_book_id TEXT',
+        'ALTER TABLE library_books ADD COLUMN google_file_search_doc_name TEXT',
+        'ALTER TABLE library_books ADD COLUMN digital_page_count INTEGER',
+        'ALTER TABLE library_books ADD COLUMN udk TEXT',
+        'ALTER TABLE library_books ADD COLUMN digital_metadata TEXT',
         'ALTER TABLE book_index_settings ADD COLUMN daily_user_query_limit INTEGER NOT NULL DEFAULT 0',
         'ALTER TABLE book_index_settings ADD COLUMN daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0',
         'ALTER TABLE library_books ADD COLUMN rights_contacted INTEGER DEFAULT 0',
@@ -3216,10 +3238,22 @@ function parseLib(it: any) {
       if (Array.isArray(parsed)) aiFields = parsed.map(String)
     } catch {}
   }
+  let digitalMetadata: Record<string, any> | null = null
+  if (it.digital_metadata && typeof it.digital_metadata === 'object') {
+    digitalMetadata = it.digital_metadata
+  } else if (typeof it.digital_metadata === 'string' && it.digital_metadata.trim()) {
+    try {
+      const parsedMeta = JSON.parse(it.digital_metadata)
+      if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta)) {
+        digitalMetadata = parsedMeta
+      }
+    } catch {}
+  }
   return {
     ...it,
     attachments: it.attachments ? JSON.parse(it.attachments) : [],
     ai_enriched_fields: aiFields,
+    digital_metadata: digitalMetadata,
   }
 }
 
@@ -3240,6 +3274,9 @@ export const LibraryDB = {
     if (Array.isArray(clean.ai_enriched_fields)) {
       clean.ai_enriched_fields = JSON.stringify(clean.ai_enriched_fields)
     }
+    if (clean.digital_metadata && typeof clean.digital_metadata === 'object') {
+      clean.digital_metadata = JSON.stringify(clean.digital_metadata)
+    }
     const cols = Object.keys(clean); const vals = cols.map(c => `:${c}`); return db.prepare(`INSERT INTO library_books (${cols.join(',')}) VALUES (${vals.join(',')})`).run(clean).lastInsertRowid as number
   },
   updateBook(id: number, d: any): void {
@@ -3253,7 +3290,10 @@ export const LibraryDB = {
     if (Array.isArray(clean.ai_enriched_fields)) {
       clean.ai_enriched_fields = JSON.stringify(clean.ai_enriched_fields)
     }
-    const cols = Object.keys(clean); if (cols.length === 0) return; const sets = cols.map(c => `${c}=:${c}`); db.prepare(`UPDATE library_books SET ${sets.join(',')} WHERE id=:id`).run({ ...clean, id })
+    if (clean.digital_metadata !== undefined && clean.digital_metadata !== null && typeof clean.digital_metadata === 'object') {
+      clean.digital_metadata = JSON.stringify(clean.digital_metadata)
+    }
+    const cols = Object.keys(clean); if (cols.length === 0) return; const sets = cols.map(c => `${c}=:${c}`); db.prepare(`UPDATE library_books SET ${sets.join(',')}, updated_at=CURRENT_TIMESTAMP WHERE id=:id`).run({ ...clean, id })
   },
   deleteBook(id: number): void { db.prepare('DELETE FROM library_books WHERE id = ?').run(id) }
 }

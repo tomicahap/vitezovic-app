@@ -23,6 +23,9 @@ export function buildLibraryFilterDescription(params: {
     case "digitized":
       parts.push("Digitalizirano")
       break
+    case "digital":
+      parts.push("Digitalno")
+      break
     case "digital_only":
       parts.push("Samo digitalne knjige")
       break
@@ -89,9 +92,12 @@ export function buildLibraryBooksExportRows(books: Book[]): Record<string, strin
       "Dozvola za posudbu": b.rights_consent === 1 ? "Da" : "Ne",
       "Skenirano": b.is_scanned === 1 ? "Da" : "Ne",
       "Digitalizirano": b.is_digitized === 1 ? "Da" : "Ne",
+      "Digitalno": b.is_digital === 1 ? "Da" : "Ne",
       "Samo digitalno": b.is_digital_only === 1 ? "Da" : "Ne",
       "Uvršteno u AI bazu": b.in_ai_index === 1 ? "Da" : "Ne",
       "AI šifra": b.ai_book_code || "",
+      "UDK": b.udk || "",
+      "Digitalne stranice": b.digital_page_count ?? "",
       "Broj priloga": attachmentsCount,
       "Web izvor (URL)": b.source_url || "",
       "Napomena": b.napomena || "",
@@ -137,6 +143,12 @@ export async function exportLibraryBooksToExcel(books: Book[], isFiltered: boole
     { wch: 14 }, // Dozvola
     { wch: 11 }, // Skenirano
     { wch: 13 }, // Digitalizirano
+    { wch: 11 }, // Digitalno
+    { wch: 14 }, // Samo digitalno
+    { wch: 16 }, // Uvršteno u AI bazu
+    { wch: 14 }, // AI šifra
+    { wch: 14 }, // UDK
+    { wch: 14 }, // Digitalne stranice
     { wch: 12 }, // Broj priloga
     { wch: 34 }, // Web izvor (URL)
     { wch: 36 }, // Napomena
