@@ -17,6 +17,10 @@ import {
   buildGroundedLeadFacts,
   validateAiDraft,
 } from './ai-guardrails'
+import {
+  executeWithGeminiModelFailover,
+  listGeminiModelsCached,
+} from '@/lib/gemini-model-manager'
 
 export interface GeminiCallOptions {
   signal?: AbortSignal
@@ -305,49 +309,15 @@ export async function listAvailableGeminiModels(
   if (!cleanKey) {
     throw new Error('Unesite Gemini API ključ kako biste dohvatili aktivne modele.')
   }
-  const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`
-  const res = await enqueueGeminiRequest(
-    () => fetch(url, { signal: AbortSignal.timeout(10000) }),
-    {
-      label: 'list_models',
-      signal: options?.signal,
-      onStatus: options?.onRateLimitStatus,
-    }
-  )
-  if (!res.ok) {
-    const txt = await res.text()
-    throw new Error(`Greška pri dohvatu modela (${res.status}): ${txt.slice(0, 180)}`)
-  }
-  const data = await res.json()
-  const models = (data.models || [])
-    .filter((m: any) => {
-      const methods = m.supportedGenerationMethods || []
-      const id = (m.name || '').replace(/^models\//, '')
-      return methods.includes('generateContent') && id.startsWith('gemini-') && !/tts|image|embedding|vision|audio|veo|learnlm/i.test(id)
-    })
-    .map((m: any) => ({
-      id: m.name.replace(/^models\//, ''),
-      displayName: m.displayName || m.name.replace(/^models\//, ''),
-      description: m.description || ''
-    }))
-
-  models.sort((a: any, b: any) => {
-    const score = (id: string) => {
-      let s = 0
-      if (id.includes('3.8')) s += 50
-      else if (id.includes('3.7')) s += 45
-      else if (id.includes('3.5')) s += 40
-      else if (id.includes('3.1')) s += 35
-      else if (id.includes('3.0') || id.includes('gemini-3')) s += 30
-      else if (id.includes('2.5')) s += 20
-      if (id.includes('flash') && !id.includes('lite')) s += 5
-      if (id.endsWith('-latest')) s -= 2
-      return s
-    }
-    return score(b.id) - score(a.id)
+  const models = await listGeminiModelsCached(cleanKey, {
+    forceRefresh: true,
+    signal: options?.signal,
   })
-
-  return models
+  return models.map((m) => ({
+    id: m.id,
+    displayName: m.displayName,
+    description: m.description || '',
+  }))
 }
 
 async function callGeminiGenerate(
@@ -383,6 +353,7 @@ async function callGeminiGenerate(
         label: `${operation}:${cleanModel}`,
         signal: options?.signal,
         onStatus: options?.onRateLimitStatus,
+        retryOn429: false,
       }
     )
   }
@@ -418,6 +389,54 @@ async function callGeminiGenerate(
   return res
 }
 
+async function callGeminiGenerateWithFailover(
+  apiKey: string,
+  preferredModel: string,
+  prompt: string,
+  options?: GeminiCallOptions,
+  temperature: number = 0.35,
+  operation: string = 'generate_email'
+): Promise<{ response: Response; model: string }> {
+  let lastBadResponse: Response | null = null
+  const outcome = await executeWithGeminiModelFailover<Response>({
+    apiKey,
+    preferredModel,
+    operation,
+    signal: options?.signal,
+    runAttempt: async (candidateModel) => {
+      const res = await callGeminiGenerate(
+        apiKey,
+        candidateModel,
+        prompt,
+        options,
+        temperature,
+        operation
+      )
+      if (res.ok) {
+        return { ok: true, data: res }
+      }
+      lastBadResponse = res
+      const errText = await res.clone().text().catch(() => '')
+      return {
+        ok: false,
+        statusCode: res.status,
+        reason: errText.slice(0, 180) || `HTTP ${res.status}`,
+      }
+    },
+  })
+
+  if (outcome.ok) {
+    return { response: outcome.data, model: outcome.model }
+  }
+  if (lastBadResponse) {
+    return {
+      response: lastBadResponse,
+      model: outcome.triedModels[outcome.triedModels.length - 1] || preferredModel,
+    }
+  }
+  throw new Error(outcome.reason)
+}
+
 export async function testGeminiApiKey(
   apiKey: string,
   modelId?: string,
@@ -427,12 +446,15 @@ export async function testGeminiApiKey(
   if (!cleanKey) {
     throw new Error('Unesite Gemini API ključ.')
   }
-  const cleanModel = (modelId || 'gemini-flash-latest').replace(/^models\//, '').trim()
-  const candidateModels = [cleanModel, 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-flash-lite-latest'].filter((m, i, arr) => arr.indexOf(m) === i)
+  const preferred = (modelId || 'auto').replace(/^models\//, '').trim()
 
-  let lastError = ''
-  for (const m of candidateModels) {
-    try {
+  const outcome = await executeWithGeminiModelFailover<string>({
+    apiKey: cleanKey,
+    preferredModel: preferred,
+    operation: 'test_gemini',
+    signal: options?.signal,
+    logFailoverToDb: false,
+    runAttempt: async (m) => {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(cleanKey)}`
       const res = await enqueueGeminiRequest(
         () =>
@@ -448,6 +470,7 @@ export async function testGeminiApiKey(
           label: `test_gemini:${m}`,
           signal: options?.signal,
           onStatus: options?.onRateLimitStatus,
+          retryOn429: false,
         }
       )
       if (res.ok) {
@@ -462,30 +485,35 @@ export async function testGeminiApiKey(
           statusCode: res.status,
           success: true,
         })
-        return { ok: true, used_model: m, message: `Gemini test uspješan! Korišten model: ${m}` }
-      } else {
-        const errText = await res.text()
-        recordApiUsage({
-          provider: 'gemini',
-          operation: 'test',
-          model: m,
-          credits: 0,
-          statusCode: res.status,
-          success: false,
-          errorMessage: errText.slice(0, 180),
-        })
-        lastError = `(${res.status}) ${errText.slice(0, 160)}`
-        if (res.status === 429) {
-          break
-        }
+        return { ok: true, data: m }
       }
-    } catch (e: any) {
-      if (e?.name === 'AbortError' || options?.signal?.aborted) throw e
-      lastError = e.message || 'Timeout / Greška veze'
+      const errText = await res.text().catch(() => '')
+      recordApiUsage({
+        provider: 'gemini',
+        operation: 'test',
+        model: m,
+        credits: 0,
+        statusCode: res.status,
+        success: false,
+        errorMessage: errText.slice(0, 180),
+      })
+      return {
+        ok: false,
+        statusCode: res.status,
+        reason: `(${res.status}) ${errText.slice(0, 160)}`,
+      }
+    },
+  })
+
+  if (outcome.ok) {
+    return {
+      ok: true,
+      used_model: outcome.model,
+      message: `Gemini test uspješan! Korišten model: ${outcome.model}`,
     }
   }
 
-  throw new Error(`Gemini test nije uspio: ${lastError}`)
+  throw new Error(`Gemini test nije uspio: ${outcome.reason}`)
 }
 
 function assembleFinalEmailBody(lead: Partial<Lead>, introText: string, settings: CampaignSettings): string {
@@ -520,7 +548,7 @@ export async function generatePersonalizedEmail(
   concise_activity?: string
 }> {
   const apiKey = (settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()
-  let model = (settings.gemini_model || 'gemini-flash-latest').trim()
+  let model = (settings.gemini_model || 'auto').trim()
   getGeminiRateLimiter().configureFromRpm(Number(settings.quota_gemini_rpm_limit || 10))
 
   if (!apiKey) {
@@ -567,27 +595,16 @@ Vrati isključivo valjani JSON objekt:
 }`
 
   const executePrompt = async (promptText: string, temp: number) => {
-    let response = await callGeminiGenerate(apiKey, model, promptText, options, temp, 'generate_email')
-    if ([503, 404].includes(response.status)) {
-      const fallbackList = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-1.5-flash']
-      for (const fbModel of fallbackList) {
-        if (fbModel === model) continue
-        try {
-          const fbRes = await callGeminiGenerate(apiKey, fbModel, promptText, options, temp, 'generate_email')
-          if (fbRes.ok) {
-            model = fbModel
-            response = fbRes
-            break
-          }
-          if (fbRes.status === 429) {
-            response = fbRes
-            break
-          }
-        } catch (err: any) {
-          if (err?.name === 'AbortError' || options?.signal?.aborted) throw err
-        }
-      }
-    }
+    const failoverCall = await callGeminiGenerateWithFailover(
+      apiKey,
+      model,
+      promptText,
+      options,
+      temp,
+      'generate_email'
+    )
+    model = failoverCall.model
+    const response = failoverCall.response
     if (!response.ok) {
       const errText = await response.text()
       throw new Error(`Gemini API greška (${response.status} na modelu ${model}): ${errText.slice(0, 200)}`)
@@ -692,7 +709,7 @@ export async function generatePersonalizedEmailsBatch(
 > {
   if (!leads || leads.length === 0) return []
   const apiKey = (settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()
-  let model = (settings.gemini_model || 'gemini-flash-latest').trim()
+  let model = (settings.gemini_model || 'auto').trim()
   getGeminiRateLimiter().configureFromRpm(Number(settings.quota_gemini_rpm_limit || 10))
 
   if (!apiKey) {
@@ -748,27 +765,16 @@ Vrati ISKLJUČIVO valjani JSON objekt oblika:
 
   let parsedMap = new Map<number, any>()
   try {
-    let response = await callGeminiGenerate(apiKey, model, prompt, options, 0.35, 'generate_email_batch')
-    if ([503, 404].includes(response.status)) {
-      const fallbackList = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-1.5-flash']
-      for (const fbModel of fallbackList) {
-        if (fbModel === model) continue
-        try {
-          const fbRes = await callGeminiGenerate(apiKey, fbModel, prompt, options, 0.35, 'generate_email_batch')
-          if (fbRes.ok) {
-            model = fbModel
-            response = fbRes
-            break
-          }
-          if (fbRes.status === 429) {
-            response = fbRes
-            break
-          }
-        } catch (err: any) {
-          if (err?.name === 'AbortError' || options?.signal?.aborted) throw err
-        }
-      }
-    }
+    const failoverCall = await callGeminiGenerateWithFailover(
+      apiKey,
+      model,
+      prompt,
+      options,
+      0.35,
+      'generate_email_batch'
+    )
+    model = failoverCall.model
+    const response = failoverCall.response
 
     if (response.ok) {
       const data = await response.json()
@@ -871,7 +877,7 @@ export async function generatePersonalizedFollowUpEmail(
   fromFallback?: boolean
 }> {
   const apiKey = (settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()
-  let model = (settings.gemini_model || 'gemini-flash-latest').trim()
+  let model = (settings.gemini_model || 'auto').trim()
   getGeminiRateLimiter().configureFromRpm(Number(settings.quota_gemini_rpm_limit || 10))
 
   const maxResends = Math.max(1, parseInt(String(settings.resend_max_count || '2'), 10) || 2)
@@ -958,27 +964,16 @@ Vrati ISKLJUČIVO valjani JSON:
 }`
 
   const runOnce = async (promptText: string) => {
-    let response = await callGeminiGenerate(apiKey, model, promptText, options, 0.38, 'generate_followup')
-    if ([503, 404].includes(response.status)) {
-      const fallbackList = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-1.5-flash']
-      for (const fbModel of fallbackList) {
-        if (fbModel === model) continue
-        try {
-          const fbRes = await callGeminiGenerate(apiKey, fbModel, promptText, options, 0.38, 'generate_followup')
-          if (fbRes.ok) {
-            model = fbModel
-            response = fbRes
-            break
-          }
-          if (fbRes.status === 429) {
-            response = fbRes
-            break
-          }
-        } catch (err: any) {
-          if (err?.name === 'AbortError' || options?.signal?.aborted) throw err
-        }
-      }
-    }
+    const failoverCall = await callGeminiGenerateWithFailover(
+      apiKey,
+      model,
+      promptText,
+      options,
+      0.38,
+      'generate_followup'
+    )
+    model = failoverCall.model
+    const response = failoverCall.response
     if (!response.ok) return null
     const data = await response.json().catch(() => null)
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
@@ -1075,7 +1070,7 @@ export async function generatePersonalizedFollowUpsBatch(
 > {
   if (!entries || entries.length === 0) return []
   const apiKey = (settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()
-  let model = (settings.gemini_model || 'gemini-flash-latest').trim()
+  let model = (settings.gemini_model || 'auto').trim()
   getGeminiRateLimiter().configureFromRpm(Number(settings.quota_gemini_rpm_limit || 10))
 
   const maxResends = Math.max(1, parseInt(String(settings.resend_max_count || '2'), 10) || 2)
@@ -1166,27 +1161,16 @@ Vrati ISKLJUČIVO valjani JSON objekt:
 
   const parsedMap = new Map<number, any>()
   try {
-    let response = await callGeminiGenerate(apiKey, model, prompt, options, 0.38, 'generate_followup_batch')
-    if ([503, 404].includes(response.status)) {
-      const fallbackList = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash', 'gemini-1.5-flash']
-      for (const fbModel of fallbackList) {
-        if (fbModel === model) continue
-        try {
-          const fbRes = await callGeminiGenerate(apiKey, fbModel, prompt, options, 0.38, 'generate_followup_batch')
-          if (fbRes.ok) {
-            model = fbModel
-            response = fbRes
-            break
-          }
-          if (fbRes.status === 429) {
-            response = fbRes
-            break
-          }
-        } catch (err: any) {
-          if (err?.name === 'AbortError' || options?.signal?.aborted) throw err
-        }
-      }
-    }
+    const failoverCall = await callGeminiGenerateWithFailover(
+      apiKey,
+      model,
+      prompt,
+      options,
+      0.38,
+      'generate_followup_batch'
+    )
+    model = failoverCall.model
+    const response = failoverCall.response
     if (response.ok) {
       const data = await response.json().catch(() => null)
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''

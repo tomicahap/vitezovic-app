@@ -118,6 +118,7 @@ export function BatchLibraryEnrichDialog({
 
   const [progressIndex, setProgressIndex] = useState(0)
   const [currentTitle, setCurrentTitle] = useState("")
+  const [activeModel, setActiveModel] = useState<string | null>(null)
   const [reviews, setReviews] = useState<BatchBookReview[]>([])
   const [saving, setSaving] = useState(false)
   const [quotaStopped, setQuotaStopped] = useState(false)
@@ -156,6 +157,7 @@ export function BatchLibraryEnrichDialog({
     setQuotaStopped(false)
     setReviews([])
     setProgressIndex(0)
+    setActiveModel(null)
     setPhase("running")
 
     const collected: BatchBookReview[] = []
@@ -180,6 +182,8 @@ export function BatchLibraryEnrichDialog({
           }),
         })
         const data = await res.json().catch(() => ({}))
+        const modelFromResp = String(data?.usedModel || data?.model || "").trim()
+        if (modelFromResp) setActiveModel(modelFromResp)
 
         if (res.status === 429) {
           setQuotaStopped(true)
@@ -627,6 +631,11 @@ export function BatchLibraryEnrichDialog({
                 <p className="text-sm text-muted-foreground max-w-md truncate">
                   „{currentTitle}”
                 </p>
+                {activeModel && (
+                  <p className="text-[11px] font-mono text-muted-foreground">
+                    Aktivni model: <span className="font-semibold text-[#1B2B36]">{activeModel}</span>
+                  </p>
+                )}
               </div>
               <div className="w-full max-w-md h-2.5 rounded-full bg-secondary overflow-hidden">
                 <div

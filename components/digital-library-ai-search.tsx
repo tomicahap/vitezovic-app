@@ -60,6 +60,8 @@ interface AiSearchResponse {
   query: string
   answer: string
   model: string
+  failoverOccurred?: boolean
+  failoverNote?: string | null
   storeName: string
   tookMs: number
   filteredDocName: string | null
@@ -401,8 +403,19 @@ export function DigitalLibraryAiSearch({
                   </Badge>
                 )}
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span className="font-mono">{result.model}</span>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="font-mono" title="Model koji je uspješno obradio upit">
+                  Aktivni model: <strong className="text-[#1B2B36]">{result.model}</strong>
+                </span>
+                {result.failoverOccurred && (
+                  <Badge
+                    variant="outline"
+                    className="border-amber-300 bg-amber-50 text-amber-900 text-[10px]"
+                    title={result.failoverNote || "Automatsko prebacivanje na slobodni model"}
+                  >
+                    Automatski prebačeno
+                  </Badge>
+                )}
                 <span>·</span>
                 <span>{(result.tookMs / 1000).toFixed(2)} s</span>
                 <Button

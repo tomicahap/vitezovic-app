@@ -6,6 +6,7 @@ import {
   enqueueGeminiRequest,
   type GeminiQueueStatusEvent,
 } from './gemini-rate-limiter'
+import { executeWithGeminiModelFailover } from '@/lib/gemini-model-manager'
 
 export { CROATIAN_NICHE_CATEGORIES, CROATIAN_CITIES }
 
@@ -140,6 +141,7 @@ async function callGeminiTermGenerator(
       label: `term_generator:${modelId}`,
       signal: options?.signal,
       onStatus: options?.onRateLimitStatus,
+      retryOn429: false,
     }
   )
 }
@@ -194,7 +196,7 @@ export async function generateUniqueSearchTerms(options: {
 
   const settings = getCampaignSettings()
   const apiKey = (settings.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()
-  const configuredModel = (settings.gemini_model || 'gemini-flash-latest').replace(/^models\//, '').trim()
+  const configuredModel = (settings.gemini_model || 'auto').replace(/^models\//, '').trim()
 
   let generated: GeneratedSearchTerm[] = []
   let usedGemini = false
@@ -236,15 +238,12 @@ Vrati ISKLJUČIVO valjani JSON objekt:
   ]
 }`
 
-      const candidateModels = [
-        configuredModel,
-        'gemini-flash-latest',
-        'gemini-2.5-flash',
-        'gemini-flash-lite-latest',
-      ].filter((m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx)
-
-      for (const m of candidateModels) {
-        try {
+      const failoverOutcome = await executeWithGeminiModelFailover<GeneratedSearchTerm[]>({
+        apiKey,
+        preferredModel: configuredModel,
+        operation: 'term_generator',
+        signal: options.signal,
+        runAttempt: async (m) => {
           let res = await callGeminiTermGenerator(apiKey, m, prompt, true, {
             signal: options.signal,
             onRateLimitStatus: options.onRateLimitStatus,
@@ -256,53 +255,7 @@ Vrati ISKLJUČIVO valjani JSON objekt:
             })
           }
 
-          if (res.ok) {
-            const data = await res.json()
-            recordApiUsage({
-              provider: 'gemini',
-              operation: 'term_generator',
-              model: m,
-              credits: 1,
-              inputTokens: Number(data?.usageMetadata?.promptTokenCount || 0),
-              outputTokens: Number(data?.usageMetadata?.candidatesTokenCount || 0),
-              statusCode: res.status,
-              success: true,
-            })
-            const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
-            if (text) {
-              const parsed = JSON.parse(text)
-              const rawTerms = Array.isArray(parsed?.terms)
-                ? parsed.terms
-                : Array.isArray(parsed)
-                ? parsed
-                : []
-
-              for (const item of rawTerms) {
-                const q = String(item.query || '').trim()
-                const c = String(filterCity || item.city || '').trim()
-                if (!q) continue
-
-                const comboNorm = cleanNorm(`${q} ${c}`)
-                if (!usedNormSet.has(comboNorm)) {
-                  generated.push({
-                    id: `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-                    query: q,
-                    city: c,
-                    category: item.category || 'AI predloženi sektor',
-                    reason: item.reason || 'Prepoznat afinitet prema očuvanju baštine i lokalnoj zajednici',
-                  })
-                  usedNormSet.add(comboNorm)
-                }
-
-                if (generated.length >= targetCount) break
-              }
-
-              if (generated.length > 0) {
-                usedGemini = true
-                break
-              }
-            }
-          } else {
+          if (!res.ok) {
             const errTxt = await res.text().catch(() => '')
             recordApiUsage({
               provider: 'gemini',
@@ -313,14 +266,63 @@ Vrati ISKLJUČIVO valjani JSON objekt:
               success: false,
               errorMessage: errTxt.slice(0, 180),
             })
-            if (res.status === 429) {
-              break
+            return {
+              ok: false,
+              statusCode: res.status,
+              reason: errTxt.slice(0, 180) || `HTTP ${res.status}`,
             }
           }
-        } catch (err: any) {
-          if (err?.name === 'AbortError' || options.signal?.aborted) throw err
-          // Nastavi na sljedeći model ili katalog fallback
-        }
+
+          const data = await res.json()
+          recordApiUsage({
+            provider: 'gemini',
+            operation: 'term_generator',
+            model: m,
+            credits: 1,
+            inputTokens: Number(data?.usageMetadata?.promptTokenCount || 0),
+            outputTokens: Number(data?.usageMetadata?.candidatesTokenCount || 0),
+            statusCode: res.status,
+            success: true,
+          })
+
+          const parsedItems: GeneratedSearchTerm[] = []
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
+          if (text) {
+            const parsed = JSON.parse(text)
+            const rawTerms = Array.isArray(parsed?.terms)
+              ? parsed.terms
+              : Array.isArray(parsed)
+              ? parsed
+              : []
+
+            for (const item of rawTerms) {
+              const q = String(item.query || '').trim()
+              const c = String(filterCity || item.city || '').trim()
+              if (!q) continue
+
+              const comboNorm = cleanNorm(`${q} ${c}`)
+              if (!usedNormSet.has(comboNorm)) {
+                parsedItems.push({
+                  id: `ai_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                  query: q,
+                  city: c,
+                  category: item.category || 'AI predloženi sektor',
+                  reason: item.reason || 'Prepoznat afinitet prema očuvanju baštine i lokalnoj zajednici',
+                })
+                usedNormSet.add(comboNorm)
+              }
+
+              if (parsedItems.length >= targetCount) break
+            }
+          }
+
+          return { ok: true, data: parsedItems }
+        },
+      })
+
+      if (failoverOutcome.ok && failoverOutcome.data.length > 0) {
+        generated.push(...failoverOutcome.data)
+        usedGemini = true
       }
     } catch (e: any) {
       console.warn('[TermGenerator] Gemini generiranje nije uspjelo, prelazim na katalog:', e.message)

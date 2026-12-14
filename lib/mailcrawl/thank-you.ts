@@ -19,6 +19,7 @@ import {
   validateAiDraft,
 } from '@/lib/mailcrawl/ai-guardrails'
 import { enqueueGeminiRequest } from '@/lib/mailcrawl/gemini-rate-limiter'
+import { executeWithGeminiModelFailover } from '@/lib/gemini-model-manager'
 import { createSmtpTransporter } from '@/lib/mailcrawl/mailer'
 import { getCampaignSettings, isOptedOut } from '@/lib/mailcrawl/db'
 import { recordApiUsage } from '@/lib/mailcrawl/usage'
@@ -250,6 +251,7 @@ async function callGeminiThankYou(
         label: `thank_you:${cleanModel}`,
         signal: options?.signal,
         onStatus: options?.onRateLimitStatus,
+        retryOn429: false,
       }
     )
   }
@@ -296,7 +298,7 @@ export async function generateAiThankYouDraft(
     return buildPersonalizedThankYouDraft(ctx)
   }
 
-  let model = (settings.gemini_model || 'gemini-flash-latest').trim()
+  let model = (settings.gemini_model || 'auto').trim()
   const memberDonor = isMemberDonor(ctx)
   const individual = isIndividualDonor(ctx)
   const amountFormatted = formatDonationAmountEur(ctx.donatedAmount)
@@ -337,41 +339,39 @@ Obavezna pravila (uključujući zabranu halucinacija):
   "personalization_note": "Kratka napomena za administratora kako je poruka personalizirana"
 }`
 
-  let response = await callGeminiThankYou(apiKey, model, prompt, options)
-  // 429 se automatski rješava unutar centralnog rate limitera (15s -> 30s -> 60s);
-  // prelazak na zamjenski model radi se samo ako je model nedostupan (404 / 503).
-  if ([503, 404].includes(response.status)) {
-    const fallbackList = [
-      'gemini-flash-latest',
-      'gemini-flash-lite-latest',
-      'gemini-2.5-flash',
-      'gemini-1.5-flash',
-    ]
-    for (const fbModel of fallbackList) {
-      if (fbModel === model) continue
-      try {
-        const fbRes = await callGeminiThankYou(apiKey, fbModel, prompt, options)
-        if (fbRes.ok) {
-          model = fbModel
-          response = fbRes
-          break
-        }
-        if (fbRes.status === 429) {
-          response = fbRes
-          break
-        }
-      } catch (err: any) {
-        if (err?.name === 'AbortError' || options?.signal?.aborted) throw err
+  let lastResponse: Response | null = null
+  const failoverOutcome = await executeWithGeminiModelFailover<Response>({
+    apiKey,
+    preferredModel: model,
+    operation: 'thank_you',
+    signal: options?.signal,
+    runAttempt: async (candidateModel) => {
+      const res = await callGeminiThankYou(apiKey, candidateModel, prompt, options)
+      if (res.ok) {
+        return { ok: true, data: res }
       }
+      lastResponse = res
+      const errTxt = await res.clone().text().catch(() => '')
+      return {
+        ok: false,
+        statusCode: res.status,
+        reason: errTxt.slice(0, 180) || `HTTP ${res.status}`,
+      }
+    },
+  })
+
+  if (!failoverOutcome.ok) {
+    if (lastResponse) {
+      const errText = await (lastResponse as Response).text().catch(() => '')
+      throw new Error(
+        `Gemini API greška (${(lastResponse as Response).status} na modelu ${model}): ${errText.slice(0, 180)}`
+      )
     }
+    throw new Error(failoverOutcome.reason)
   }
 
-  if (!response.ok) {
-    const errText = await response.text()
-    throw new Error(
-      `Gemini API greška (${response.status} na modelu ${model}): ${errText.slice(0, 180)}`
-    )
-  }
+  model = failoverOutcome.model
+  const response = failoverOutcome.data
 
   const data = await response.json()
   const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''

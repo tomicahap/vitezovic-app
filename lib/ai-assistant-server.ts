@@ -3,6 +3,10 @@ import { getAppDb } from './database'
 import { getCampaignSettings } from './mailcrawl/db'
 import { enqueueGeminiRequest, getGeminiRateLimiter } from './mailcrawl/gemini-rate-limiter'
 import { getGeminiQuotaGuard, recordApiUsage, type GeminiQuotaGuardResult } from './mailcrawl/usage'
+import {
+  executeWithGeminiModelFailover,
+  normalizeGeminiModelId,
+} from './gemini-model-manager'
 
 function ensureAiCacheTable() {
   const db = getAppDb()
@@ -127,9 +131,9 @@ export async function callGeminiJson<T = any>(
   } catch {}
 
   const apiKey = String(settings?.gemini_api_key || process.env.GEMINI_API_KEY || '').trim()
-  const model = String(settings?.gemini_model || 'gemini-flash-latest')
-    .replace(/^models\//, '')
-    .trim()
+  const preferredModel = normalizeGeminiModelId(
+    settings?.gemini_model || process.env.GEMINI_MODEL || 'auto'
+  ) || 'auto'
 
   if (!apiKey) {
     return {
@@ -171,7 +175,7 @@ export async function callGeminiJson<T = any>(
     if (opts.withJsonMime && !opts.withGoogleSearch) {
       generationConfig.responseMimeType = 'application/json'
     }
-    if (opts.withZeroThinking && /^gemini-2\.5-flash/i.test(targetModel)) {
+    if (opts.withZeroThinking && /(?:2\.5|3\.|gemini-3)/i.test(targetModel)) {
       generationConfig.thinkingConfig = { thinkingBudget: 0 }
     }
 
@@ -195,98 +199,96 @@ export async function callGeminiJson<T = any>(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(requestBody),
         }),
-      { label: `${params.operation}:${targetModel}` }
+      { label: `${params.operation}:${targetModel}`, retryOn429: false }
     )
   }
 
-  let activeModel = model
+  let activeModel = preferredModel
 
   try {
-    let usedZeroThinking = /^gemini-2\.5-flash/i.test(activeModel)
-    let usedGoogleSearch = Boolean(params.useGoogleSearch)
-    let res = await sendRequest(activeModel, {
-      withZeroThinking: usedZeroThinking,
-      withJsonMime: !usedGoogleSearch,
-      withGoogleSearch: usedGoogleSearch,
-    })
+    const failoverResult = await executeWithGeminiModelFailover<any>({
+      apiKey,
+      preferredModel,
+      operation: params.operation,
+      runAttempt: async (candidateModel) => {
+        activeModel = candidateModel
+        let usedZeroThinking = /(?:2\.5|3\.|gemini-3)/i.test(candidateModel)
+        let usedGoogleSearch = Boolean(params.useGoogleSearch)
 
-    if ((res.status === 400 || res.status === 403 || res.status === 404) && usedGoogleSearch) {
-      usedGoogleSearch = false
-      res = await sendRequest(activeModel, {
-        withZeroThinking: usedZeroThinking,
-        withJsonMime: true,
-        withGoogleSearch: false,
-      })
-    }
-
-    if (res.status === 400 && usedZeroThinking) {
-      usedZeroThinking = false
-      res = await sendRequest(activeModel, {
-        withZeroThinking: false,
-        withJsonMime: true,
-        withGoogleSearch: false,
-      })
-    }
-
-    if (res.status === 400) {
-      res = await sendRequest(activeModel, {
-        withZeroThinking: false,
-        withJsonMime: false,
-        withGoogleSearch: false,
-      })
-    }
-
-    if (res.status === 404 || res.status === 503) {
-      const fallbackModels = ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash']
-      for (const fbModel of fallbackModels) {
-        if (fbModel.toLowerCase() === activeModel.toLowerCase()) continue
-        let fbRes = await sendRequest(fbModel, {
-          withZeroThinking: /^gemini-2\.5-flash/i.test(fbModel),
-          withJsonMime: true,
-          withGoogleSearch: false,
+        let res = await sendRequest(candidateModel, {
+          withZeroThinking: usedZeroThinking,
+          withJsonMime: !usedGoogleSearch,
+          withGoogleSearch: usedGoogleSearch,
         })
-        if (fbRes.status === 400) {
-          fbRes = await sendRequest(fbModel, {
+
+        if ((res.status === 400 || res.status === 403 || res.status === 404) && usedGoogleSearch) {
+          usedGoogleSearch = false
+          res = await sendRequest(candidateModel, {
+            withZeroThinking: usedZeroThinking,
+            withJsonMime: true,
+            withGoogleSearch: false,
+          })
+        }
+
+        if (res.status === 400 && usedZeroThinking) {
+          usedZeroThinking = false
+          res = await sendRequest(candidateModel, {
+            withZeroThinking: false,
+            withJsonMime: true,
+            withGoogleSearch: false,
+          })
+        }
+
+        if (res.status === 400) {
+          res = await sendRequest(candidateModel, {
             withZeroThinking: false,
             withJsonMime: false,
             withGoogleSearch: false,
           })
         }
-        if (fbRes.ok) {
-          activeModel = fbModel
-          res = fbRes
-          break
-        }
-      }
-    }
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '')
-      let detail = ''
-      try {
-        const errJson = JSON.parse(errText)
-        detail = String(errJson?.error?.message || '').trim()
-      } catch {
-        detail = errText.trim()
-      }
-      const shortDetail = detail ? `: ${detail.slice(0, 140)}` : ''
-      recordApiUsage({
-        provider: 'gemini',
-        operation: params.operation,
-        model: activeModel,
-        statusCode: res.status,
-        success: false,
-        errorMessage: `HTTP ${res.status}${shortDetail}`,
-      })
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '')
+          let detail = ''
+          try {
+            const errJson = JSON.parse(errText)
+            detail = String(errJson?.error?.message || '').trim()
+          } catch {
+            detail = errText.trim()
+          }
+          const shortDetail = detail ? `: ${detail.slice(0, 140)}` : ''
+          recordApiUsage({
+            provider: 'gemini',
+            operation: params.operation,
+            model: candidateModel,
+            statusCode: res.status,
+            success: false,
+            errorMessage: `HTTP ${res.status}${shortDetail}`,
+          })
+          return {
+            ok: false,
+            statusCode: res.status,
+            reason: `Gemini API greška (${res.status})${shortDetail}`,
+            retryable: res.status === 429 || res.status === 503 || res.status === 500 || res.status === 404,
+          }
+        }
+
+        const json = await res.json()
+        return { ok: true, data: json }
+      },
+    })
+
+    if (!failoverResult.ok) {
       return {
         ok: false,
-        quotaExhausted: res.status === 429,
-        reason: `Gemini API greška (${res.status})${shortDetail}`,
+        quotaExhausted: failoverResult.quotaExhausted,
+        reason: failoverResult.reason,
         quota: getGeminiQuotaGuard(priority),
       }
     }
 
-    const json = await res.json()
+    activeModel = failoverResult.model
+    const json = failoverResult.data
     const usageMeta = json?.usageMetadata || {}
     const inputTokens = Number(usageMeta.promptTokenCount || 0)
     const outputTokens = Number(usageMeta.candidatesTokenCount || 0)

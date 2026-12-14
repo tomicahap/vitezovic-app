@@ -1004,28 +1004,33 @@ export function DonationsSettingsPanel({
                     Dohvati aktivne modele
                   </button>
                 </div>
-                {geminiModels.length > 0 ? (
-                  <Select
-                    value={settings.gemini_model}
-                    onValueChange={(val) => setSettings({ ...settings, gemini_model: val })}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {geminiModels.map((m) => (
+                <Select
+                  value={settings.gemini_model || "auto"}
+                  onValueChange={(val) => setSettings({ ...settings, gemini_model: val })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">
+                      Automatski — najnoviji dostupni model (preporučeno)
+                    </SelectItem>
+                    {settings.gemini_model &&
+                      settings.gemini_model !== "auto" &&
+                      !geminiModels.some((m) => m.id === settings.gemini_model) && (
+                        <SelectItem value={settings.gemini_model}>
+                          {settings.gemini_model} (trenutačno spremljeno)
+                        </SelectItem>
+                      )}
+                    {geminiModels
+                      .filter((m) => m.id !== "auto")
+                      .map((m) => (
                         <SelectItem key={m.id} value={m.id}>
                           {m.displayName} ({m.id})
                         </SelectItem>
                       ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Input
-                    value={settings.gemini_model}
-                    onChange={(e) => setSettings({ ...settings, gemini_model: e.target.value })}
-                  />
-                )}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
           </div>

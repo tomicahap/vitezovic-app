@@ -304,7 +304,7 @@ export async function getApiQuotaSummary(options?: {
       inputTokensToday: Number(geminiTodayRow?.inTok || 0),
       outputTokensToday: Number(geminiTodayRow?.outTok || 0),
       rateLimitErrorsToday: Number(geminiRateLimitErrorsRow?.c || 0),
-      configuredModel: (settings.gemini_model || 'gemini-flash-latest').replace(/^models\//, ''),
+      configuredModel: (settings.gemini_model || 'auto').replace(/^models\//, ''),
       totalCalls: geminiInfo.totalCalls,
     },
   }

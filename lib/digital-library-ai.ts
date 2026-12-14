@@ -2,9 +2,15 @@ import 'server-only'
 import { GoogleGenAI, type GroundingChunk } from '@google/genai'
 import { getAppDb, LibraryDB } from './database'
 import { getCampaignSettings } from './mailcrawl/db'
+import {
+  executeWithGeminiModelFailover,
+  getLastActiveGeminiModel,
+  isAutoModelValue,
+  normalizeGeminiModelId,
+} from './gemini-model-manager'
 
 const DEFAULT_STORE_NAME = 'fileSearchStores/rodoslovac-digitalna-knjizn-yqdolna35n11'
-const DEFAULT_MODEL = 'gemini-2.5-flash'
+const DEFAULT_MODEL = 'auto'
 
 export const DIGITAL_LIBRARY_SYSTEM_INSTRUCTION = [
   'Ti si stručni istraživački pomoćnik za digitalizirane knjige i rodoslovnu građu Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”.',
@@ -50,6 +56,8 @@ export interface DigitalLibrarySearchResult {
   query: string
   answer: string
   model: string
+  failoverOccurred?: boolean
+  failoverNote?: string | null
   storeName: string
   tookMs: number
   filteredDocName: string | null
@@ -77,9 +85,9 @@ export function resolveDigitalLibraryConfig() {
     process.env.GEMINI_FILE_SEARCH_STORE_NAME || DEFAULT_STORE_NAME
   ).trim()
 
-  const model = (process.env.GEMINI_SEARCH_MODEL || DEFAULT_MODEL)
-    .replace(/^models\//, '')
-    .trim()
+  const model = normalizeGeminiModelId(
+    process.env.GEMINI_SEARCH_MODEL || process.env.GEMINI_MODEL || DEFAULT_MODEL
+  ) || DEFAULT_MODEL
 
   return {
     apiKey,
@@ -109,11 +117,16 @@ export function getDigitalLibraryStatusSummary() {
     syncedWithGoogleDocCount = Number(counts?.gfs_count || 0)
   } catch {}
 
+  const activeOrLastModel = isAutoModelValue(cfg.model)
+    ? getLastActiveGeminiModel() || 'auto'
+    : cfg.model
+
   return {
     configured: cfg.hasApiKey && cfg.hasStoreName,
     hasApiKey: cfg.hasApiKey,
     storeNameConfigured: cfg.hasStoreName,
-    model: cfg.model,
+    model: activeOrLastModel,
+    configuredModel: cfg.model,
     digitalBooksCount,
     syncedWithGoogleDocCount,
   }
@@ -359,23 +372,45 @@ export async function searchDigitalLibraryWithGemini(params: {
       ].join('\n')
     : query
 
-  const response = await ai.models.generateContent({
-    model: cfg.model,
-    contents: userPrompt,
-    config: {
-      systemInstruction: DIGITAL_LIBRARY_SYSTEM_INSTRUCTION,
-      temperature: 0.2,
-      tools: [
-        {
-          fileSearch: {
-            fileSearchStoreNames: [cfg.storeName],
-            ...(metadataFilter ? { metadataFilter } : {}),
-          },
+  const failoverOutcome = await executeWithGeminiModelFailover({
+    apiKey: cfg.apiKey,
+    preferredModel: cfg.model,
+    requireFileSearch: true,
+    operation: 'digital_library_search',
+    runAttempt: async (candidateModel) => {
+      const resp = await ai.models.generateContent({
+        model: candidateModel,
+        contents: userPrompt,
+        config: {
+          systemInstruction: DIGITAL_LIBRARY_SYSTEM_INSTRUCTION,
+          temperature: 0.2,
+          tools: [
+            {
+              fileSearch: {
+                fileSearchStoreNames: [cfg.storeName],
+                ...(metadataFilter ? { metadataFilter } : {}),
+              },
+            },
+          ],
         },
-      ],
+      })
+      return { ok: true, data: resp }
     },
   })
 
+  if (!failoverOutcome.ok) {
+    const err: any = new Error(failoverOutcome.reason)
+    err.statusCode = failoverOutcome.statusCode || 502
+    throw err
+  }
+
+  const response = failoverOutcome.data
+  const usedModel = failoverOutcome.model
+  const failoverNote = failoverOutcome.failoverOccurred
+    ? failoverOutcome.failoverEvents
+        .map((e) => `${e.fromModel} (HTTP ${e.statusCode}) → ${e.toModel || usedModel}`)
+        .join('; ')
+    : null
   const tookMs = Date.now() - startedAt
   const answer = String(response.text || '').trim()
   const candidate = response.candidates?.[0]
@@ -450,7 +485,9 @@ export async function searchDigitalLibraryWithGemini(params: {
     answer:
       answer ||
       'Podatak nije pronađen u digitaliziranoj građi za zadani upit.',
-    model: cfg.model,
+    model: usedModel,
+    failoverOccurred: failoverOutcome.failoverOccurred,
+    failoverNote,
     storeName: cfg.storeName,
     tookMs,
     filteredDocName: googleDocName,

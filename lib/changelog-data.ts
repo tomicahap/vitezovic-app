@@ -41,6 +41,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       {
         type: "poboljsanje",
         text: "Konfiguracija okruženja za produkcijski Docker (docker-compose.yml, .gitignore, .dockerignore, .env.example): servis web sada učitava varijable okruženja iz .env putem env_file: - .env, dok .gitignore i .dockerignore štite prave tajne od slanja na GitHub i ugradnje u sliku kontejnera."
+      },
+      {
+        type: "novo",
+        text: "Automatski odabir najnovijeg Gemini modela i automatski failover bez prekida obrade (lib/gemini-model-manager.ts, lib/digital-library-ai.ts, lib/ai-assistant-server.ts, lib/mailcrawl/ai.ts, lib/mailcrawl/term-generator.ts, lib/mailcrawl/thank-you.ts): sustav dinamički dohvaća i 45 min predmemorira aktivne Gemini modele (od najnovijeg prema starijima, uz provjeru kompatibilnosti s File Searchom), podržava zadanu opciju „auto” u .env.example i Postavkama donacija te kod grešaka 429/503/500/404 privremeno označava zauzeti model i odmah nastavlja sa sljedećim slobodnim modelom uz potpuno očuvanje brojača i traka napretka."
       }
     ]
   },

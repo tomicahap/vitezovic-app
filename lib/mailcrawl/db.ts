@@ -423,7 +423,7 @@ E-pošta: rodoslovlje@rodoslovlje.hr
 Web: www.rodoslovlje.hr
 https://www.facebook.com/groups/rodoslovlje`,
   gemini_api_key: '',
-  gemini_model: 'gemini-flash-latest',
+  gemini_model: 'auto',
   serper_api_key: '',
   tavily_api_key: '',
   firecrawl_api_key: '',

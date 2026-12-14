@@ -1341,6 +1341,7 @@ Vrati ISKLJUČIVO valjani JSON:
         proposals,
         coverProposal,
         coverCandidates: verifiedCovers,
+        usedModel: gemini.model || null,
         quota: gemini.quota,
       });
     }
