@@ -460,3 +460,217 @@ export async function searchDigitalLibraryWithGemini(params: {
     usage,
   }
 }
+
+export interface GoogleStoreSyncResult {
+  status: 'ok'
+  storeName: string
+  totalInGoogleStore: number
+  createdCount: number
+  linkedExistingCount: number
+  alreadySyncedCount: number
+}
+
+function cleanDisplayNameToTitle(raw?: string | null, fallbackId?: string): string {
+  const cleaned = String(raw || '')
+    .replace(/\.(pdf|txt|md|docx?|json)$/i, '')
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (cleaned) return cleaned
+  return fallbackId || 'Digitalna knjiga'
+}
+
+export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncResult> {
+  const cfg = resolveDigitalLibraryConfig()
+  if (!cfg.hasApiKey) {
+    const err: any = new Error(
+      'GEMINI_API_KEY nije konfiguriran na poslužitelju. Dodajte ga u .env datoteku.'
+    )
+    err.statusCode = 503
+    throw err
+  }
+  if (!cfg.hasStoreName) {
+    const err: any = new Error(
+      'GEMINI_FILE_SEARCH_STORE_NAME nije konfiguriran na poslužitelju.'
+    )
+    err.statusCode = 503
+    throw err
+  }
+
+  const ai = new GoogleGenAI({ apiKey: cfg.apiKey })
+  const pager = await ai.fileSearchStores.documents.list({
+    parent: cfg.storeName,
+    config: { pageSize: 20 },
+  })
+
+  const db = getAppDb()
+  let allBooks = LibraryDB.getAllBooks()
+
+  let totalInGoogleStore = 0
+  let createdCount = 0
+  let linkedExistingCount = 0
+  let alreadySyncedCount = 0
+
+  for await (const doc of pager) {
+    const docName = String(doc?.name || '').trim()
+    if (!docName) continue
+    totalInGoogleStore += 1
+
+    const meta: Record<string, string> = {}
+    const listMeta: Record<string, string[]> = {}
+    if (Array.isArray(doc.customMetadata)) {
+      for (const item of doc.customMetadata) {
+        const key = String(item?.key || '').trim().toLowerCase()
+        if (!key) continue
+        if (typeof item?.stringValue === 'string' && item.stringValue.trim()) {
+          meta[key] = item.stringValue.trim()
+        } else if (typeof item?.numericValue === 'number' && Number.isFinite(item.numericValue)) {
+          meta[key] = String(item.numericValue)
+        } else if (Array.isArray(item?.stringListValue?.values)) {
+          const vals = item.stringListValue.values
+            .map((v) => String(v || '').trim())
+            .filter(Boolean)
+          if (vals.length > 0) {
+            listMeta[key] = vals
+            meta[key] = vals.join(', ')
+          }
+        }
+      }
+    }
+
+    const localBookId = meta.local_book_id || meta.book_id || null
+    const resolvedTitle =
+      meta.title ||
+      cleanDisplayNameToTitle(doc.displayName, extractDocShortId(docName))
+    const authors = meta.authors || meta.author || ''
+    const publishYear = meta.publish_year || meta.year || ''
+    const publisher = meta.publisher || ''
+    const placeOfPublication = meta.place_of_publication || meta.place || ''
+    const signature = meta.signature || ''
+    const inventoryRaw = meta.inventory_number || ''
+    const inventoryBroj =
+      inventoryRaw && /^\d+$/.test(inventoryRaw) ? Number.parseInt(inventoryRaw, 10) : null
+    const udk = meta.udk || ''
+    const pageCountRaw = meta.page_count || meta.pages || ''
+    const pageCountNum = Number(pageCountRaw)
+    const pageCount =
+      Number.isFinite(pageCountNum) && pageCountNum > 0 ? Math.trunc(pageCountNum) : null
+
+    // 1. Traženje postojećeg zapisa
+    let existingBook: any = allBooks.find(
+      (b) => String(b.google_file_search_doc_name || '').trim() === docName
+    )
+    const hadSameGoogleDoc = Boolean(existingBook)
+
+    if (!existingBook && localBookId) {
+      existingBook = allBooks.find(
+        (b) => String(b.local_book_id || '').trim() === localBookId
+      )
+    }
+
+    if (!existingBook && signature) {
+      const sigLower = signature.trim().toLowerCase()
+      existingBook = allBooks.find(
+        (b) => String(b.signatura || '').trim().toLowerCase() === sigLower
+      )
+    }
+
+    if (!existingBook) {
+      const targetNorm = normalizeMatchString(resolvedTitle)
+      if (targetNorm.length >= 4) {
+        existingBook = allBooks.find(
+          (b) => normalizeMatchString(b.naslov) === targetNorm
+        )
+      }
+    }
+
+    const nowIso = new Date().toISOString()
+    const googleMetaPatch: Record<string, any> = {
+      ...(doc.displayName ? { google_display_name: doc.displayName } : {}),
+      ...(doc.state ? { google_state: String(doc.state) } : {}),
+      ...(doc.mimeType ? { google_mime_type: doc.mimeType } : {}),
+      ...(doc.sizeBytes ? { google_size_bytes: doc.sizeBytes } : {}),
+      ...(udk ? { udk } : {}),
+      ...(inventoryRaw ? { inventory_number: inventoryRaw } : {}),
+      ...(listMeta.keywords ? { keywords: listMeta.keywords } : {}),
+      ...(listMeta.surnames ? { surnames: listMeta.surnames } : {}),
+      ...(listMeta.places ? { places: listMeta.places } : {}),
+      synced_from_google_at: nowIso,
+    }
+
+    if (existingBook) {
+      const prevMeta =
+        existingBook.digital_metadata && typeof existingBook.digital_metadata === 'object'
+          ? existingBook.digital_metadata
+          : {}
+      const updates: Record<string, any> = {
+        is_digital: 1,
+        is_digitized: 1,
+        google_file_search_doc_name: docName,
+        digital_metadata: {
+          ...prevMeta,
+          ...googleMetaPatch,
+        },
+      }
+
+      if (localBookId && !existingBook.local_book_id) {
+        updates.local_book_id = localBookId
+      }
+      if (pageCount !== null && !existingBook.digital_page_count) {
+        updates.digital_page_count = pageCount
+      }
+      // Nikada ne briše niti gazi postojeće fizičke podatke — popunjava samo prazna polja
+      if (authors && !String(existingBook.autor || '').trim()) updates.autor = authors
+      if (publishYear && !String(existingBook.godina || '').trim()) updates.godina = publishYear
+      if (publisher && !String(existingBook.izdavac || '').trim()) updates.izdavac = publisher
+      if (placeOfPublication && !String(existingBook.mjesto || '').trim()) updates.mjesto = placeOfPublication
+      if (signature && !String(existingBook.signatura || '').trim()) updates.signatura = signature
+      if (udk && !String(existingBook.udk || '').trim()) updates.udk = udk
+      if (pageCount !== null && !existingBook.stranice) updates.stranice = pageCount
+
+      LibraryDB.updateBook(Number(existingBook.id), updates)
+
+      if (hadSameGoogleDoc) {
+        alreadySyncedCount += 1
+      } else {
+        linkedExistingCount += 1
+      }
+      const updated = LibraryDB.getBook(Number(existingBook.id))
+      allBooks = allBooks.map((b) => (b.id === updated.id ? updated : b))
+    } else {
+      const newId = LibraryDB.insertBook({
+        broj: inventoryBroj && inventoryBroj > 0 ? inventoryBroj : null,
+        naslov: resolvedTitle,
+        autor: authors || null,
+        izdavac: publisher || null,
+        mjesto: placeOfPublication || null,
+        godina: publishYear || null,
+        stranice: pageCount,
+        jezik: 'Hrvatski',
+        signatura: signature || null,
+        udk: udk || null,
+        is_digital: 1,
+        is_digitized: 1,
+        is_digital_only: 1,
+        local_book_id: localBookId,
+        google_file_search_doc_name: docName,
+        digital_page_count: pageCount,
+        digital_metadata: googleMetaPatch,
+      })
+      createdCount += 1
+      const inserted = db.prepare('SELECT * FROM library_books WHERE id = ?').get(newId)
+      if (inserted) {
+        allBooks.push(LibraryDB.getBook(newId))
+      }
+    }
+  }
+
+  return {
+    status: 'ok',
+    storeName: cfg.storeName,
+    totalInGoogleStore,
+    createdCount,
+    linkedExistingCount,
+    alreadySyncedCount,
+  }
+}

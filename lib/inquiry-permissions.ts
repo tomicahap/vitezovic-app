@@ -523,13 +523,7 @@ export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
   {
     key: 'library',
     label: 'Knjižnica',
-    description: 'Katalog knjiga, časopisa, status digitalizacije i autorska prava',
-    group: 'strucni_rad',
-  },
-  {
-    key: 'ai_library',
-    label: 'AI Knjižnica',
-    description: 'AI pretraga sadržaja indeksiranih knjiga i pregled popisa knjiga u AI bazi',
+    description: 'Katalog knjiga, Digitalna knjižnica (Google File Search), časopisi, status digitalizacije i autorska prava',
     group: 'strucni_rad',
   },
   {
@@ -650,7 +644,6 @@ export const ROLE_PERMISSION_PRESETS: RolePermissionPreset[] = [
       research_inquiries_uradu: { view: true, edit: true },
       research_inquiries_zavrseno: { view: true, edit: true },
       library: { view: true, edit: false },
-      ai_library: { view: true, edit: false },
       links: { view: true, edit: true },
       archive: { view: true, edit: false },
       drive: { view: true, edit: false },
@@ -664,7 +657,6 @@ export const ROLE_PERMISSION_PRESETS: RolePermissionPreset[] = [
     description: 'Uređivanje knjižnice, arhiva građe i korisnih linkova te pregled adresara i Drivea',
     modules: {
       library: { view: true, edit: true },
-      ai_library: { view: true, edit: false },
       archive: { view: true, edit: true },
       links: { view: true, edit: true },
       contacts: { view: true, edit: false },

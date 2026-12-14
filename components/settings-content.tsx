@@ -43,7 +43,6 @@ import {
 import { SettingsAccessTab } from "@/components/settings-access-tab"
 import { SettingsAdminInactivityCard } from "@/components/settings-admin-inactivity-card"
 import { SettingsStorageMonitorCard } from "@/components/settings-storage-monitor-card"
-import { BookIndexSettingsCard } from "@/components/book-index-settings-card"
 import { DesktopHeaderNav } from "@/components/desktop-header-nav"
 import { getUserAccessRights } from "@/lib/inquiry-permissions"
 
@@ -2972,8 +2971,6 @@ export function SettingsContent() {
           </div>
         </CardContent>
       </Card>
-
-      <BookIndexSettingsCard />
     </TabsContent>
 
     {user?.role === 'admin' && (

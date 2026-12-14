@@ -506,11 +506,6 @@ function BookDetailDialog({
                   <Cloud className="h-2.5 w-2.5" /> SAMO DIGITALNO
                 </span>
               )}
-              {book.in_ai_index === 1 && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                  <Sparkles className="h-2.5 w-2.5 text-emerald-700" /> U AI BAZI
-                </span>
-              )}
               {book.missing_from_collection === 1 && (
                 <span
                   className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-800"
@@ -1475,42 +1470,6 @@ function BookDetailDialog({
                   </div>
                 </div>
 
-                <div className="col-span-1 p-4 rounded-lg border border-emerald-200 bg-emerald-50/40 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">UVRŠTENO U AI</Label>
-                      <p className="text-[10px] text-emerald-800/80">U AI Knjižnici za pretragu</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = book.in_ai_index === 1 ? 0 : 1
-                        patch({
-                          in_ai_index: next,
-                          ...(next === 1 ? { is_digitized: 1 } : {}),
-                        })
-                      }}
-                      className={`h-5 w-10 rounded-full transition-colors relative ${book.in_ai_index === 1 ? "bg-emerald-600" : "bg-muted"}`}
-                    >
-                      <div className={`absolute top-1 h-3 w-3 rounded-full bg-white transition-all ${book.in_ai_index === 1 ? "left-6" : "left-1"}`} />
-                    </button>
-                  </div>
-                </div>
-
-                {(book.in_ai_index === 1 || book.is_digital_only === 1) && (
-                  <div className="col-span-2 space-y-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/30 p-3">
-                    <Label className="text-[10px] font-bold uppercase tracking-wider text-emerald-900">
-                      AI šifra knjige (opcionalno — za uparivanje s AI indeksom)
-                    </Label>
-                    <input
-                      value={book.ai_book_code || ""}
-                      onChange={e => patch({ ai_book_code: e.target.value })}
-                      placeholder="npr. KNJ-001"
-                      className="w-full rounded-lg border border-border bg-white px-3 py-1.5 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-emerald-600"
-                    />
-                  </div>
-                )}
-
                 {(book.is_digital === 1 || book.local_book_id || book.google_file_search_doc_name || book.digital_metadata) && (
                   <div className="col-span-2 rounded-xl border border-sky-200 bg-sky-50/40 p-3.5 space-y-2 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1941,7 +1900,6 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
     is_digitized: 0,
     is_digital: 0,
     is_digital_only: 0,
-    in_ai_index: 0,
   })
   const [submitting, setSubmitting] = useState(false)
   const [scanningImage, setScanningImage] = useState(false)
@@ -2099,18 +2057,6 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
               />
               <span>Digitalizirano (OCR)</span>
             </label>
-            <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={form.in_ai_index === 1}
-                onChange={e => patch({
-                  in_ai_index: e.target.checked ? 1 : 0,
-                  ...(e.target.checked ? { is_digitized: 1 } : {}),
-                })}
-                className="h-4 w-4 accent-emerald-600"
-              />
-              <span>Uvršteno u AI bazu</span>
-            </label>
           </div>
         </div>
         <ModalActionFooter
@@ -2142,7 +2088,6 @@ function AddBookDialog({ onClose }: { onClose: () => void }) {
                     is_digitized: form.is_digitized,
                     is_digital: form.is_digital,
                     is_digital_only: form.is_digital_only,
-                    in_ai_index: form.in_ai_index,
                   })
                   setSubmitting(false)
                   onClose()
@@ -2234,11 +2179,10 @@ export function LibraryContent() {
   const [selectedJournal, setSelectedJournal] = useState<Journal | null>(null)
   const [showAddBook, setShowAddBook] = useState(false)
   const [showAddJournal, setShowAddJournal] = useState(false)
-  const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized' | 'digital' | 'digital_only' | 'in_ai' | 'missing'>('all')
+  const [rightsFilter, setRightsFilter] = useState<'all' | 'with' | 'without' | 'scanned' | 'digitized' | 'digital' | 'digital_only' | 'missing'>('all')
   const [booksViewMode, setBooksViewMode] = useState<"cards" | "table">("cards")
   const [selectedBookIds, setSelectedBookIds] = useState<number[]>([])
   const [showBatchEnrich, setShowBatchEnrich] = useState(false)
-  const [syncingAiBooks, setSyncingAiBooks] = useState(false)
   const handledUrlBookIdRef = useRef(false)
   const [coverLightbox, setCoverLightbox] = useState<{ url: string; name: string; subtitle?: string } | null>(null)
   const [quickEditTitleBook, setQuickEditTitleBook] = useState<Book | null>(null)
@@ -2266,26 +2210,6 @@ export function LibraryContent() {
     }
   }, [books])
 
-  async function handleSyncAiBooks() {
-    setSyncingAiBooks(true)
-    try {
-      const res = await fetch("/api/book-index/books/sync", { method: "POST" })
-      const json = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        toast.error(json?.error || "Sinkronizacija AI baze nije uspjela.")
-        return
-      }
-      await refreshBooks()
-      toast.success(
-        `AI baza sinkronizirana: ${json.insertedCount || 0} novih digitalnih knjiga dodano u Knjižnicu, ${json.linkedCount || 0} postojećih označeno kao uvršteno u AI.`
-      )
-    } catch {
-      toast.error("Mrežna greška pri sinkronizaciji AI baze.")
-    } finally {
-      setSyncingAiBooks(false)
-    }
-  }
-
   const filteredBooks = useMemo(() => books.filter(b => {
     const q = deferredSearch.toLowerCase()
     const s = !q || b.naslov.toLowerCase().includes(q) ||
@@ -2303,7 +2227,6 @@ export function LibraryContent() {
               rightsFilter === 'digitized' ? b.is_digitized === 1 :
               rightsFilter === 'digital' ? (b.is_digital === 1 || Boolean(b.google_file_search_doc_name?.trim())) :
               rightsFilter === 'digital_only' ? b.is_digital_only === 1 :
-              rightsFilter === 'in_ai' ? b.in_ai_index === 1 :
               rightsFilter === 'missing' ? b.missing_from_collection === 1 :
               b.rights_consent !== 1
     return s && l && r
@@ -2329,6 +2252,7 @@ export function LibraryContent() {
 
   const loanedCount = books.filter(b => !!b.loan_member_name).length
   const digitalCount = books.filter(b => b.is_digital === 1 || Boolean(b.google_file_search_doc_name?.trim())).length
+  const googleFileSearchBooksCount = books.filter(b => Boolean(b.google_file_search_doc_name?.trim())).length
   const missingCount = books.filter(b => b.missing_from_collection === 1).length
   const hasActiveBookFilter = filteredBooks.length !== books.length
 
@@ -2558,24 +2482,6 @@ export function LibraryContent() {
                 </span>
               </Button>
             )}
-            {canEdit && activeTab === "books" && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={syncingAiBooks}
-                onClick={handleSyncAiBooks}
-                className="gap-1.5 border-emerald-300 bg-card text-emerald-900 hover:bg-emerald-50 font-semibold"
-                title="Upiši nove digitalne knjige iz AI baze i poveži postojeće fizičke knjige"
-              >
-                {syncingAiBooks ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
-                ) : (
-                  <RefreshCw className="h-4 w-4 text-emerald-700" />
-                )}
-                <span className="hidden lg:inline">Sinkroniziraj AI bazu</span>
-                <span className="lg:hidden">Sinkr. AI</span>
-              </Button>
-            )}
             {canEdit && (
               <Button className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
                 onClick={() => (activeTab === "journals" ? setShowAddJournal(true) : setShowAddBook(true))}>
@@ -2593,14 +2499,13 @@ export function LibraryContent() {
             <h2 className="font-serif text-2xl font-bold md:text-4xl">Knjižnica društva</h2>
             <p className="mt-2 text-muted-foreground">Katalog knjiga i periodike u vlasništvu društva.</p>
           </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
             {[
               { value: books.length, label: "Knjiga" },
               { value: digitalCount, label: "Digitalno" },
               { value: books.filter(b => b.is_scanned === 1).length, label: "Skenirano" },
               { value: books.filter(b => b.is_digitized === 1).length, label: "Digitalizirano" },
               { value: books.filter(b => b.is_digital_only === 1).length, label: "Samo digitalno" },
-              { value: books.filter(b => b.in_ai_index === 1).length, label: "U AI bazi" },
               { value: loanedCount, label: "Posuđeno" },
               { value: missingCount, label: "Nije u fondu" },
             ].map(s => (
@@ -2610,8 +2515,6 @@ export function LibraryContent() {
                     ? "text-red-600"
                     : s.label === "Digitalno"
                     ? "text-sky-800"
-                    : s.label === "U AI bazi"
-                    ? "text-emerald-700"
                     : s.label === "Samo digitalno"
                     ? "text-sky-700"
                     : "text-accent"
@@ -2636,7 +2539,7 @@ export function LibraryContent() {
             ariaLabel="Sekcije knjižnice"
             tabs={[
               { id: "books", label: "Knjige", icon: BookOpen, count: books.length },
-              { id: "digital", label: "Digitalna knjižnica", shortLabel: "Digitalno", icon: Sparkles, count: digitalCount },
+              { id: "digital", label: "Digitalna knjižnica", shortLabel: "Digitalno", icon: Sparkles, count: googleFileSearchBooksCount },
               { id: "journals", label: "Časopisi", icon: Newspaper, count: journals.length },
               { id: "external", label: "Knjižnice i ustanove", shortLabel: "Ustanove", icon: Landmark },
             ]}
@@ -2656,7 +2559,6 @@ export function LibraryContent() {
                   { id: 'scanned', label: 'Skenirano', icon: ScanLine },
                   { id: 'digitized', label: 'Digitalizirano', icon: HardDrive },
                   { id: 'digital_only', label: 'Samo digitalne', icon: Cloud },
-                  { id: 'in_ai', label: 'U AI bazi', icon: Sparkles },
                   { id: 'missing', label: 'Nije u fondu', icon: AlertTriangle }
                 ].map(f => (
                   <button key={f.id} onClick={() => { setRightsFilter(f.id as any); setPage(1) }}
@@ -2877,15 +2779,6 @@ export function LibraryContent() {
                                     >
                                       <Cloud className="h-2.5 w-2.5" />
                                       Samo digitalno
-                                    </span>
-                                  )}
-                                  {book.in_ai_index === 1 && (
-                                    <span
-                                      className="inline-flex items-center gap-0.5 rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.2 text-[9px] font-bold text-emerald-800"
-                                      title="Digitalizirano i uvršteno u AI Knjižnicu"
-                                    >
-                                      <Sparkles className="h-2.5 w-2.5 text-emerald-700" />
-                                      U AI
                                     </span>
                                   )}
                                   {Array.isArray(book.ai_enriched_fields) && book.ai_enriched_fields.length > 0 && (
@@ -3123,14 +3016,6 @@ export function LibraryContent() {
                                           Samo digitalno
                                         </span>
                                       )}
-                                      {book.in_ai_index === 1 && (
-                                        <span
-                                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.2 text-[9px] font-bold text-emerald-800"
-                                          title="Digitalizirano i uvršteno u AI Knjižnicu"
-                                        >
-                                          U AI
-                                        </span>
-                                      )}
                                       {Array.isArray(book.ai_enriched_fields) && book.ai_enriched_fields.length > 0 && (
                                         <span
                                           className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-amber-300 bg-amber-50 px-1.5 py-0.2 text-[9px] font-bold text-amber-900"
@@ -3248,9 +3133,11 @@ export function LibraryContent() {
         {activeTab === "digital" && (
           <DigitalLibraryAiSearch
             books={books}
+            canEdit={canEdit}
             preselectedDocName={preselectedDigitalDoc}
             onOpenBook={(book) => setSelectedBook(book)}
             onOpenCover={(info) => setCoverLightbox(info)}
+            onBooksSynced={refreshBooks}
           />
         )}
 

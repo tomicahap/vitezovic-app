@@ -32,7 +32,11 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       },
       {
         type: "novo",
-        text: "Nova kartica „Digitalna knjižnica” i oznaka/filter „Digitalno” (components/digital-library-ai-search.tsx, components/library-content.tsx, lib/library-export.ts, lib/library-pdf.ts): dodana je AI tražilica sadržaja digitalnih knjiga s istaknutim brojevima stranica, prikazom korištenih knjiga i citiranih odlomaka, galerijom digitalnih knjiga te filterom i značkom „Digitalno” kroz katalog, detalje knjige i izvoze."
+        text: "Nova kartica „Digitalna knjižnica” i oznaka/filter „Digitalno” (components/digital-library-ai-search.tsx, components/library-content.tsx, lib/library-export.ts, lib/library-pdf.ts): dodana je AI tražilica sadržaja digitalnih knjiga s istaknutim brojevima stranica, prikazom korištenih knjiga i citiranih odlomaka, galerijom Google File Search knjiga te filterom i značkom „Digitalno” kroz katalog, detalje knjige i izvoze."
+      },
+      {
+        type: "poboljsanje",
+        text: "Objedinjena Digitalna knjižnica i 1-klik sinkronizacija svih knjiga iz Google File Search Storea (POST /api/knjiznica/sync-from-google, lib/digital-library-ai.ts, components/app-sidebar.tsx, components/desktop-header-nav.tsx, components/global-quick-search.tsx, components/settings-content.tsx, lib/inquiry-permissions.ts): uklonjena je dupla „AI Knjižnica” iz izbornika i stari Book Index RAG elementi kako bi postojala samo jedna jedinstvena Digitalna knjižnica (/library?tab=digital, uz preusmjeravanje s /ai-library), a gumb „Sinkroniziraj iz Google File Searcha” automatski povlači i povezuje sve postojeće dokumente iz Google File Search baze."
       }
     ]
   },

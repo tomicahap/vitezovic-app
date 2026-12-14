@@ -6,11 +6,14 @@ import { toast } from "sonner"
 import {
   AlertCircle,
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Cloud,
   Copy,
   ExternalLink,
   FileText,
   Loader2,
+  RefreshCw,
   Search,
   Sparkles,
   ZoomIn,
@@ -18,6 +21,8 @@ import {
 import type { Book } from "@/contexts/library-context"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+
+const DIGITAL_BOOKS_PAGE_SIZE = 18
 
 interface DigitalBookSummary {
   id: number
@@ -103,21 +108,28 @@ function renderTextWithHighlightedPages(text: string): React.ReactNode {
 
 export function DigitalLibraryAiSearch({
   books,
+  canEdit = false,
   preselectedDocName,
   onOpenBook,
   onOpenCover,
+  onBooksSynced,
 }: {
   books: Book[]
+  canEdit?: boolean
   preselectedDocName?: string | null
   onOpenBook: (book: Book) => void
   onOpenCover?: (info: { url: string; name: string; subtitle?: string }) => void
+  onBooksSynced?: () => Promise<void> | void
 }) {
   const [query, setQuery] = useState("")
   const [selectedDocName, setSelectedDocName] = useState<string>(preselectedDocName || "")
   const [searching, setSearching] = useState(false)
+  const [syncingGoogle, setSyncingGoogle] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [result, setResult] = useState<AiSearchResponse | null>(null)
   const [status, setStatus] = useState<StatusResponse | null>(null)
+  const [bookListFilter, setBookListFilter] = useState("")
+  const [bookListPage, setBookListPage] = useState(1)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -126,28 +138,67 @@ export function DigitalLibraryAiSearch({
     }
   }, [preselectedDocName])
 
-  useEffect(() => {
-    let active = true
-    fetch("/api/knjiznica/ai-search")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (active && data) setStatus(data)
-      })
-      .catch(() => {})
-    return () => {
-      active = false
-    }
+  const loadStatus = React.useCallback(async () => {
+    try {
+      const res = await fetch("/api/knjiznica/ai-search", { cache: "no-store" })
+      if (res.ok) {
+        setStatus(await res.json())
+      }
+    } catch {}
   }, [])
 
-  const digitalBooks = useMemo(() => {
+  useEffect(() => {
+    loadStatus()
+  }, [loadStatus])
+
+  // Isključivo knjige podignute u Google File Search spremište
+  const googleBooks = useMemo(() => {
     return books
-      .filter((b) => b.is_digital === 1 || Boolean(b.google_file_search_doc_name?.trim()))
+      .filter((b) => Boolean(b.google_file_search_doc_name?.trim()))
       .sort((a, b) => a.naslov.localeCompare(b.naslov, "hr"))
   }, [books])
 
-  const searchableBooks = useMemo(() => {
-    return digitalBooks.filter((b) => Boolean(b.google_file_search_doc_name?.trim()))
-  }, [digitalBooks])
+  const filteredGoogleBooks = useMemo(() => {
+    const q = bookListFilter.trim().toLowerCase()
+    if (!q) return googleBooks
+    return googleBooks.filter(
+      (b) =>
+        b.naslov.toLowerCase().includes(q) ||
+        (b.autor ?? "").toLowerCase().includes(q) ||
+        (b.signatura ?? "").toLowerCase().includes(q) ||
+        (b.godina ?? "").toLowerCase().includes(q)
+    )
+  }, [googleBooks, bookListFilter])
+
+  const totalBookPages = Math.max(1, Math.ceil(filteredGoogleBooks.length / DIGITAL_BOOKS_PAGE_SIZE))
+  const safeBookPage = Math.min(bookListPage, totalBookPages)
+  const pagedGoogleBooks = filteredGoogleBooks.slice(
+    (safeBookPage - 1) * DIGITAL_BOOKS_PAGE_SIZE,
+    safeBookPage * DIGITAL_BOOKS_PAGE_SIZE
+  )
+
+  async function handleSyncFromGoogle() {
+    setSyncingGoogle(true)
+    setErrorMsg(null)
+    try {
+      const res = await fetch("/api/knjiznica/sync-from-google", { method: "POST" })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        const msg = data?.error || "Sinkronizacija iz Google File Search spremišta nije uspjela."
+        toast.error(msg)
+        return
+      }
+      await onBooksSynced?.()
+      await loadStatus()
+      toast.success(
+        `Google File Search sinkroniziran: ukupno ${data.totalInGoogleStore || 0} knjiga (${data.createdCount || 0} novih, ${data.linkedExistingCount || 0} povezanih s postojećim katalogom, ${data.alreadySyncedCount || 0} već povezanih).`
+      )
+    } catch {
+      toast.error("Mrežna greška pri sinkronizaciji iz Google File Searcha.")
+    } finally {
+      setSyncingGoogle(false)
+    }
+  }
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault()
@@ -197,23 +248,23 @@ export function DigitalLibraryAiSearch({
     <div className="space-y-6">
       {/* AI Tražilica */}
       <section className="rounded-2xl border-2 border-[#CEA369]/60 bg-card shadow-sm overflow-hidden">
-        <div className="bg-[#1B2B36] text-[#F2EFE9] px-5 py-4 border-b-2 border-[#CEA369] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-[#1B2B36] text-[#F2EFE9] px-5 py-4 border-b-2 border-[#CEA369] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <Sparkles className="h-4 w-4 text-[#CEA369]" />
               <h3 className="font-serif text-lg font-bold tracking-tight">
-                AI pretraga sadržaja digitalnih knjiga
+                Digitalna knjižnica — AI pretraga knjiga
               </h3>
               <Badge className="bg-[#CEA369]/20 text-[#F3D19C] border border-[#CEA369]/50 text-[10px] font-mono">
-                Gemini File Search
+                Google Gemini File Search
               </Badge>
             </div>
             <p className="text-xs text-[#F2EFE9]/80">
-              Postavite pitanje prirodnim jezikom ili pretražite prezimena, mjesta i pojmove kroz cijelu digitaliziranu građu uz točne brojeve stranica.
+              Pretražujte sva skenirana i obrađena izdanja podignuta u Google File Search bazu uz točne reference stranica i citirane odlomke.
             </p>
           </div>
-          {status && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            {status && (
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold border ${
                   status.configured
@@ -228,8 +279,25 @@ export function DigitalLibraryAiSearch({
                 />
                 {status.configured ? `Povezano (${status.model})` : "Nedostaje GEMINI_API_KEY"}
               </span>
-            </div>
-          )}
+            )}
+            {canEdit && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={syncingGoogle}
+                onClick={handleSyncFromGoogle}
+                className="h-8 rounded-full bg-white/10 hover:bg-white/20 text-[#F2EFE9] border border-[#CEA369]/70 px-3 text-xs font-semibold gap-1.5"
+                title="Povuci i upari sve knjige koje se već nalaze u Google File Search spremištu"
+              >
+                {syncingGoogle ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#CEA369]" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5 text-[#CEA369]" />
+                )}
+                {syncingGoogle ? "Sinkroniziram..." : "Sinkroniziraj iz Google File Searcha"}
+              </Button>
+            )}
+          </div>
         </div>
 
         <form onSubmit={handleSearch} className="p-4 sm:p-6 space-y-4 bg-[#FBF9F6]">
@@ -269,9 +337,9 @@ export function DigitalLibraryAiSearch({
                 className="w-full h-11 rounded-xl border-2 border-border bg-white px-3 text-sm text-[#1B2B36] focus:outline-none focus:border-[#CEA369]"
               >
                 <option value="">
-                  Sve digitalne knjige ({searchableBooks.length > 0 ? searchableBooks.length : digitalBooks.length})
+                  Sve knjige u Google File Search bazi ({googleBooks.length})
                 </option>
-                {searchableBooks.map((b) => (
+                {googleBooks.map((b) => (
                   <option key={b.id} value={b.google_file_search_doc_name || ""}>
                     {b.naslov}
                     {b.autor ? ` — ${b.autor}` : ""}
@@ -285,7 +353,7 @@ export function DigitalLibraryAiSearch({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
-              Model odgovara isključivo na temelju indeksiranog teksta i navodi oznake stranica{" "}
+              Model odgovara isključivo na temelju Google File Search indeksa i navodi oznake stranica{" "}
               <span className="font-mono text-[#1B2B36] font-semibold">
                 Fizička knjiga: str. X | PDF: str. Y
               </span>
@@ -301,7 +369,7 @@ export function DigitalLibraryAiSearch({
               ) : (
                 <Sparkles className="h-4 w-4 text-[#CEA369]" />
               )}
-              {searching ? "Pretražujem digitalne knjige..." : "Pretraži sadržaj knjiga"}
+              {searching ? "Pretražujem knjige..." : "Pretraži sadržaj knjiga"}
             </Button>
           </div>
         </form>
@@ -533,134 +601,190 @@ export function DigitalLibraryAiSearch({
         </div>
       )}
 
-      {/* Katalog digitalnih knjiga */}
+      {/* Katalog knjiga u Google File Search bazi */}
       <section className="space-y-3 pt-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="font-serif text-lg font-bold text-[#1B2B36] flex items-center gap-2">
               <Cloud className="h-4 w-4 text-sky-700" />
-              Sinkronizirane digitalne knjige ({digitalBooks.length})
+              Knjige u Google File Search bazi ({googleBooks.length})
             </h3>
             <p className="text-xs text-muted-foreground">
-              Knjige s oznakom „Digitalno” spremne za pregled u katalogu i AI pretragu sadržaja.
+              Prikazane su isključivo knjige obrađene i podignute u Google File Search spremište.
             </p>
           </div>
+          {googleBooks.length > 0 && (
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+              <input
+                type="text"
+                value={bookListFilter}
+                onChange={(e) => {
+                  setBookListFilter(e.target.value)
+                  setBookListPage(1)
+                }}
+                placeholder="Filtriraj knjige po naslovu ili autoru..."
+                className="w-full h-9 rounded-lg border border-border bg-white pl-8 pr-3 text-xs focus:outline-none focus:border-[#CEA369]"
+              />
+            </div>
+          )}
         </div>
 
-        {digitalBooks.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center space-y-2">
+        {googleBooks.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-border bg-card p-10 text-center space-y-3">
             <BookOpen className="mx-auto h-8 w-8 text-muted-foreground/40" />
             <p className="text-sm font-semibold text-[#1B2B36]">
-              Još nema digitalnih knjiga u katalogu
+              U katalogu još nema povezanih knjiga iz Google File Searcha
             </p>
-            <p className="text-xs text-muted-foreground max-w-md mx-auto">
-              Kada lokalna aplikacija sinkronizira digitaliziranu knjigu putem rute{" "}
-              <code className="font-mono">/api/knjiznica/sync-digital-book</code> ili označite knjigu kao{" "}
-              <strong>Digitalno</strong>, prikazat će se ovdje.
+            <p className="text-xs text-muted-foreground max-w-lg mx-auto">
+              Ako ste već podigli knjige u Google File Search spremište, kliknite gumb{" "}
+              <strong>„Sinkroniziraj iz Google File Searcha”</strong> iznad da se sve automatski povuku u katalog s oznakom{" "}
+              <strong>Digitalno</strong>. AI pretraga iznad već sada pretražuje cijelo Google File Search spremište.
             </p>
           </div>
+        ) : filteredGoogleBooks.length === 0 ? (
+          <div className="rounded-xl border border-border bg-card p-8 text-center text-xs text-muted-foreground">
+            Nema knjiga koje odgovaraju filtru „{bookListFilter}”.
+          </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {digitalBooks.map((book) => {
-              const isSelectedForSearch =
-                Boolean(selectedDocName) &&
-                book.google_file_search_doc_name === selectedDocName
+          <>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {pagedGoogleBooks.map((book) => {
+                const isSelectedForSearch =
+                  Boolean(selectedDocName) &&
+                  book.google_file_search_doc_name === selectedDocName
 
-              return (
-                <div
-                  key={`digital-${book.id}`}
-                  className={`rounded-2xl border p-3.5 bg-white flex gap-3.5 shadow-2xs transition-all ${
-                    isSelectedForSearch
-                      ? "border-[#CEA369] ring-2 ring-[#CEA369]/40"
-                      : "border-border hover:border-[#CEA369]/80"
-                  }`}
-                >
-                  <div className="shrink-0">
-                    {book.cover_url ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenCover?.({
-                            url: book.cover_url!,
-                            name: book.naslov,
-                            subtitle: book.autor || undefined,
-                          })
-                        }
-                        className="group relative h-32 w-24 rounded-xl border border-border overflow-hidden bg-slate-50 shadow-xs"
-                      >
-                        <img
-                          src={book.cover_url}
-                          alt={book.naslov}
-                          className="h-full w-full object-cover"
-                        />
-                        <span className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white opacity-0 group-hover:opacity-100 transition-opacity">
-                          <ZoomIn className="h-3.5 w-3.5" />
-                        </span>
-                      </button>
-                    ) : (
-                      <div className="flex h-32 w-24 flex-col items-center justify-center rounded-xl border border-[#CEA369]/45 bg-[#1B2B36] text-[#CEA369] px-2 text-center">
-                        <BookOpen className="h-6 w-6" />
-                        <span className="mt-1 text-[9px] text-[#F2EFE9]/60">Digitalno</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-900">
-                          <Cloud className="h-2.5 w-2.5" /> Digitalno
-                        </span>
-                        {(book.digital_page_count || book.stranice) && (
-                          <span className="text-[10px] font-mono text-muted-foreground">
-                            {book.digital_page_count || book.stranice} str.
+                return (
+                  <div
+                    key={`digital-${book.id}`}
+                    className={`rounded-2xl border p-3.5 bg-white flex gap-3.5 shadow-2xs transition-all ${
+                      isSelectedForSearch
+                        ? "border-[#CEA369] ring-2 ring-[#CEA369]/40"
+                        : "border-border hover:border-[#CEA369]/80"
+                    }`}
+                  >
+                    <div className="shrink-0">
+                      {book.cover_url ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenCover?.({
+                              url: book.cover_url!,
+                              name: book.naslov,
+                              subtitle: book.autor || undefined,
+                            })
+                          }
+                          className="group relative h-32 w-24 rounded-xl border border-border overflow-hidden bg-slate-50 shadow-xs"
+                        >
+                          <img
+                            src={book.cover_url}
+                            alt={book.naslov}
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white opacity-0 group-hover:opacity-100 transition-opacity">
+                            <ZoomIn className="h-3.5 w-3.5" />
                           </span>
-                        )}
-                      </div>
-                      <h4 className="font-serif text-sm font-bold text-[#1B2B36] line-clamp-2">
-                        {book.naslov}
-                      </h4>
-                      {book.autor && (
-                        <p className="text-xs text-muted-foreground truncate">{book.autor}</p>
-                      )}
-                      {(book.izdavac || book.godina) && (
-                        <p className="text-[11px] text-muted-foreground/80 truncate">
-                          {[book.izdavac, book.godina].filter(Boolean).join(" · ")}
-                        </p>
+                        </button>
+                      ) : (
+                        <div className="flex h-32 w-24 flex-col items-center justify-center rounded-xl border border-[#CEA369]/45 bg-[#1B2B36] text-[#CEA369] px-2 text-center">
+                          <BookOpen className="h-6 w-6" />
+                          <span className="mt-1 text-[9px] text-[#F2EFE9]/60">Digitalno</span>
+                        </div>
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onOpenBook(book)}
-                        className="h-7 rounded-full text-[11px] px-2.5"
-                      >
-                        Detalji
-                      </Button>
-                      {book.google_file_search_doc_name && (
+                    <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-900">
+                            <Cloud className="h-2.5 w-2.5" /> Digitalno
+                          </span>
+                          {(book.digital_page_count || book.stranice) && (
+                            <span className="text-[10px] font-mono text-muted-foreground">
+                              {book.digital_page_count || book.stranice} str.
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="font-serif text-sm font-bold text-[#1B2B36] line-clamp-2">
+                          {book.naslov}
+                        </h4>
+                        {book.autor && (
+                          <p className="text-xs text-muted-foreground truncate">{book.autor}</p>
+                        )}
+                        {(book.izdavac || book.godina) && (
+                          <p className="text-[11px] text-muted-foreground/80 truncate">
+                            {[book.izdavac, book.godina].filter(Boolean).join(" · ")}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         <Button
                           type="button"
                           size="sm"
-                          onClick={() => {
-                            setSelectedDocName(book.google_file_search_doc_name || "")
-                            inputRef.current?.focus()
-                            window.scrollTo({ top: 0, behavior: "smooth" })
-                          }}
-                          className="h-7 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] hover:bg-[#1B2B36]/90 text-[11px] px-2.5 gap-1"
+                          variant="outline"
+                          onClick={() => onOpenBook(book)}
+                          className="h-7 rounded-full text-[11px] px-2.5"
                         >
-                          <Search className="h-3 w-3 text-[#CEA369]" />
-                          Pretraži knjigu
+                          Detalji
                         </Button>
-                      )}
+                        {book.google_file_search_doc_name && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => {
+                              setSelectedDocName(book.google_file_search_doc_name || "")
+                              inputRef.current?.focus()
+                              window.scrollTo({ top: 0, behavior: "smooth" })
+                            }}
+                            className="h-7 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] hover:bg-[#1B2B36]/90 text-[11px] px-2.5 gap-1"
+                          >
+                            <Search className="h-3 w-3 text-[#CEA369]" />
+                            Pretraži knjigu
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   </div>
+                )
+              })}
+            </div>
+
+            {totalBookPages > 1 && (
+              <div className="pt-2 flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  Prikazano {(safeBookPage - 1) * DIGITAL_BOOKS_PAGE_SIZE + 1}–
+                  {Math.min(safeBookPage * DIGITAL_BOOKS_PAGE_SIZE, filteredGoogleBooks.length)} od{" "}
+                  {filteredGoogleBooks.length} knjiga
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={safeBookPage <= 1}
+                    onClick={() => setBookListPage((p) => Math.max(1, p - 1))}
+                    className="h-7 w-7 p-0"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </Button>
+                  <span className="px-2 font-mono">
+                    {safeBookPage} / {totalBookPages}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={safeBookPage >= totalBookPages}
+                    onClick={() => setBookListPage((p) => Math.min(totalBookPages, p + 1))}
+                    className="h-7 w-7 p-0"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
                 </div>
-              )
-            })}
-          </div>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>
