@@ -1,12 +1,12 @@
 "use client"
 
 import { useEffect } from "react"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { useAuth } from "@/contexts/auth-context"
 import { useSettings } from "@/contexts/settings-context"
 import { LoginForm } from "@/components/login-form"
 import { BootSplash } from "@/components/boot-splash"
-import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
+import { getInquiryPermissions, canAccessFinancesModule, getUserAccessRights, isLibraryOnlyUser } from "@/lib/inquiry-permissions"
 import type { AccessCategory } from "@/contexts/members-context"
 
 interface ProtectedRouteProps {
@@ -19,16 +19,25 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
   const { user, isAuthenticated, isLoading } = useAuth()
   const { settings } = useSettings()
   const router = useRouter()
+  const pathname = usePathname()
 
   const isExternalRestricted = Boolean(
     !isLoading && isAuthenticated && user?.role === 'external' && permission !== 'research'
+  )
+  const isLibraryOnlyRestricted = Boolean(
+    !isLoading &&
+      isAuthenticated &&
+      isLibraryOnlyUser(user) &&
+      !pathname?.startsWith('/knjiznica')
   )
 
   useEffect(() => {
     if (isExternalRestricted) {
       router.replace('/research')
+    } else if (isLibraryOnlyRestricted) {
+      router.replace('/knjiznica')
     }
-  }, [isExternalRestricted, router])
+  }, [isExternalRestricted, isLibraryOnlyRestricted, router])
 
   if (isLoading) {
     return <BootSplash logoUrl={settings?.logoUrl} />
@@ -47,6 +56,21 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
           </p>
           <p className="text-xs text-muted-foreground">
             Vanjski suradnici imaju pristup isključivo istraživačkim predmetima.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  if (isLibraryOnlyRestricted) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[#F2EFE9]">
+        <div className="text-center space-y-2">
+          <p className="font-serif text-lg font-bold text-[#1B2B36]">
+            Preusmjeravanje na Digitalnu knjižnicu…
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Vaš korisnički račun ima pristup isključivo samostalnom portalu Digitalne knjižnice.
           </p>
         </div>
       </div>

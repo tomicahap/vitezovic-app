@@ -68,3 +68,32 @@ export const libraryJournals = sqliteTable('library_journals', {
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),
 });
+
+export const digitalLibrarySearchHistory = sqliteTable('digital_library_search_history', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: text('user_id').notNull(),
+  userName: text('user_name').notNull(),
+  userEmail: text('user_email'),
+  userRole: text('user_role').default('member'),
+  query: text('query').notNull(),
+  googleDocName: text('google_doc_name'),
+  filteredBookTitle: text('filtered_book_title'),
+  sourcesCount: integer('sources_count').default(0),
+  tookMs: integer('took_ms').default(0),
+  modelUsed: text('model_used'),
+  answerPreview: text('answer_preview'),
+  createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const digitalLibraryPresence = sqliteTable('digital_library_presence', {
+  sessionKey: text('session_key').primaryKey(),
+  userId: text('user_id').notNull(),
+  userName: text('user_name').notNull(),
+  userEmail: text('user_email'),
+  userRole: text('user_role').default('member'),
+  status: text('status').default('browsing'),
+  currentQuery: text('current_query'),
+  lastQuery: text('last_query'),
+  connectedAt: text('connected_at').notNull(),
+  lastSeenAt: text('last_seen_at').notNull(),
+});

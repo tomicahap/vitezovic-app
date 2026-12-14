@@ -71,7 +71,7 @@ export async function GET(request: NextRequest) {
       if (hasId && Number.isFinite(numericId) && numericId > 0) {
         member = db
           .prepare(
-            `SELECT id, name, email, role, access_rights, is_temp_password, avatar
+            `SELECT id, name, email, role, access_rights, is_temp_password, avatar, membership_application_status, deceased
              FROM members
              WHERE id = ?
              LIMIT 1`
@@ -82,13 +82,22 @@ export async function GET(request: NextRequest) {
       if (!member && emailLower) {
         member = db
           .prepare(
-            `SELECT id, name, email, role, access_rights, is_temp_password, avatar
+            `SELECT id, name, email, role, access_rights, is_temp_password, avatar, membership_application_status, deceased
              FROM members
              WHERE lower(trim(email)) = ?
              LIMIT 1`
           )
           .get(emailLower)
       }
+    }
+
+    if (
+      member &&
+      (String(member.membership_application_status || '').trim() === 'pending_payment' ||
+        member.deceased === 1 ||
+        member.deceased === true)
+    ) {
+      return NextResponse.json({ authenticated: false }, { headers: { 'Cache-Control': 'no-store' } })
     }
 
     if (!member) {
@@ -142,13 +151,18 @@ export async function GET(request: NextRequest) {
     }
 
     const parsedRights = parseAccessRights(member.access_rights)
+    const memberRole = member.role || 'member'
+    const libraryOnly =
+      memberRole !== 'admin' &&
+      memberRole !== 'moderator' &&
+      parsedRights?.library_only === true
     const assignedStats = ResearchInquiriesDB.getAssignedStatsForMember(Number(member.id), member.name)
     const memberResolved = resolveServerSenderIdentity(
       {
         userId: member.id,
         userName: member.name,
         userEmail: member.email,
-        userRole: member.role || 'member',
+        userRole: memberRole,
       },
       DatabaseService.getSettings()
     )
@@ -159,10 +173,11 @@ export async function GET(request: NextRequest) {
           id: member.id,
           name: member.name,
           email: member.email,
-          role: member.role || 'member',
+          role: memberRole,
           societyRole: memberResolved?.userFunction || 'Član Društva',
           avatar: member.avatar || '/placeholder.svg',
           isTempPassword: member.is_temp_password === 1 || member.is_temp_password === true,
+          libraryOnly,
           accessRights: Object.keys(parsedRights).length > 0 ? parsedRights : null,
           hasAssignedInquiries: assignedStats.totalCount > 0,
           assignedInquiriesCount: assignedStats.totalCount,

@@ -86,6 +86,18 @@ export function requireModuleAccess(
     }
   }
 
+  if (
+    member.deceased === 1 ||
+    member.deceased === true ||
+    String(member.membership_application_status || '').trim() === 'pending_payment'
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Pristup nije aktivan ili čeka odobrenje administratora.',
+    }
+  }
+
   if (options?.allowMemberAction) {
     const actionPerms = getMemberActionPermissions(member)
     if (actionPerms[options.allowMemberAction]) {

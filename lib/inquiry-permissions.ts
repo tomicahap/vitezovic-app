@@ -736,3 +736,12 @@ export function getEffectiveModuleRight(
   }
   return key === 'functions' ? { view: true, edit: false } : { view: false, edit: false };
 }
+
+export function isLibraryOnlyUser(user?: any): boolean {
+  if (!user) return false;
+  const roleLower = String(user.role || '').trim().toLowerCase();
+  if (roleLower === 'admin' || roleLower === 'moderator' || roleLower === 'external') return false;
+  if (user.libraryOnly === true) return true;
+  const ar = getUserAccessRights(user);
+  return ar.library_only === true;
+}

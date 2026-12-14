@@ -443,7 +443,18 @@ const MANUAL_SECTIONS: ManualSection[] = [
         ]
       },
       {
-        title: "2. Korisni linkovi i rodoslovne baze (/links)",
+        title: "2. Samostalni članski portal Digitalne knjižnice (/knjiznica)",
+        description:
+          "Zasebni, brzi portal /knjiznica potpuno je odvojen od ostatka CMS-a i prilagođen velikom broju istovremenih korisnika:",
+        bullets: [
+          "Čisto korisničko sučelje: prijavljeni članovi vide isključivo polje za AI pretragu digitaliziranih knjiga i osnovnu statistiku fonda (broj knjiga u bazi i broj skeniranih stranica), bez prikaza CMS izbornika.",
+          "Zatraži pristup (za postojeće članove): upisom e-mail adrese evidentiranog člana sustav automatski šalje jednokratnu poveznicu za aktivaciju. Pri prvoj prijavi obvezno je postavljanje nove lozinke, a pristup može biti ograničen isključivo na knjižnicu.",
+          "Želim postati član (za nove kandidate): pristupnica sa svim poljima člana, automatskim i sljednim rednim brojem i brojem u matici te obveznim prihvatom Statuta, etičkog kodeksa te prava i obveza člana (www.rodoslovlje.hr). Po predaji automatski se šalje e-mail s uplatnicom i 2D QR kodom, a nakon evidencije uplate administrator odobrava pristup i aktivira članstvo.",
+          "Administratorski nadzor uživo: administrator na portalu /knjiznica dodatno vidi sve metrike, trenutačno spojene korisnike i što upravo pretražuju, potpunu povijest svih pretraga te pristupnice na čekanju."
+        ]
+      },
+      {
+        title: "3. Korisni linkovi i rodoslovne baze (/links)",
         description:
           "U posebnom modulu „Linkovi” u lijevom izborniku nalazi se zbirka najvažnijih domaćih i međunarodnih portala za rodoslovna istraživanja (FamilySearch, Matične knjige, ARHiNET, Acta Croatica, katastri, vojni arhivi). Svaki link sadrži naziv, kategoriju i kratki opis onoga što se na toj stranici može pronaći."
       }

@@ -521,6 +521,8 @@ export async function simulateBackupRestore(
       { name: "ai_cache", label: "AI predmemorija (trijaža i sažeci)" },
       { name: "book_index_settings", label: "Postavke AI Knjižnice (Book Index)" },
       { name: "book_index_search_usage", label: "Evidencija pretraga i tokena AI Knjižnice" },
+      { name: "digital_library_search_history", label: "Povijest pretraga Digitalne knjižnice" },
+      { name: "digital_library_presence", label: "Aktivne sesije Digitalne knjižnice" },
       { name: "settings", label: "Postavke sustava (uklj. Ime Administratora)" }
     ]
 
@@ -616,6 +618,11 @@ export async function simulateBackupRestore(
         "do_not_contact",
         "do_not_contact_date",
         "do_not_contact_note",
+        "statute_accepted",
+        "statute_accepted_at",
+        "membership_application_status",
+        "membership_approved_at",
+        "membership_approved_by",
       ],
       research_inquiries: [
         "requester_email",

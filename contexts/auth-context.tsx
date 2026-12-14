@@ -16,6 +16,7 @@ export interface User {
   organization?: string
   avatar?: string
   isTempPassword?: boolean
+  libraryOnly?: boolean
   accessRights?: Record<AccessCategory, MemberAccessRight>
   hasAssignedInquiries?: boolean
   assignedInquiriesCount?: number
@@ -24,8 +25,11 @@ export interface User {
 
 interface AuthContextType {
   user: User | null
-  login: (email: string, password: string) => Promise<boolean>
-  loginWithInviteToken: (token: string) => Promise<{ ok: boolean; error?: string; code?: string; role?: string }>
+  login: (email: string, password: string, options?: { redirectTo?: string }) => Promise<boolean>
+  loginWithInviteToken: (
+    token: string,
+    options?: { next?: string | null }
+  ) => Promise<{ ok: boolean; error?: string; code?: string; role?: string; libraryOnly?: boolean; targetRoute?: string }>
   logout: () => void
   updatePassword: (
     currentPassword: string,
@@ -106,6 +110,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 organization: fresh.organization !== undefined ? fresh.organization : parsedUser.organization,
                 avatar: fresh.avatar || parsedUser.avatar,
                 isTempPassword: typeof fresh.isTempPassword === 'boolean' ? fresh.isTempPassword : parsedUser.isTempPassword,
+                libraryOnly:
+                  typeof fresh.libraryOnly === 'boolean'
+                    ? fresh.libraryOnly
+                    : Boolean(parsedRights?.library_only === true && (fresh.role || parsedUser.role) !== 'admin' && (fresh.role || parsedUser.role) !== 'moderator'),
                 accessRights: Object.keys(parsedRights).length > 0 ? (parsedRights as any) : null,
                 hasAssignedInquiries: Boolean(fresh.hasAssignedInquiries),
                 assignedInquiriesCount: typeof fresh.assignedInquiriesCount === 'number' ? fresh.assignedInquiriesCount : 0,
@@ -127,7 +135,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsLoading(false)
   }, [])
 
-  const login = async (email: string, password: string): Promise<boolean> => {
+  const login = async (
+    email: string,
+    password: string,
+    options?: { redirectTo?: string }
+  ): Promise<boolean> => {
     setIsLoading(true)
     setLoginError(null)
 
@@ -141,8 +153,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (response.ok) {
         const userData = await response.json()
         const parsedRights = getUserAccessRights(userData)
+        const libraryOnly =
+          userData.role !== 'admin' &&
+          userData.role !== 'moderator' &&
+          Boolean(userData.libraryOnly ?? parsedRights?.library_only === true)
         const sanitizedUser = {
           ...userData,
+          libraryOnly,
           accessRights: Object.keys(parsedRights).length > 0 ? (parsedRights as any) : null,
         }
         setUser(sanitizedUser)
@@ -164,7 +181,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         
         setIsLoading(false)
         try {
-          router.replace(sanitizedUser.role === 'external' ? '/research' : '/')
+          const targetRoute = sanitizedUser.libraryOnly
+            ? '/knjiznica'
+            : options?.redirectTo
+            ? options.redirectTo
+            : sanitizedUser.role === 'external'
+            ? '/research'
+            : '/'
+          router.replace(targetRoute)
         } catch {}
         return true
       }
@@ -182,8 +206,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const loginWithInviteToken = async (
-    token: string
-  ): Promise<{ ok: boolean; error?: string; code?: string; role?: string }> => {
+    token: string,
+    options?: { next?: string | null }
+  ): Promise<{ ok: boolean; error?: string; code?: string; role?: string; libraryOnly?: boolean; targetRoute?: string }> => {
     setLoginError(null)
     try {
       const response = await fetch('/api/auth/invite-login', {
@@ -194,15 +219,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const payload = await response.json().catch(() => null)
       if (response.ok && payload && payload.id) {
         const parsedRights = getUserAccessRights(payload)
+        const libraryOnly =
+          payload.role !== 'admin' &&
+          payload.role !== 'moderator' &&
+          Boolean(payload.libraryOnly ?? parsedRights?.library_only === true)
         const sanitizedUser: User = {
           ...payload,
           isTempPassword: true,
+          libraryOnly,
           accessRights: Object.keys(parsedRights).length > 0 ? (parsedRights as any) : null,
         }
-        const targetRoute = sanitizedUser.role === 'external' ? '/research' : '/'
+        const wantsLibrary = options?.next === '/knjiznica'
+        const targetRoute = sanitizedUser.libraryOnly || wantsLibrary
+          ? '/knjiznica'
+          : sanitizedUser.role === 'external'
+          ? '/research'
+          : '/'
         try {
           sessionStorage.setItem('hrd_invite_token', token)
           sessionStorage.removeItem(`shown_login_summary_${sanitizedUser.id}`)
+          if (targetRoute === '/knjiznica') {
+            sessionStorage.setItem('hrd_post_password_route', '/knjiznica')
+          } else {
+            sessionStorage.removeItem('hrd_post_password_route')
+          }
         } catch {}
         syncAuthCookies(sanitizedUser)
         localStorage.setItem('auth_user', JSON.stringify(sanitizedUser))
@@ -214,7 +254,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } catch {}
         setUser(sanitizedUser)
         window.dispatchEvent(new Event('hrd-auth-changed'))
-        return { ok: true, role: sanitizedUser.role }
+        return { ok: true, role: sanitizedUser.role, libraryOnly, targetRoute }
       }
       return {
         ok: false,
@@ -256,10 +296,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem('auth_user')
     window.dispatchEvent(new Event('hrd-auth-changed'))
     try {
+      const isLibraryContext =
+        Boolean(user?.libraryOnly) ||
+        (typeof window !== 'undefined' && window.location.pathname.startsWith('/knjiznica'))
       if (typeof window !== 'undefined' && window.location.pathname.startsWith('/pozivnica')) {
-        window.location.replace('/')
+        window.location.replace(isLibraryContext ? '/knjiznica' : '/')
       } else {
-        router.replace('/')
+        router.replace(isLibraryContext ? '/knjiznica' : '/')
       }
     } catch {}
   }
@@ -314,7 +357,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const completeTempPasswordSetup = () => {
-    const targetRoute = user?.role === 'external' ? '/research' : '/'
+    let postRoute: string | null = null
+    try {
+      postRoute = sessionStorage.getItem('hrd_post_password_route')
+      sessionStorage.removeItem('hrd_post_password_route')
+    } catch {}
+    const targetRoute =
+      user?.libraryOnly || postRoute === '/knjiznica'
+        ? '/knjiznica'
+        : user?.role === 'external'
+        ? '/research'
+        : '/'
     setUser(prev => {
       if (!prev) return null
       const updated = { ...prev, isTempPassword: false }

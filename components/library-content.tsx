@@ -2498,6 +2498,17 @@ export function LibraryContent() {
           <div>
             <h2 className="font-serif text-2xl font-bold md:text-4xl">Knjižnica društva</h2>
             <p className="mt-2 text-muted-foreground">Katalog knjiga i periodike u vlasništvu društva.</p>
+            <div className="mt-3">
+              <a
+                href="/knjiznica"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#CEA369] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1B2B36] hover:bg-amber-50 transition-colors"
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-[#CEA369]" />
+                Otvori samostalni portal Digitalne knjižnice (/knjiznica)
+              </a>
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
             {[

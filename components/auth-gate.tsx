@@ -21,6 +21,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [checkingStatus, setCheckingStatus] = useState(false)
   const lastStatusSyncRef = useRef<number>(Date.now())
 
+  const isStandaloneLibrary = Boolean(pathname?.startsWith("/knjiznica"))
+
   // Lagana periodička sinkronizacija statusa sustava (/api/system/status ~150 B)
   useEffect(() => {
     const interval = setInterval(() => {
@@ -50,6 +52,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   // Provjera neaktivnosti administratora u pozadini (odgođeno i max 1x u 30 min po sesiji)
   useEffect(() => {
     if (isLoading || !isSettingsLoaded || !isAuthenticated || !user) return
+    if (isStandaloneLibrary || user.libraryOnly) return
 
     const throttleMs = 30 * 60 * 1000
     const storageKey = `hrd_inactivity_check_${user.id}_${user.role}`
@@ -77,7 +80,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   if (
     isLoading ||
     (!isSettingsLoaded &&
-      (isAuthenticated ||
+      ((isAuthenticated && !isStandaloneLibrary) ||
         pathname?.startsWith("/dopuna-podataka") ||
         pathname?.startsWith("/pozivnica") ||
         pathname?.startsWith("/ocjena-istrazivanja")))
@@ -92,11 +95,15 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     // obavijest o ažuriranju i omogućen isključivo ulaz administratoru)
     if (
       !isAuthenticated &&
+      !isStandaloneLibrary &&
       !pathname?.startsWith("/dopuna-podataka") &&
       !pathname?.startsWith("/pozivnica") &&
       !pathname?.startsWith("/ocjena-istrazivanja")
     ) {
       return <LoginForm />
+    }
+    if (!isAuthenticated && isStandaloneLibrary) {
+      return <>{children}</>
     }
 
     // Prijavljeni korisnici koji nisu administrator ili posjetitelji javnih poveznica vide blokadu sustava
@@ -223,8 +230,10 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       )}
-      <div className="flex-1 flex flex-col pb-28 md:pb-12">{children}</div>
-      {isAuthenticated && <AppFooter />}
+      <div className={isStandaloneLibrary ? "flex-1 flex flex-col" : "flex-1 flex flex-col pb-28 md:pb-12"}>
+        {children}
+      </div>
+      {isAuthenticated && !isStandaloneLibrary && <AppFooter />}
     </div>
   )
 }

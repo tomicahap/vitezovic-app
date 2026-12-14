@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 42
+const DRIZZLE_SCHEMA_VERSION = 43
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -92,6 +92,11 @@ try {
   ensureColumn('members', 'do_not_contact', 'INTEGER DEFAULT 0');
   ensureColumn('members', 'do_not_contact_date', 'TEXT');
   ensureColumn('members', 'do_not_contact_note', 'TEXT');
+  ensureColumn('members', 'statute_accepted', 'INTEGER DEFAULT 0');
+  ensureColumn('members', 'statute_accepted_at', 'TEXT');
+  ensureColumn('members', 'membership_application_status', 'TEXT');
+  ensureColumn('members', 'membership_approved_at', 'TEXT');
+  ensureColumn('members', 'membership_approved_by', 'TEXT');
   ensureColumn('members', 'last_login_at', 'TEXT');
   ensureColumn('members', 'previous_login_at', 'TEXT');
   ensureColumn('members', 'last_summary_acknowledged_at', 'TEXT');
@@ -420,6 +425,37 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
+    CREATE TABLE IF NOT EXISTS digital_library_search_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_email TEXT,
+      user_role TEXT DEFAULT 'member',
+      query TEXT NOT NULL,
+      google_doc_name TEXT,
+      filtered_book_title TEXT,
+      sources_count INTEGER DEFAULT 0,
+      took_ms INTEGER DEFAULT 0,
+      model_used TEXT,
+      answer_preview TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_dl_search_history_created ON digital_library_search_history(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_dl_search_history_user ON digital_library_search_history(user_id);
+    CREATE TABLE IF NOT EXISTS digital_library_presence (
+      session_key TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_email TEXT,
+      user_role TEXT DEFAULT 'member',
+      status TEXT DEFAULT 'browsing',
+      current_query TEXT,
+      last_query TEXT,
+      connected_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_dl_presence_last_seen ON digital_library_presence(last_seen_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_members_app_status ON members(membership_application_status);
   `);
     ensureColumn('board_announcements', 'attachments', "TEXT NOT NULL DEFAULT '[]'");
     ensureColumn('inquiry_feedback', 'payment_info_sent_at', 'TEXT');

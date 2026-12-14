@@ -141,6 +141,17 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (String(member.membership_application_status || '').trim() === 'pending_payment') {
+      return NextResponse.json(
+        {
+          error:
+            'Vaša pristupnica čeka evidenciju uplate članarine i odobrenje administratora. Nakon odobrenja primit ćete e-mail s poveznicom za aktivaciju.',
+          code: 'PENDING_APPROVAL',
+        },
+        { status: 403 }
+      )
+    }
+
     const settingsService = new SettingsService()
     const settings = (await settingsService.getSettings()) as any
     const isMaintenanceMode = settings?.maintenanceMode === 1 || settings?.maintenanceMode === true
@@ -186,6 +197,11 @@ export async function POST(request: NextRequest) {
     } catch {}
 
     const parsedRights = parseAccessRights(member.access_rights ?? member.accessRights)
+    const memberRole = member.role || 'member'
+    const libraryOnly =
+      memberRole !== 'admin' &&
+      memberRole !== 'moderator' &&
+      parsedRights?.library_only === true
     const assignedStats = ResearchInquiriesDB.getAssignedStatsForMember(
       Number(member.id),
       member.name || ''
@@ -195,9 +211,10 @@ export async function POST(request: NextRequest) {
       id: member.id,
       name: member.name,
       email: member.email,
-      role: member.role || 'member',
+      role: memberRole,
       avatar: member.avatar || '/placeholder.svg',
       isTempPassword: true,
+      libraryOnly,
       accessRights: Object.keys(parsedRights).length > 0 ? parsedRights : null,
       hasAssignedInquiries: assignedStats.totalCount > 0,
       assignedInquiriesCount: assignedStats.totalCount,

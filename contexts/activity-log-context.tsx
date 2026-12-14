@@ -75,7 +75,11 @@ export function ActivityLogProvider({ children }: { children: ReactNode }) {
   }, [pathname])
 
   useEffect(() => {
-    if (pathname?.startsWith('/dopuna-podataka') || pathname?.startsWith('/pozivnica')) return
+    if (
+      pathname?.startsWith('/dopuna-podataka') ||
+      pathname?.startsWith('/pozivnica') ||
+      pathname?.startsWith('/knjiznica')
+    ) return
     if (!hasAuthSession) {
       loadedLimitRef.current = 0
       setLogs([])

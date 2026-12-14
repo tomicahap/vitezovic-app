@@ -111,6 +111,16 @@ export async function POST(request: NextRequest) {
     }
 
     if (foundMember && passwordValid) {
+      if (String(foundMember.membership_application_status || '').trim() === 'pending_payment') {
+        return NextResponse.json(
+          {
+            error:
+              'Vaša pristupnica čeka evidenciju uplate članarine i odobrenje administratora. Nakon odobrenja primit ćete e-mail s poveznicom za pristup knjižnici.',
+          },
+          { status: 403 }
+        )
+      }
+
       // Tiha nadogradnja plain-text lozinke člana u scrypt hash
       if (!isHashedPassword(foundMember.password)) {
         try {
@@ -139,6 +149,10 @@ export async function POST(request: NextRequest) {
       )
       const parsedRights = parseAccessRights(foundMember.access_rights ?? foundMember.accessRights)
       const memberRole = foundMember.role || 'member'
+      const libraryOnly =
+        memberRole !== 'admin' &&
+        memberRole !== 'moderator' &&
+        parsedRights?.library_only === true
       const memberResolved = resolveServerSenderIdentity(
         {
           userId: foundMember.id,
@@ -160,6 +174,7 @@ export async function POST(request: NextRequest) {
           foundMember.is_temp_password === 1 ||
           foundMember.is_temp_password === true ||
           foundMember.isTempPassword === true,
+        libraryOnly,
         accessRights: Object.keys(parsedRights).length > 0 ? parsedRights : null,
         hasAssignedInquiries: assignedStats.totalCount > 0,
         assignedInquiriesCount: assignedStats.totalCount,

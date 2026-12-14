@@ -1,21 +1,23 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { useParams, useRouter } from "next/navigation"
+import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { AlertCircle, ArrowRight, Loader2, ShieldCheck } from "lucide-react"
 import { useAuth } from "@/contexts/auth-context"
 import { useSettings } from "@/contexts/settings-context"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 
-export default function InviteActivationPage() {
+function InviteActivationInner() {
   const params = useParams<{ token: string }>()
+  const searchParams = useSearchParams()
   const router = useRouter()
   const { loginWithInviteToken } = useAuth()
   const { settings } = useSettings()
 
   const token = typeof params?.token === "string" ? params.token : ""
+  const nextParam = searchParams?.get("next")
   const attemptedTokenRef = useRef<string | null>(null)
 
   const [status, setStatus] = useState<"loading" | "error">("loading")
@@ -34,10 +36,17 @@ export default function InviteActivationPage() {
     setStatus("loading")
     setErrorMessage("")
 
-    loginWithInviteToken(token).then((res) => {
+    loginWithInviteToken(token, { next: nextParam }).then((res) => {
       if (cancelled) return
       if (res.ok) {
-        router.replace(res.role === "external" ? "/research" : "/")
+        const dest =
+          res.targetRoute ||
+          (res.libraryOnly || nextParam === "/knjiznica"
+            ? "/knjiznica"
+            : res.role === "external"
+            ? "/research"
+            : "/")
+        router.replace(dest)
       } else {
         setStatus("error")
         setErrorMessage(
@@ -49,7 +58,7 @@ export default function InviteActivationPage() {
     return () => {
       cancelled = true
     }
-  }, [token, loginWithInviteToken, router])
+  }, [token, nextParam, loginWithInviteToken, router])
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#F2EFE9] p-4">
@@ -98,9 +107,9 @@ export default function InviteActivationPage() {
                 </div>
               </div>
 
-              <Link href="/" className="block">
+              <Link href={nextParam === "/knjiznica" ? "/knjiznica" : "/"} className="block">
                 <Button className="w-full h-11 rounded-full bg-[#1E3A5F] hover:bg-[#264E82] text-[#F2EFE9] border-2 border-[#CEA369] font-bold gap-2">
-                  <span>Prijavi se u Rodoslovac</span>
+                  <span>{nextParam === "/knjiznica" ? "Povratak na Digitalnu knjižnicu" : "Prijavi se u Rodoslovac"}</span>
                   <ArrowRight className="h-4 w-4" />
                 </Button>
               </Link>
@@ -109,5 +118,13 @@ export default function InviteActivationPage() {
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+export default function InviteActivationPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#F2EFE9]" />}>
+      <InviteActivationInner />
+    </Suspense>
   )
 }

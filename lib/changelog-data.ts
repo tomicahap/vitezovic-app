@@ -14,10 +14,22 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
     version: "v14.12.2026",
     dateLabel: "14/12/2026",
-    title: "Digitalna knjižnica — izravna integracija s Google Gemini File Search spremištem i automatska sinkronizacija knjiga (shema v42)",
+    title: "Samostalni članski portal Digitalne knjižnice (/knjiznica), pristupnica i nadzor u realnom vremenu (shema v43)",
     badge: "Najnovije izdanje",
     isLatest: true,
     changes: [
+      {
+        type: "novo",
+        text: "Potpuno odvojeni članski portal Digitalne knjižnice (/knjiznica — app/knjiznica/page.tsx, components/standalone-library-portal.tsx, GET /api/knjiznica/public-stats, GET /api/knjiznica/books): odijeljen od ostatka CMS-a radi čistog sučelja i velikog broja istovremenih korisnika. Redovitim korisnicima prikazuje isključivo AI tražilicu sadržaja i broj knjiga te skeniranih stranica u bazi, uz strogu izolaciju library_only računa (components/protected-route.tsx, contexts/auth-context.tsx)."
+      },
+      {
+        type: "novo",
+        text: "Samoposlužni zahtjev za pristup i javna pristupnica za nove članove (POST /api/knjiznica/request-access, POST /api/knjiznica/apply-membership, POST /api/admin/members/approve-membership): postojeći članovi putem gumba „Zatraži pristup” primaju jednokratnu aktivacijsku poveznicu s obveznim postavljanjem nove lozinke pri prvoj prijavi, dok nečlanovi putem „Želim postati član” ispunjavaju sva članska polja uz automatski sljedni redni broj i broj u matici, obvezni prihvat Statuta i etičkog kodeksa (www.rodoslovlje.hr) te automatski e-mail za uplatu s HUB-3 uplatnicom i 2D QR kodom. Nakon evidencije uplate administrator odobrava pristup i aktivira članstvo uz slanje obavijesti."
+      },
+      {
+        type: "novo",
+        text: "Administratorski nadzor knjižnice u realnom vremenu i trajna povijest pretraga (shema v43 — digital_library_search_history, digital_library_presence, POST/DELETE /api/knjiznica/presence, GET /api/knjiznica/admin-telemetry, app/api/knjiznica/ai-search/route.ts): svaka pretraga trajno se bilježi u bazu, a administrator vidi sve metrike, korisnike trenutno spojene na bazu, njihove aktivne upite uživo i pristupnice na čekanju (uz punu podršku u backupu i Dry-Run simulaciji)."
+      },
       {
         type: "novo",
         text: "Proširenje sheme knjižnice (v42 — lib/database.ts, src/db/schema/library.ts, src/db/client.ts, lib/backup.ts): u tablicu library_books dodana su polja is_digital, local_book_id, google_file_search_doc_name, digital_page_count, udk i digital_metadata uz migraciju, indekse, povrat starijih sigurnosnih kopija i Dry-Run provjeru."

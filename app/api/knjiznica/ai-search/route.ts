@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { DatabaseService } from '@/lib/database'
+import { DatabaseService, DigitalLibraryTelemetryDB } from '@/lib/database'
 import { requireModuleAccess } from '@/lib/module-auth-server'
 import {
   getDigitalLibraryStatusSummary,
@@ -53,11 +53,55 @@ export async function POST(request: NextRequest) {
       ? body.google_doc_name.trim()
       : null
 
+  const sessionKey =
+    typeof body.session_key === 'string' && body.session_key.trim()
+      ? body.session_key.trim()
+      : ''
+
+  if (sessionKey) {
+    DigitalLibraryTelemetryDB.upsertPresence({
+      sessionKey,
+      userId: auth.actor.id,
+      userName: auth.actor.name,
+      userEmail: auth.actor.email,
+      userRole: auth.actor.role,
+      status: 'searching',
+      currentQuery: query.slice(0, 240),
+    })
+  }
+
   try {
     const result = await searchDigitalLibraryWithGemini({
       query,
       googleDocName,
     })
+
+    DigitalLibraryTelemetryDB.insertSearchHistory({
+      userId: auth.actor.id,
+      userName: auth.actor.name,
+      userEmail: auth.actor.email,
+      userRole: auth.actor.role,
+      query,
+      googleDocName,
+      filteredBookTitle: result.filteredBook?.naslov || null,
+      sourcesCount: result.sources.length,
+      tookMs: result.tookMs,
+      modelUsed: result.model || null,
+      answerPreview: result.answer || null,
+    })
+
+    if (sessionKey) {
+      DigitalLibraryTelemetryDB.upsertPresence({
+        sessionKey,
+        userId: auth.actor.id,
+        userName: auth.actor.name,
+        userEmail: auth.actor.email,
+        userRole: auth.actor.role,
+        status: 'browsing',
+        currentQuery: null,
+        lastQuery: query.slice(0, 240),
+      })
+    }
 
     try {
       DatabaseService.insertLog({
@@ -73,6 +117,18 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(result)
   } catch (error: any) {
+    if (sessionKey) {
+      DigitalLibraryTelemetryDB.upsertPresence({
+        sessionKey,
+        userId: auth.actor.id,
+        userName: auth.actor.name,
+        userEmail: auth.actor.email,
+        userRole: auth.actor.role,
+        status: 'browsing',
+        currentQuery: null,
+      })
+    }
+
     const statusCode =
       typeof error?.statusCode === 'number'
         ? error.statusCode

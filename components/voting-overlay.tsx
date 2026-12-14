@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { usePathname } from "next/navigation"
 import { useAuth } from "@/contexts/auth-context"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -19,6 +20,7 @@ interface Poll {
 
 export function VotingOverlay() {
   const { user, isLoading: isAuthLoading } = useAuth()
+  const pathname = usePathname()
   const [activePoll, setActivePoll] = useState<Poll | null>(null)
   const [selectedOption, setSelectedOption] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -28,13 +30,17 @@ export function VotingOverlay() {
 
   useEffect(() => {
     if (isAuthLoading) return
+    if (pathname?.startsWith("/knjiznica") || user?.libraryOnly) {
+      setActivePoll(null)
+      return
+    }
 
     if (user && user.role !== "external") {
       fetchPolls()
     } else {
       setActivePoll(null)
     }
-  }, [user, isAuthLoading])
+  }, [user, isAuthLoading, pathname])
 
   const fetchPolls = async () => {
     if (!user) return

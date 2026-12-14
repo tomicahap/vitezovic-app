@@ -12,7 +12,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 42
+const DB_SCHEMA_VERSION = 43
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -119,6 +119,10 @@ function ensurePerformanceIndexes(conn: Database.Database) {
     'CREATE INDEX IF NOT EXISTS idx_external_users_invitation_token ON external_users(invitation_token)',
     'CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref)',
+    'CREATE INDEX IF NOT EXISTS idx_members_app_status ON members(membership_application_status)',
+    'CREATE INDEX IF NOT EXISTS idx_dl_search_history_created ON digital_library_search_history(created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_dl_search_history_user ON digital_library_search_history(user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_dl_presence_last_seen ON digital_library_presence(last_seen_at DESC)',
   ]
   for (const sql of indexStatements) {
     try { conn.exec(sql) } catch {}
@@ -1453,6 +1457,33 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
+    CREATE TABLE IF NOT EXISTS digital_library_search_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_email TEXT,
+      user_role TEXT DEFAULT 'member',
+      query TEXT NOT NULL,
+      google_doc_name TEXT,
+      filtered_book_title TEXT,
+      sources_count INTEGER DEFAULT 0,
+      took_ms INTEGER DEFAULT 0,
+      model_used TEXT,
+      answer_preview TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS digital_library_presence (
+      session_key TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_email TEXT,
+      user_role TEXT DEFAULT 'member',
+      status TEXT DEFAULT 'browsing',
+      current_query TEXT,
+      last_query TEXT,
+      connected_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL
+    );
   `);
 } catch (e) {}
 
@@ -1714,6 +1745,11 @@ try { db.exec('ALTER TABLE members ADD COLUMN foreign_languages TEXT') } catch (
 try { db.exec('ALTER TABLE members ADD COLUMN do_not_contact INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE members ADD COLUMN do_not_contact_date TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE members ADD COLUMN do_not_contact_note TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE members ADD COLUMN statute_accepted INTEGER DEFAULT 0') } catch (e) {}
+try { db.exec('ALTER TABLE members ADD COLUMN statute_accepted_at TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE members ADD COLUMN membership_application_status TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE members ADD COLUMN membership_approved_at TEXT') } catch (e) {}
+try { db.exec('ALTER TABLE members ADD COLUMN membership_approved_by TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN birthdayEmailSubject TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN birthdayEmailBody TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN missingDataEmailSubject TEXT') } catch (e) {}
@@ -1843,6 +1879,33 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
+    CREATE TABLE IF NOT EXISTS digital_library_search_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_email TEXT,
+      user_role TEXT DEFAULT 'member',
+      query TEXT NOT NULL,
+      google_doc_name TEXT,
+      filtered_book_title TEXT,
+      sources_count INTEGER DEFAULT 0,
+      took_ms INTEGER DEFAULT 0,
+      model_used TEXT,
+      answer_preview TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS digital_library_presence (
+      session_key TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_email TEXT,
+      user_role TEXT DEFAULT 'member',
+      status TEXT DEFAULT 'browsing',
+      current_query TEXT,
+      last_query TEXT,
+      connected_at TEXT NOT NULL,
+      last_seen_at TEXT NOT NULL
+    );
   `)
 } catch (e) {}
 try { db.pragma(`user_version = ${DB_SCHEMA_VERSION}`) } catch (e) {}
@@ -2579,6 +2642,11 @@ export class DatabaseService {
         'ALTER TABLE members ADD COLUMN do_not_contact INTEGER DEFAULT 0',
         'ALTER TABLE members ADD COLUMN do_not_contact_date TEXT',
         'ALTER TABLE members ADD COLUMN do_not_contact_note TEXT',
+        'ALTER TABLE members ADD COLUMN statute_accepted INTEGER DEFAULT 0',
+        'ALTER TABLE members ADD COLUMN statute_accepted_at TEXT',
+        'ALTER TABLE members ADD COLUMN membership_application_status TEXT',
+        'ALTER TABLE members ADD COLUMN membership_approved_at TEXT',
+        'ALTER TABLE members ADD COLUMN membership_approved_by TEXT',
         'ALTER TABLE members ADD COLUMN status_clana TEXT DEFAULT "AKTIVAN"',
         'ALTER TABLE members ADD COLUMN datum_zadnje_uplate TEXT',
         'ALTER TABLE members ADD COLUMN is_temp_password INTEGER DEFAULT 0',
@@ -2874,6 +2942,33 @@ export class DatabaseService {
           );
           CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
           CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
+          CREATE TABLE IF NOT EXISTS digital_library_search_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id TEXT NOT NULL,
+            user_name TEXT NOT NULL,
+            user_email TEXT,
+            user_role TEXT DEFAULT 'member',
+            query TEXT NOT NULL,
+            google_doc_name TEXT,
+            filtered_book_title TEXT,
+            sources_count INTEGER DEFAULT 0,
+            took_ms INTEGER DEFAULT 0,
+            model_used TEXT,
+            answer_preview TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+          );
+          CREATE TABLE IF NOT EXISTS digital_library_presence (
+            session_key TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            user_name TEXT NOT NULL,
+            user_email TEXT,
+            user_role TEXT DEFAULT 'member',
+            status TEXT DEFAULT 'browsing',
+            current_query TEXT,
+            last_query TEXT,
+            connected_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL
+          );
         `)
       } catch {}
       try {
@@ -3527,6 +3622,220 @@ export const MailReadsDB = {
     } catch (e) {
       console.error('[MailReadsDB] Error fetching reads by thread IDs:', e)
       return {}
+    }
+  },
+}
+
+export const DigitalLibraryTelemetryDB = {
+  getPublicLibraryStats(): { totalBooks: number; totalScannedPages: number } {
+    try {
+      const row = db
+        .prepare(
+          `SELECT
+             COUNT(*) AS totalBooks,
+             COALESCE(SUM(COALESCE(digital_page_count, stranice, 0)), 0) AS totalScannedPages
+           FROM library_books
+           WHERE COALESCE(is_digital, 0) = 1`
+        )
+        .get() as any
+      return {
+        totalBooks: Number(row?.totalBooks || 0),
+        totalScannedPages: Number(row?.totalScannedPages || 0),
+      }
+    } catch {
+      return { totalBooks: 0, totalScannedPages: 0 }
+    }
+  },
+
+  insertSearchHistory(entry: {
+    userId: string
+    userName: string
+    userEmail?: string | null
+    userRole?: string
+    query: string
+    googleDocName?: string | null
+    filteredBookTitle?: string | null
+    sourcesCount?: number
+    tookMs?: number
+    modelUsed?: string | null
+    answerPreview?: string | null
+  }) {
+    try {
+      const res = db
+        .prepare(
+          `INSERT INTO digital_library_search_history (
+             user_id, user_name, user_email, user_role, query,
+             google_doc_name, filtered_book_title, sources_count, took_ms, model_used, answer_preview, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          String(entry.userId || 'unknown'),
+          String(entry.userName || 'Korisnik'),
+          entry.userEmail ? String(entry.userEmail) : null,
+          String(entry.userRole || 'member'),
+          String(entry.query || '').trim(),
+          entry.googleDocName || null,
+          entry.filteredBookTitle || null,
+          Number(entry.sourcesCount || 0),
+          Number(entry.tookMs || 0),
+          entry.modelUsed || null,
+          entry.answerPreview ? String(entry.answerPreview).slice(0, 600) : null,
+          new Date().toISOString()
+        )
+      return Number(res.lastInsertRowid || 0)
+    } catch (e) {
+      console.error('[DigitalLibraryTelemetryDB] insertSearchHistory error:', e)
+      return 0
+    }
+  },
+
+  listSearchHistory(options?: { limit?: number; search?: string }) {
+    try {
+      const limit = Math.min(Math.max(Number(options?.limit || 100), 1), 500)
+      const q = (options?.search || '').trim()
+      if (q) {
+        const pattern = `%${q}%`
+        return db
+          .prepare(
+            `SELECT * FROM digital_library_search_history
+             WHERE query LIKE ? OR user_name LIKE ? OR user_email LIKE ? OR COALESCE(filtered_book_title, '') LIKE ?
+             ORDER BY datetime(created_at) DESC, id DESC
+             LIMIT ?`
+          )
+          .all(pattern, pattern, pattern, pattern, limit) as any[]
+      }
+      return db
+        .prepare(
+          `SELECT * FROM digital_library_search_history
+           ORDER BY datetime(created_at) DESC, id DESC
+           LIMIT ?`
+        )
+        .all(limit) as any[]
+    } catch (e) {
+      console.error('[DigitalLibraryTelemetryDB] listSearchHistory error:', e)
+      return []
+    }
+  },
+
+  getSearchStats() {
+    try {
+      const todayPrefix = new Date().toISOString().slice(0, 10)
+      const totals = db
+        .prepare(
+          `SELECT
+             COUNT(*) AS totalSearches,
+             COUNT(DISTINCT COALESCE(NULLIF(TRIM(user_email), ''), user_id)) AS uniqueSearchers
+           FROM digital_library_search_history`
+        )
+        .get() as any
+      const todayRow = db
+        .prepare(
+          `SELECT COUNT(*) AS searchesToday
+           FROM digital_library_search_history
+           WHERE created_at LIKE ?`
+        )
+        .get(`${todayPrefix}%`) as any
+      return {
+        totalSearches: Number(totals?.totalSearches || 0),
+        uniqueSearchers: Number(totals?.uniqueSearchers || 0),
+        searchesToday: Number(todayRow?.searchesToday || 0),
+      }
+    } catch {
+      return { totalSearches: 0, uniqueSearchers: 0, searchesToday: 0 }
+    }
+  },
+
+  upsertPresence(data: {
+    sessionKey: string
+    userId: string
+    userName: string
+    userEmail?: string | null
+    userRole?: string
+    status?: 'browsing' | 'searching'
+    currentQuery?: string | null
+    lastQuery?: string | null
+  }) {
+    const key = String(data.sessionKey || '').trim().slice(0, 120)
+    if (!key) return
+    const now = new Date().toISOString()
+    try {
+      const existing = db
+        .prepare('SELECT session_key, connected_at, last_query FROM digital_library_presence WHERE session_key = ?')
+        .get(key) as any
+      const status = data.status === 'searching' ? 'searching' : 'browsing'
+      const currentQuery =
+        data.currentQuery !== undefined ? data.currentQuery : status === 'browsing' ? null : null
+      const lastQuery =
+        data.lastQuery !== undefined && data.lastQuery !== null
+          ? data.lastQuery
+          : existing?.last_query || null
+
+      if (existing) {
+        db.prepare(
+          `UPDATE digital_library_presence
+           SET user_id = ?, user_name = ?, user_email = ?, user_role = ?,
+               status = ?, current_query = ?, last_query = ?, last_seen_at = ?
+           WHERE session_key = ?`
+        ).run(
+          String(data.userId || 'unknown'),
+          String(data.userName || 'Korisnik'),
+          data.userEmail ? String(data.userEmail) : null,
+          String(data.userRole || 'member'),
+          status,
+          currentQuery,
+          lastQuery,
+          now,
+          key
+        )
+      } else {
+        db.prepare(
+          `INSERT INTO digital_library_presence (
+             session_key, user_id, user_name, user_email, user_role,
+             status, current_query, last_query, connected_at, last_seen_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          key,
+          String(data.userId || 'unknown'),
+          String(data.userName || 'Korisnik'),
+          data.userEmail ? String(data.userEmail) : null,
+          String(data.userRole || 'member'),
+          status,
+          currentQuery,
+          lastQuery,
+          now,
+          now
+        )
+      }
+
+      // Očisti vrlo stare neaktivne zapise (> 24 sata)
+      const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+      db.prepare('DELETE FROM digital_library_presence WHERE last_seen_at < ?').run(dayAgo)
+    } catch (e) {
+      console.error('[DigitalLibraryTelemetryDB] upsertPresence error:', e)
+    }
+  },
+
+  removePresence(sessionKey: string) {
+    const key = String(sessionKey || '').trim()
+    if (!key) return
+    try {
+      db.prepare('DELETE FROM digital_library_presence WHERE session_key = ?').run(key)
+    } catch {}
+  },
+
+  listActivePresence(withinSeconds = 75) {
+    try {
+      const cutoff = new Date(Date.now() - withinSeconds * 1000).toISOString()
+      return db
+        .prepare(
+          `SELECT * FROM digital_library_presence
+           WHERE last_seen_at >= ?
+           ORDER BY CASE WHEN status = 'searching' THEN 0 ELSE 1 END, last_seen_at DESC`
+        )
+        .all(cutoff) as any[]
+    } catch (e) {
+      console.error('[DigitalLibraryTelemetryDB] listActivePresence error:', e)
+      return []
     }
   },
 }

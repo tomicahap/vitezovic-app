@@ -97,6 +97,8 @@ export async function GET(request: NextRequest) {
       ai_cache: safeAll('ai_cache'),
       book_index_settings: safeAll('book_index_settings'),
       book_index_search_usage: safeAll('book_index_search_usage'),
+      digital_library_search_history: safeAll('digital_library_search_history'),
+      digital_library_presence: safeAll('digital_library_presence'),
       settings: DatabaseService.getSettings(),
       activity_logs: DatabaseService.getLogs(10000),
       donations: donationsData,

@@ -127,6 +127,11 @@ export interface Member {
   doNotContact?: boolean
   doNotContactDate?: string
   doNotContactNote?: string
+  statuteAccepted?: boolean
+  statuteAcceptedAt?: string | null
+  membershipApplicationStatus?: string | null
+  membershipApprovedAt?: string | null
+  membershipApprovedBy?: string | null
   lastPayment?: string
   expiry?: string
   allPayments?: string
@@ -261,12 +266,13 @@ export function MembersProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  // Load members only when authenticated and not on public pages or external-only accounts
+  // Load members only when authenticated and not on public pages, standalone library, or restricted accounts
   useEffect(() => {
     if (
       pathname?.startsWith('/dopuna-podataka') ||
       pathname?.startsWith('/pozivnica') ||
-      pathname?.startsWith('/ocjena-istrazivanja')
+      pathname?.startsWith('/ocjena-istrazivanja') ||
+      pathname?.startsWith('/knjiznica')
     ) return
 
     if (!user) {
@@ -276,7 +282,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    if (user.role === 'external') {
+    if (user.role === 'external' || user.libraryOnly) {
       loadedForUserKeyRef.current = `${user.id}:${user.role}`
       setMembers([])
       setIsLoaded(true)
@@ -304,7 +310,7 @@ export function MembersProvider({ children }: { children: ReactNode }) {
   // Auto-create member record for logged-in user if not exists
   useEffect(() => {
     if (!isLoaded || !user) return
-    if (user.role === 'external') return
+    if (user.role === 'external' || user.libraryOnly) return
     const memberRole = user.role
 
     // CRITICAL: Administrator is NOT a member and must never be in the register

@@ -44,8 +44,9 @@ import {
 } from "@/components/ui/dropdown-menu"
 import {
   Pencil, Plus, DollarSign, Trash2, Mail, User, FileText, FileDown,
-  ArrowLeft, CheckCircle, CheckCircle2, XCircle, Star, ShieldOff, UserCheck, Check, X, Cake, MoreVertical, Ban, Archive,
+  ArrowLeft, CheckCircle, CheckCircle2, XCircle, Star, ShieldOff, UserCheck, Check, X, Cake, MoreVertical, Ban, Archive, BookOpen,
 } from "lucide-react"
+import { toast } from "sonner"
 import { InvitationPreviewDialog, formatInvitationDateTime } from "@/components/invitation-preview-dialog"
 import { PaymentReminderDialog } from "@/components/payment-reminder-dialog"
 import { BirthdayEmailDialog } from "@/components/birthday-email-dialog"
@@ -61,7 +62,8 @@ import {
 export default function MemberDetailsPage() {
   const params = useParams()
   const router = useRouter()
-  const { members, updateMember, deleteMember, addPayment, updatePayment, deletePayment, getMemberById } = useMembers()
+  const { members, updateMember, deleteMember, addPayment, updatePayment, deletePayment, getMemberById, reloadMembers } = useMembers()
+  const [approvingMembership, setApprovingMembership] = React.useState(false)
   const { settings } = useSettings()
   const { user } = useAuth()
   const { addLog } = useActivityLog()
@@ -1047,6 +1049,53 @@ export default function MemberDetailsPage() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {user?.role === 'admin' && member.membershipApplicationStatus === 'pending_payment' && !member.doNotContact && (
+        <div className="mx-4 md:mx-6 mt-4 rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3.5 text-[#1B2B36] shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <BookOpen className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1 text-sm">
+              <p className="font-bold text-amber-950">
+                Nova pristupnica putem Digitalne knjižnice — čeka odobrenje administratora
+              </p>
+              <p className="text-xs text-amber-900 leading-relaxed">
+                {(member.payments?.length || 0) > 0
+                  ? `Evidentirana je uplata (${member.payments?.length}). Možete odobriti pristup i aktivirati članstvo kako bi sustav poslao poveznicu za ulaz u Digitalnu knjižnicu.`
+                  : 'Nakon što evidentirate uplatu članarine u kartonu člana, kliknite na gumb za odobrenje pristupa i aktivaciju članstva.'}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            disabled={approvingMembership}
+            onClick={async () => {
+              setApprovingMembership(true)
+              try {
+                const res = await fetch('/api/admin/members/approve-membership', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ memberId: member.id }),
+                })
+                const data = await res.json().catch(() => ({}))
+                if (!res.ok) {
+                  toast.error(data?.error || 'Odobrenje članstva nije uspjelo.')
+                  return
+                }
+                toast.success(data?.message || 'Članstvo je aktivirano i poslana je obavijest e-poštom.')
+                await reloadMembers()
+              } catch {
+                toast.error('Mrežna pogreška pri odobravanju članstva.')
+              } finally {
+                setApprovingMembership(false)
+              }
+            }}
+            className="rounded-full h-10 px-5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs gap-2 shrink-0"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            {approvingMembership ? 'Odobravanje…' : 'Odobri pristup i aktiviraj članstvo'}
+          </Button>
         </div>
       )}
 

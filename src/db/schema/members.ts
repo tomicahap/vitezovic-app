@@ -80,6 +80,11 @@ export const members = sqliteTable('members', {
   do_not_contact: integer('do_not_contact').default(0),
   do_not_contact_date: text('do_not_contact_date'),
   do_not_contact_note: text('do_not_contact_note'),
+  statute_accepted: integer('statute_accepted').default(0),
+  statute_accepted_at: text('statute_accepted_at'),
+  membership_application_status: text('membership_application_status'),
+  membership_approved_at: text('membership_approved_at'),
+  membership_approved_by: text('membership_approved_by'),
 
   createdAt: text('created_at').default(sql`CURRENT_TIMESTAMP`),
   updatedAt: text('updated_at').default(sql`CURRENT_TIMESTAMP`),

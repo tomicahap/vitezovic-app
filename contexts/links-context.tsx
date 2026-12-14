@@ -61,7 +61,11 @@ export function LinksProvider({ children }: { children: ReactNode }) {
   }, [fetchLinks])
 
   useEffect(() => {
-    if (pathname?.startsWith('/dopuna-podataka') || pathname?.startsWith('/pozivnica')) return
+    if (
+      pathname?.startsWith('/dopuna-podataka') ||
+      pathname?.startsWith('/pozivnica') ||
+      pathname?.startsWith('/knjiznica')
+    ) return
     if (!user) {
       hasTriggeredInitialLoadRef.current = false
       inFlightRef.current = null

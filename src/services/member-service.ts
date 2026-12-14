@@ -114,6 +114,14 @@ export class MemberService {
         (safeMember.do_not_contact ?? safeMember.doNotContact) === true,
       doNotContactDate: safeMember.do_not_contact_date ?? safeMember.doNotContactDate ?? '',
       doNotContactNote: safeMember.do_not_contact_note ?? safeMember.doNotContactNote ?? '',
+      statuteAccepted:
+        (safeMember.statute_accepted ?? safeMember.statuteAccepted) === 1 ||
+        (safeMember.statute_accepted ?? safeMember.statuteAccepted) === true,
+      statuteAcceptedAt: safeMember.statute_accepted_at ?? safeMember.statuteAcceptedAt ?? null,
+      membershipApplicationStatus:
+        safeMember.membership_application_status ?? safeMember.membershipApplicationStatus ?? null,
+      membershipApprovedAt: safeMember.membership_approved_at ?? safeMember.membershipApprovedAt ?? null,
+      membershipApprovedBy: safeMember.membership_approved_by ?? safeMember.membershipApprovedBy ?? null,
     };
   }
 
@@ -243,6 +251,16 @@ export class MemberService {
       do_not_contact: m.doNotContact ?? m.do_not_contact,
       do_not_contact_date: normalizeDateField(m.doNotContactDate ?? m.do_not_contact_date),
       do_not_contact_note: m.doNotContactNote ?? m.do_not_contact_note,
+      statute_accepted: m.statuteAccepted ?? m.statute_accepted,
+      statute_accepted_at: m.statuteAcceptedAt ?? m.statute_accepted_at,
+      membership_application_status:
+        m.membershipApplicationStatus !== undefined
+          ? m.membershipApplicationStatus
+          : m.membership_application_status,
+      membership_approved_at:
+        m.membershipApprovedAt !== undefined ? m.membershipApprovedAt : m.membership_approved_at,
+      membership_approved_by:
+        m.membershipApprovedBy !== undefined ? m.membershipApprovedBy : m.membership_approved_by,
     };
 
     // Ensure we only stringify if it's not already a string
@@ -275,6 +293,7 @@ export class MemberService {
       'is_temp_password',
       'do_not_contact',
       'data_form_single_use',
+      'statute_accepted',
     ];
     booleanFields.forEach((field) => {
       if (payload[field] !== undefined && payload[field] !== null) {

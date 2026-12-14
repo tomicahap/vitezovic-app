@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
@@ -254,17 +255,25 @@ export function LoginForm() {
                 </Button>
               </form>
 
-              <div className="mt-5 text-center">
+              <div className="mt-5 text-center space-y-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     setForgotMode(true)
                     setError("")
                   }}
-                  className="text-xs font-semibold text-[#1E3A5F] hover:text-[#1F77C5] hover:underline transition-colors"
+                  className="text-xs font-semibold text-[#1E3A5F] hover:text-[#1F77C5] hover:underline transition-colors block mx-auto"
                 >
                   Zaboravili ste lozinku? Postavite novu putem e-pošte
                 </button>
+                <div className="pt-2 border-t border-border">
+                  <Link
+                    href="/knjiznica"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7C2D12] hover:text-[#1E3A5F] hover:underline transition-colors"
+                  >
+                    Samostalna Digitalna knjižnica za članove →
+                  </Link>
+                </div>
               </div>
             </>
           )}
