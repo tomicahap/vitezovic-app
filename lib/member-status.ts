@@ -105,13 +105,19 @@ export function computeMemberStates(
   const datum_zadnje_uplate = lastPaymentDate ? lastPaymentDate.toISOString().split('T')[0] : null;
 
   let isExpelled = member.expelled || member.deceased;
+  const isPendingApplication =
+    (member as any).membershipApplicationStatus === 'pending_payment' ||
+    (member as any).membership_application_status === 'pending_payment';
 
-  let membershipStatus: 'active' | 'expired' = 'active';
+  let membershipStatus: Member['status'] = 'active';
   let finStatus: 'paid' | 'overdue' | 'pending' = 'paid';
 
   if (isExpelled) {
     membershipStatus = 'expired';
     finStatus = 'pending'; // Više se financijski ne kontrolira
+  } else if (isPendingApplication) {
+    membershipStatus = 'pending';
+    finStatus = lastPaymentDate ? 'paid' : 'pending';
   } else if (member.honorary || member.exemptFromPayment) {
     membershipStatus = 'active';
     finStatus = 'paid';
@@ -158,7 +164,14 @@ export function computeMemberStates(
   }
 
   // Generate legacy outputs for backwards compat, mapping them to the old constants
-  const status_clana = membershipStatus === 'active' ? (finStatus === 'paid' ? 'AKTIVAN' : 'DUG') : 'ISPISAN';
+  const status_clana: 'AKTIVAN' | 'DUG' | 'ISPISAN' =
+    membershipStatus === 'pending'
+      ? 'DUG'
+      : membershipStatus === 'active'
+        ? finStatus === 'paid'
+          ? 'AKTIVAN'
+          : 'DUG'
+        : 'ISPISAN';
 
   return { 
     status: membershipStatus, 

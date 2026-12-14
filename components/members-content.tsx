@@ -1,7 +1,8 @@
 "use client"
 
 import * as React from "react"
-import { Search, X, Mail, Download, UserPlus, Pencil, Filter, ChevronLeft, ChevronRight, AlertTriangle, Trash2, ArrowUp, ArrowDown, ArrowUpDown, Phone, Euro, Award, Wrench, Medal, Cake, FileText, ChevronDown, History, Ban, Users, Landmark, KeyRound, Hash } from "lucide-react"
+import { toast } from "sonner"
+import { Search, X, Mail, Download, UserPlus, Pencil, Filter, ChevronLeft, ChevronRight, AlertTriangle, Trash2, ArrowUp, ArrowDown, ArrowUpDown, Phone, Euro, Award, Wrench, Medal, Cake, FileText, ChevronDown, History, Ban, Users, Landmark, KeyRound, Hash, Copy } from "lucide-react"
 import { SectionTabsBar } from "@/components/ui/section-tabs"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
@@ -776,6 +777,23 @@ export function MembersContent() {
               )}
               {memberActions.uvezi_clanove && <MembersImportDialog />}
               {canEdit && <AddMemberDialog />}
+              {isAdmin && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="gap-2 border-[#CEA369] bg-amber-50/70 hover:bg-amber-100/70 text-[#1B2B36]"
+                  onClick={() => {
+                    const url = `${window.location.origin}/pristupnica`
+                    navigator.clipboard?.writeText(url)
+                    toast.success(`Link pristupnice kopiran: ${url}`)
+                  }}
+                  title="Kopiraj javni link pristupnice za preusmjeravanje s web stranice društva"
+                >
+                  <Copy className="h-4 w-4 text-[#b58442]" />
+                  <span className="hidden sm:inline">Kopiraj link pristupnice</span>
+                  <span className="sm:hidden">Link upisa</span>
+                </Button>
+              )}
             </div>
             {selectedMemberIds.length > 0 && canEdit && (
               <Button className="gap-2 bg-red-600 text-white hover:bg-red-700" onClick={handleDeleteSelected}>
@@ -789,6 +807,27 @@ export function MembersContent() {
 
         {activeTab === 'members' ? (
           <>
+            {isAdmin &&
+              members.filter((m) => m.membershipApplicationStatus === 'pending_payment').length > 0 && (
+                <div className="mb-4 rounded-xl border-2 border-amber-300 bg-amber-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 text-xs sm:text-sm text-[#1B2B36]">
+                    <UserPlus className="h-4 w-4 text-amber-700 shrink-0" />
+                    <span>
+                      <strong>Nove prijave za članstvo ({members.filter((m) => m.membershipApplicationStatus === 'pending_payment').length}):</strong>{" "}
+                      članovi su predali pristupnicu i dobili uputu za uplatu članarine.
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setStatusFilter('pending')}
+                    className="h-8 rounded-full bg-[#1B2B36] text-[#F2EFE9] border border-[#CEA369] hover:bg-[#1B2B36]/90 text-xs font-bold shrink-0"
+                  >
+                    Prikaži prijave na čekanju
+                  </Button>
+                </div>
+              )}
+
             {/* Filters */}
             <div className="mb-6 rounded-xl border border-border bg-card p-4 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/70">

@@ -19,6 +19,18 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
     isLatest: true,
     changes: [
       {
+        type: "poboljsanje",
+        text: "Optimizacija pretrage Digitalne knjižnice (< 100 ms katalog, 2–4 s AI odgovor — lib/digital-library-ai.ts, app/api/knjiznica/ai-search/route.ts, app/api/knjiznica/instant-search/route.ts, components/digital-library-ai-search.tsx, components/standalone-library-portal.tsx): uklonjeni su spori pozivi models.list() i Pro modeli iz pretrage te je fiksiran brzi lanac gemini-3.5-flash-lite → gemini-3.0-flash → gemini-2.5-flash-lite uz strogi 15-sekundni AbortController timeout, thinkingConfig { thinkingBudget: 0 }, maxOutputTokens: 1000 i topK: 5. Dodana je trenutačna lokalna SQLite pretraga pojmova tijekom tipkanja, jasan status napretka uz gumb „AI pretraga sadržaja knjiga” te dijagnostika duration_ms i model_used."
+      },
+      {
+        type: "poboljsanje",
+        text: "Sažeti opisni AI odgovori, razina prikaza stranica i točan zbroj skeniranih stranica (lib/digital-library-ai.ts, app/api/knjiznica/ai-search/route.ts, lib/database.ts, app/api/knjiznica/sync-digital-book/route.ts): AI sada vraća sažet opisni kontekst umjesto prepisivanja cijelih stranica, obični korisnici vide isključivo stranicu fizičke knjige bez PDF stranice i sirovih ulomaka, dok članovi tijela Društva, moderatori i administrator vide i PDF stranicu i citirane odlomke. Ispravljen je izračun ukupnog broja skeniranih stranica iz svih PDF/digitalnih polja metapodataka."
+      },
+      {
+        type: "novo",
+        text: "Posebna javna poveznica za registraciju novih članova (/pristupnica i /registracija — app/pristupnica/page.tsx, app/registracija/page.tsx, components/membership-application-form.tsx, app/api/knjiznica/apply-membership/route.ts) i višestruke obavijesti administratoru (components/pending-members-indicator.tsx, components/dashboard-content.tsx, components/app-sidebar.tsx, components/desktop-header-nav.tsx, components/members-content.tsx): sve prijave s web stranice mogu se izravno preusmjeriti na /pristupnica. Po predaji sustav kandidatu šalje e-mail s pregledom svih upisanih podataka, jednokratnom poveznicom za eventualnu dopunu praznih polja i uputama za uplatu članarine (HUB-3 + 2D QR), dok administrator odmah dobiva obavijest e-poštom, stalni banner na Nadzornoj ploči, globalnu značku u zaglavlju, brojač na stavci Članovi i pregled u prozoru „Što je novo?”."
+      },
+      {
         type: "novo",
         text: "Potpuno odvojeni članski portal Digitalne knjižnice (/knjiznica — app/knjiznica/page.tsx, components/standalone-library-portal.tsx, GET /api/knjiznica/public-stats, GET /api/knjiznica/books): odijeljen od ostatka CMS-a radi čistog sučelja i velikog broja istovremenih korisnika. Redovitim korisnicima prikazuje isključivo AI tražilicu sadržaja i broj knjiga te skeniranih stranica u bazi, uz strogu izolaciju library_only računa (components/protected-route.tsx, contexts/auth-context.tsx)."
       },

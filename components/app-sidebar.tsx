@@ -36,10 +36,12 @@ import {
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
 import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
+import { PendingMembersIndicator } from "@/components/pending-members-indicator"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useAuth } from "@/contexts/auth-context"
 import { useSettings } from "@/contexts/settings-context"
+import { useMembers } from "@/contexts/members-context"
 import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
 import { useGmailUnreadCount } from "@/lib/gmail-unread-client"
 
@@ -188,9 +190,15 @@ export function AppFooter() {
 export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
   const { user, logout } = useAuth()
   const { settings } = useSettings()
+  const { members } = useMembers()
   const { zoomed, toggle: toggleZoom } = useA11yZoom()
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false)
   const [collapsed, setCollapsed] = React.useState(false)
+
+  const pendingApplicationsCount = React.useMemo(() => {
+    if (user?.role !== "admin") return 0
+    return members.filter((m) => m.membershipApplicationStatus === "pending_payment").length
+  }, [user?.role, members])
 
   const canAccessGmail = React.useMemo(() => {
     if (!user) return false
@@ -354,6 +362,7 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
                 const Icon = item.icon
                 const isActive = activeItem === item.id
                 const showUnreadBadge = item.id === "gmail" && gmailUnreadCount > 0
+                const showPendingMembersBadge = item.id === "members" && pendingApplicationsCount > 0
                 return (
                   <li key={item.id}>
                     <Link
@@ -361,6 +370,8 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
                       title={
                         showUnreadBadge
                           ? `E-pošta (${gmailUnreadCount} nepročitanih)`
+                          : showPendingMembersBadge
+                          ? `Članovi (${pendingApplicationsCount} novih prijava na čekanju)`
                           : isCollapsed
                           ? item.label
                           : undefined
@@ -378,12 +389,18 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
                         <Icon
                           className={cn(
                             "h-5 w-5 md:h-4 md:w-4 shrink-0",
-                            showUnreadBadge && "text-red-600"
+                            showUnreadBadge && "text-red-600",
+                            showPendingMembersBadge && "text-amber-600"
                           )}
                         />
                         {showUnreadBadge && isCollapsed && (
                           <span className="absolute -top-1.5 -right-2 min-w-[17px] h-[17px] px-1 rounded-full bg-red-600 text-white text-[9px] font-bold font-mono leading-none flex items-center justify-center ring-2 ring-sidebar shadow-xs">
                             {unreadLabel}
+                          </span>
+                        )}
+                        {showPendingMembersBadge && isCollapsed && (
+                          <span className="absolute -top-1.5 -right-2 min-w-[17px] h-[17px] px-1 rounded-full bg-amber-600 text-white text-[9px] font-bold font-mono leading-none flex items-center justify-center ring-2 ring-sidebar shadow-xs">
+                            {pendingApplicationsCount}
                           </span>
                         )}
                       </span>
@@ -394,6 +411,14 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
                           title={`${gmailUnreadCount} nepročitanih e-mailova`}
                         >
                           {unreadLabel}
+                        </span>
+                      )}
+                      {!isCollapsed && showPendingMembersBadge && (
+                        <span
+                          className="ml-auto inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-full bg-amber-600 text-white text-[11px] font-bold font-mono leading-none shadow-xs ring-2 ring-amber-500/25 shrink-0"
+                          title={`${pendingApplicationsCount} novih prijava za članstvo čeka odobrenje`}
+                        >
+                          {pendingApplicationsCount}
                         </span>
                       )}
                     </Link>
@@ -505,6 +530,7 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
         </Link>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <PendingMembersIndicator compact />
           <BirthdayIndicatorButton compact />
           <GlobalQuickSearch variant="icon" />
           {user && (

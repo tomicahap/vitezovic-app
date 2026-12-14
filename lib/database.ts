@@ -3249,6 +3249,47 @@ export class DatabaseService {
         }
       } catch (e) {}
 
+      const pendingApplications: Array<{
+        id: number
+        name: string
+        email: string
+        registryNumber: string
+        createdAt: string | null
+        paymentsCount: number
+      }> = [];
+      try {
+        const pendingRows = db
+          .prepare(
+            `SELECT id, name, email, registryNumber, membershipNumber, payments, created_at
+             FROM members
+             WHERE membership_application_status = 'pending_payment' AND role != 'admin'
+             ORDER BY datetime(created_at) DESC, id DESC`
+          )
+          .all() as any[];
+
+        for (const r of pendingRows) {
+          let paymentsList: any[] = [];
+          try {
+            paymentsList = r.payments ? JSON.parse(r.payments) : [];
+          } catch {}
+          const paidTableRow = db
+            .prepare('SELECT COUNT(*) AS c FROM payments WHERE memberId = ?')
+            .get(Number(r.id)) as any;
+          const paymentsCount = Math.max(
+            Array.isArray(paymentsList) ? paymentsList.length : 0,
+            Number(paidTableRow?.c || 0)
+          );
+          pendingApplications.push({
+            id: Number(r.id),
+            name: String(r.name || ''),
+            email: String(r.email || ''),
+            registryNumber: String(r.registryNumber || r.membershipNumber || ''),
+            createdAt: r.created_at || null,
+            paymentsCount,
+          });
+        }
+      } catch (e) {}
+
       const totalNew = (newMembers?.count || 0) + 
                        (newMeetings?.count || 0) + 
                        (newLectures?.count || 0) + 
@@ -3264,6 +3305,8 @@ export class DatabaseService {
 
       return {
         totalNew,
+        pendingApplicationsCount: pendingApplications.length,
+        pendingApplications,
         newMembers: newMembers?.count || 0,
         newMemberNames,
         newMeetings: newMeetings?.count || 0,
@@ -3290,6 +3333,8 @@ export class DatabaseService {
       console.error('Error in getDashboardSummarySince:', error);
       return {
         totalNew: 0,
+        pendingApplicationsCount: 0,
+        pendingApplications: [],
         newMembers: 0,
         newMemberNames: [],
         newMeetings: 0,
@@ -3626,24 +3671,125 @@ export const MailReadsDB = {
   },
 }
 
-export const DigitalLibraryTelemetryDB = {
-  getPublicLibraryStats(): { totalBooks: number; totalScannedPages: number } {
+function parsePositivePageNumber(val: unknown): number {
+  if (val === null || val === undefined || val === '') return 0
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val > 0 ? Math.trunc(val) : 0
+  }
+  const str = String(val).trim()
+  if (!str) return 0
+  if (/^\d+$/.test(str)) {
+    const n = Number.parseInt(str, 10)
+    return Number.isFinite(n) && n > 0 ? n : 0
+  }
+  const matches = str.match(/\d+/g)
+  if (!matches) return 0
+  let maxVal = 0
+  for (const m of matches) {
+    const n = Number.parseInt(m, 10)
+    if (Number.isFinite(n) && n > maxVal && n < 50000) {
+      maxVal = n
+    }
+  }
+  return maxVal
+}
+
+function resolveBookScannedPageCount(row: any): number {
+  const candidates: number[] = []
+  candidates.push(parsePositivePageNumber(row?.digital_page_count))
+  candidates.push(parsePositivePageNumber(row?.stranice))
+
+  let meta: Record<string, any> | null = null
+  if (row?.digital_metadata && typeof row.digital_metadata === 'object') {
+    meta = row.digital_metadata
+  } else if (typeof row?.digital_metadata === 'string' && row.digital_metadata.trim()) {
     try {
-      const row = db
+      const parsed = JSON.parse(row.digital_metadata)
+      if (parsed && typeof parsed === 'object') meta = parsed
+    } catch {}
+  }
+
+  if (meta) {
+    const sources: Array<Record<string, any>> = [meta]
+    if (meta.google_custom_metadata && typeof meta.google_custom_metadata === 'object') {
+      sources.push(meta.google_custom_metadata)
+    }
+    const keys = [
+      'pdf_page_count',
+      'pdf_pages',
+      'scanned_pages',
+      'total_pages',
+      'page_count',
+      'pages',
+      'num_pages',
+      'broj_stranica',
+      'stranice',
+    ]
+    for (const src of sources) {
+      for (const k of keys) {
+        candidates.push(parsePositivePageNumber(src[k]))
+      }
+    }
+  }
+
+  return candidates.reduce((max, cur) => (cur > max ? cur : max), 0)
+}
+
+export const DigitalLibraryTelemetryDB = {
+  getPublicLibraryStats(): {
+    totalBooks: number
+    totalScannedPages: number
+    booksWithPageCount: number
+    booksMissingPageCount: number
+  } {
+    try {
+      const rows = db
         .prepare(
           `SELECT
-             COUNT(*) AS totalBooks,
-             COALESCE(SUM(COALESCE(digital_page_count, stranice, 0)), 0) AS totalScannedPages
+             id, is_digital, is_digitized, is_scanned,
+             stranice, digital_page_count, google_file_search_doc_name, digital_metadata
            FROM library_books
-           WHERE COALESCE(is_digital, 0) = 1`
+           WHERE COALESCE(is_digital, 0) = 1
+              OR TRIM(COALESCE(google_file_search_doc_name, '')) != ''
+              OR COALESCE(is_digitized, 0) = 1
+              OR COALESCE(is_scanned, 0) = 1`
         )
-        .get() as any
+        .all() as any[]
+
+      const strictDigitalRows = rows.filter(
+        (r) =>
+          Number(r.is_digital || 0) === 1 ||
+          String(r.google_file_search_doc_name || '').trim() !== ''
+      )
+      const activeSet = strictDigitalRows.length > 0 ? strictDigitalRows : rows
+
+      let totalScannedPages = 0
+      let booksWithPageCount = 0
+      let booksMissingPageCount = 0
+
+      for (const row of rows) {
+        const pages = resolveBookScannedPageCount(row)
+        if (pages > 0) {
+          totalScannedPages += pages
+          booksWithPageCount += 1
+        } else {
+          booksMissingPageCount += 1
+        }
+      }
+
       return {
-        totalBooks: Number(row?.totalBooks || 0),
-        totalScannedPages: Number(row?.totalScannedPages || 0),
+        totalBooks: activeSet.length,
+        totalScannedPages,
+        booksWithPageCount,
+        booksMissingPageCount,
       }
     } catch {
-      return { totalBooks: 0, totalScannedPages: 0 }
+      return {
+        totalBooks: 0,
+        totalScannedPages: 0,
+        booksWithPageCount: 0,
+        booksMissingPageCount: 0,
+      }
     }
   },
 

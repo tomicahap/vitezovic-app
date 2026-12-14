@@ -188,7 +188,25 @@ export async function POST(request: NextRequest) {
     const keywords = normalizeStringArray(body.keywords)
     const surnames = normalizeStringArray(body.surnames)
     const places = normalizeStringArray(body.places)
-    const pageCount = normalizePositiveInt(body.page_count)
+    const pdfPageCount = normalizePositiveInt(body.pdf_page_count)
+    const pdfPages = normalizePositiveInt(body.pdf_pages)
+    const scannedPages = normalizePositiveInt(body.scanned_pages)
+    const totalPages = normalizePositiveInt(body.total_pages)
+    const rawPageCount = normalizePositiveInt(body.page_count)
+    const pagesVal = normalizePositiveInt(body.pages)
+    const numPages = normalizePositiveInt(body.num_pages)
+    const brojStranica = normalizePositiveInt(body.broj_stranica)
+    const allPageCandidates = [
+      pdfPageCount,
+      pdfPages,
+      scannedPages,
+      totalPages,
+      rawPageCount,
+      pagesVal,
+      numPages,
+      brojStranica,
+    ].filter((n): n is number => n !== null && n > 0)
+    const pageCount = allPageCandidates.length > 0 ? Math.max(...allPageCandidates) : null
 
     const db = getAppDb()
 
@@ -247,6 +265,14 @@ export async function POST(request: NextRequest) {
       ...(keywords.length > 0 ? { keywords } : {}),
       ...(surnames.length > 0 ? { surnames } : {}),
       ...(places.length > 0 ? { places } : {}),
+      ...(pdfPageCount !== null ? { pdf_page_count: pdfPageCount } : {}),
+      ...(pdfPages !== null ? { pdf_pages: pdfPages } : {}),
+      ...(scannedPages !== null ? { scanned_pages: scannedPages } : {}),
+      ...(totalPages !== null ? { total_pages: totalPages } : {}),
+      ...(rawPageCount !== null ? { page_count: rawPageCount } : {}),
+      ...(pagesVal !== null ? { pages: pagesVal } : {}),
+      ...(numPages !== null ? { num_pages: numPages } : {}),
+      ...(brojStranica !== null ? { broj_stranica: brojStranica } : {}),
       synced_at: new Date().toISOString(),
     }
 

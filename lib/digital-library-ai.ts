@@ -3,22 +3,100 @@ import { GoogleGenAI, type GroundingChunk } from '@google/genai'
 import { getAppDb, LibraryDB } from './database'
 import { getCampaignSettings } from './mailcrawl/db'
 import {
-  executeWithGeminiModelFailover,
-  getLastActiveGeminiModel,
+  classifyGeminiThrownError,
   isAutoModelValue,
+  isGeminiModelBusy,
+  markGeminiModelBusy,
   normalizeGeminiModelId,
 } from './gemini-model-manager'
 
 const DEFAULT_STORE_NAME = 'fileSearchStores/rodoslovac-digitalna-knjizn-yqdolna35n11'
-const DEFAULT_MODEL = 'auto'
+const PRIMARY_FAST_SEARCH_MODEL = 'gemini-3.5-flash-lite'
+const FAST_SEARCH_FALLBACK_MODELS = [
+  'gemini-3.0-flash',
+  'gemini-2.5-flash-lite',
+] as const
+const GEMINI_SEARCH_TIMEOUT_MS = 15_000
+const METADATA_FILTER_CACHE_TTL_MS = 30 * 60 * 1000
 
-export const DIGITAL_LIBRARY_SYSTEM_INSTRUCTION = [
-  'Ti si stručni istraživački pomoćnik za digitalizirane knjige i rodoslovnu građu Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”.',
-  'Odgovaraj isključivo na temelju pronađenih odlomaka iz digitaliziranih knjiga na hrvatskom jeziku, jasno, pregledno i opisno.',
-  'Uz svaki podatak obvezno navedi naslov knjige i točnu referencu stranice u obliku: `Fizička knjiga: str. X | PDF: str. Y` (točno onako kako piše u oznakama unutar teksta).',
-  'Ako se podatak spominje na više mjesta ili u više knjiga, pregledno navedi svako pojavljivanje sa zasebnom oznakom stranice.',
-  'Ako u digitaliziranim knjigama nema traženog podatka, jasno reci da podatak nije pronađen u digitaliziranoj građi i nemoj nagađati.',
-].join('\n')
+const globalForDigitalLibraryAi = globalThis as unknown as {
+  __hrdModelsNeedingMinThinking?: Set<string>
+  __hrdModelsUnsupportedThinking?: Set<string>
+  __hrdDigitalMetadataFilterCache?: Map<
+    string,
+    { value: string | undefined; cachedAt: number }
+  >
+}
+
+function getModelsNeedingMinThinking(): Set<string> {
+  if (!globalForDigitalLibraryAi.__hrdModelsNeedingMinThinking) {
+    globalForDigitalLibraryAi.__hrdModelsNeedingMinThinking = new Set()
+  }
+  return globalForDigitalLibraryAi.__hrdModelsNeedingMinThinking
+}
+
+function getModelsUnsupportedThinking(): Set<string> {
+  if (!globalForDigitalLibraryAi.__hrdModelsUnsupportedThinking) {
+    globalForDigitalLibraryAi.__hrdModelsUnsupportedThinking = new Set()
+  }
+  return globalForDigitalLibraryAi.__hrdModelsUnsupportedThinking
+}
+
+function getMetadataFilterCache(): Map<
+  string,
+  { value: string | undefined; cachedAt: number }
+> {
+  if (!globalForDigitalLibraryAi.__hrdDigitalMetadataFilterCache) {
+    globalForDigitalLibraryAi.__hrdDigitalMetadataFilterCache = new Map()
+  }
+  return globalForDigitalLibraryAi.__hrdDigitalMetadataFilterCache
+}
+
+export function resolveFastSearchCandidateModels(): string[] {
+  const rawEnvModel = normalizeGeminiModelId(process.env.GEMINI_SEARCH_MODEL)
+  const ordered: string[] = []
+  const seen = new Set<string>()
+
+  const pushUnique = (modelId: string) => {
+    const clean = normalizeGeminiModelId(modelId)
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    ordered.push(clean)
+  }
+
+  if (rawEnvModel && !isAutoModelValue(rawEnvModel) && !/\bpro\b/i.test(rawEnvModel)) {
+    pushUnique(rawEnvModel)
+  }
+
+  pushUnique(PRIMARY_FAST_SEARCH_MODEL)
+  for (const fb of FAST_SEARCH_FALLBACK_MODELS) {
+    pushUnique(fb)
+  }
+
+  const nowMs = Date.now()
+  const available = ordered.filter((m) => !isGeminiModelBusy(m, nowMs))
+  return available.length > 0 ? available : ordered.slice(0, 2)
+}
+
+export function buildDigitalLibrarySystemInstruction(canSeePdfPages: boolean): string {
+  const pageRule = canSeePdfPages
+    ? 'Uz svaki podatak obvezno navedi naslov knjige i točnu referencu stranice u obliku: `Fizička knjiga: str. X | PDF: str. Y` (točno onako kako piše u oznakama unutar teksta).'
+    : 'Uz svaki podatak obvezno navedi naslov knjige i isključivo broj stranice u fizičkoj knjizi u obliku: `Knjiga: str. X` (ili `str. X`). Strogo je zabranjeno spominjati ili navoditi broj stranice u PDF-u.'
+
+  return [
+    'Ti si stručni istraživački pomoćnik za digitalizirane knjige i rodoslovnu građu Hrvatskog rodoslovnog društva „Pavao Ritter Vitezović”.',
+    'Odgovaraj isključivo na temelju pronađenih odlomaka iz digitaliziranih knjiga na hrvatskom jeziku.',
+    'Odgovor mora biti kratak, sažet i opisan (2 do 4 kratke rečenice po knjizi ili pronalasku): daj dovoljno konteksta da korisnik odmah procijeni je li traženi podatak (osoba, prezime, mjesto, događaj) točan i relevantan za njegovo istraživanje, ali nemoj prepisivati cijele stranice, duge doslovne citate niti cjelovite popise kako bi korisnik za cjeloviti uvid ipak zatražio ostatak teksta ili stranicu iz knjige.',
+    pageRule,
+    'Ako se podatak spominje na više mjesta ili u više knjiga, pregledno navedi svako pojavljivanje sa zasebnom oznakom stranice.',
+    'Ako u digitaliziranim knjigama nema traženog podatka, jasno reci da podatak nije pronađen u digitaliziranoj građi i nemoj nagađati.',
+  ].join('\n')
+}
+
+export const DIGITAL_LIBRARY_SYSTEM_INSTRUCTION =
+  buildDigitalLibrarySystemInstruction(true)
 
 export interface DigitalLibraryBookSummary {
   id: number
@@ -56,10 +134,13 @@ export interface DigitalLibrarySearchResult {
   query: string
   answer: string
   model: string
+  model_used: string
   failoverOccurred?: boolean
   failoverNote?: string | null
   storeName: string
   tookMs: number
+  duration_ms: number
+  canSeePdfPages: boolean
   filteredDocName: string | null
   filteredBook: DigitalLibraryBookSummary | null
   sources: DigitalLibrarySourceChunk[]
@@ -85,14 +166,14 @@ export function resolveDigitalLibraryConfig() {
     process.env.GEMINI_FILE_SEARCH_STORE_NAME || DEFAULT_STORE_NAME
   ).trim()
 
-  const model = normalizeGeminiModelId(
-    process.env.GEMINI_SEARCH_MODEL || process.env.GEMINI_MODEL || DEFAULT_MODEL
-  ) || DEFAULT_MODEL
+  const candidates = resolveFastSearchCandidateModels()
+  const model = candidates[0] || PRIMARY_FAST_SEARCH_MODEL
 
   return {
     apiKey,
     storeName,
     model,
+    candidateModels: candidates,
     hasApiKey: Boolean(apiKey),
     hasStoreName: Boolean(storeName),
   }
@@ -117,15 +198,11 @@ export function getDigitalLibraryStatusSummary() {
     syncedWithGoogleDocCount = Number(counts?.gfs_count || 0)
   } catch {}
 
-  const activeOrLastModel = isAutoModelValue(cfg.model)
-    ? getLastActiveGeminiModel() || 'auto'
-    : cfg.model
-
   return {
     configured: cfg.hasApiKey && cfg.hasStoreName,
     hasApiKey: cfg.hasApiKey,
     storeNameConfigured: cfg.hasStoreName,
-    model: activeOrLastModel,
+    model: cfg.model,
     configuredModel: cfg.model,
     digitalBooksCount,
     syncedWithGoogleDocCount,
@@ -168,7 +245,50 @@ function toBookSummary(book: any): DigitalLibraryBookSummary {
   }
 }
 
-function extractPageReferences(text: string): string[] {
+function sanitizeTextForRegularUser(text: string): string {
+  if (!text) return ''
+  let out = text.replace(
+    /Fizička\s+knjiga:\s*str\.\s*([^|\n;)]+?)\s*\|\s*PDF:\s*str\.\s*\d+/gi,
+    (_m, physPart: string) => {
+      const cleanPhys = String(physPart || '').trim()
+      if (!cleanPhys || /^[?\-—]+$/.test(cleanPhys) || /nepoznat/i.test(cleanPhys)) {
+        return 'stranica u knjizi nije označena'
+      }
+      return `Knjiga: str. ${cleanPhys}`
+    }
+  )
+  out = out.replace(/\(\s*PDF:\s*str\.\s*\d+(?:\s*[-–]\s*\d+)?\s*\)/gi, '')
+  out = out.replace(/\|\s*PDF:\s*str\.\s*\d+(?:\s*[-–]\s*\d+)?/gi, '')
+  out = out.replace(/\bPDF:\s*str\.\s*\d+(?:\s*[-–]\s*\d+)?/gi, '')
+  out = out.replace(/\s{2,}/g, ' ').replace(/ +\n/g, '\n')
+  return out.trim()
+}
+
+function sanitizePageReferences(
+  refs: string[],
+  canSeePdfPages: boolean
+): string[] {
+  if (canSeePdfPages) return refs
+  const cleaned = new Set<string>()
+  for (const ref of refs) {
+    const fullMatch = ref.match(
+      /^Fizička\s+knjiga:\s*str\.\s*([^|]+?)\s*\|\s*PDF:\s*str\.\s*\d+/i
+    )
+    if (fullMatch) {
+      const phys = String(fullMatch[1] || '').trim()
+      if (phys && !/^[?\-—]+$/.test(phys) && !/nepoznat/i.test(phys)) {
+        cleaned.add(`Knjiga: str. ${phys}`)
+      }
+      continue
+    }
+    if (/^\s*PDF\s*:/i.test(ref)) continue
+    const next = sanitizeTextForRegularUser(ref)
+    if (next) cleaned.add(next)
+  }
+  return Array.from(cleaned)
+}
+
+function extractPageReferences(text: string, canSeePdfPages = true): string[] {
   const refs = new Set<string>()
   const fullPattern = /Fizička\s+knjiga:\s*str\.\s*[^|\n;)]+\|\s*PDF:\s*str\.\s*\d+/gi
   let match: RegExpExecArray | null
@@ -181,7 +301,7 @@ function extractPageReferences(text: string): string[] {
       refs.add(match[0].replace(/\s+/g, ' ').trim())
     }
   }
-  return Array.from(refs).slice(0, 8)
+  return sanitizePageReferences(Array.from(refs).slice(0, 8), canSeePdfPages)
 }
 
 function extractDocShortId(docName?: string | null): string {
@@ -202,10 +322,24 @@ async function resolveMetadataFilterForDoc(
   googleDocName: string
 ): Promise<string | undefined> {
   if (!googleDocName.startsWith('fileSearchStores/')) return undefined
+  const cache = getMetadataFilterCache()
+  const cached = cache.get(googleDocName)
+  if (cached && Date.now() - cached.cachedAt < METADATA_FILTER_CACHE_TTL_MS) {
+    return cached.value
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error('METADATA_TIMEOUT')), 4000)
   try {
-    const doc = await ai.fileSearchStores.documents.get({ name: googleDocName })
+    const doc = await ai.fileSearchStores.documents.get({
+      name: googleDocName,
+      config: { abortSignal: controller.signal },
+    })
     const metaList = Array.isArray(doc?.customMetadata) ? doc.customMetadata : []
-    if (metaList.length === 0) return undefined
+    if (metaList.length === 0) {
+      cache.set(googleDocName, { value: undefined, cachedAt: Date.now() })
+      return undefined
+    }
 
     const preferredOrder = ['local_book_id', 'book_id', 'google_file_search_doc_name', 'file_name', 'title']
     const sorted = [...metaList].sort((a, b) => {
@@ -220,14 +354,21 @@ async function resolveMetadataFilterForDoc(
       const key = String(entry.key || '').trim()
       if (!key || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) continue
       if (typeof entry.stringValue === 'string' && entry.stringValue.trim()) {
-        return `${key} = "${escapeMetadataFilterValue(entry.stringValue.trim())}"`
+        const val = `${key} = "${escapeMetadataFilterValue(entry.stringValue.trim())}"`
+        cache.set(googleDocName, { value: val, cachedAt: Date.now() })
+        return val
       }
       if (typeof entry.numericValue === 'number' && Number.isFinite(entry.numericValue)) {
-        return `${key} = ${entry.numericValue}`
+        const val = `${key} = ${entry.numericValue}`
+        cache.set(googleDocName, { value: val, cachedAt: Date.now() })
+        return val
       }
     }
+    cache.set(googleDocName, { value: undefined, cachedAt: Date.now() })
   } catch (err) {
     console.warn('[Digital Library AI] Nije moguće dohvatiti metadata dokumenta za filter:', err)
+  } finally {
+    clearTimeout(timer)
   }
   return undefined
 }
@@ -311,15 +452,92 @@ function matchChunkToBook(
   return null
 }
 
+async function generateFileSearchContentWithTimeout(params: {
+  ai: GoogleGenAI
+  modelId: string
+  userPrompt: string
+  systemInstruction: string
+  storeName: string
+  metadataFilter?: string
+}) {
+  const minThinkingModels = getModelsNeedingMinThinking()
+  const unsupportedThinkingModels = getModelsUnsupportedThinking()
+  const modelKey = params.modelId.toLowerCase()
+
+  const buildThinkingConfig = () => {
+    if (unsupportedThinkingModels.has(modelKey)) return undefined
+    if (minThinkingModels.has(modelKey)) return { thinkingBudget: 128 }
+    return { thinkingBudget: 0 }
+  }
+
+  const executeOnce = async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(
+      () => controller.abort(new Error('GEMINI_SEARCH_TIMEOUT_15S')),
+      GEMINI_SEARCH_TIMEOUT_MS
+    )
+    const thinkingConfig = buildThinkingConfig()
+    try {
+      return await params.ai.models.generateContent({
+        model: params.modelId,
+        contents: params.userPrompt,
+        config: {
+          abortSignal: controller.signal,
+          systemInstruction: params.systemInstruction,
+          temperature: 0.2,
+          maxOutputTokens: 1000,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+          tools: [
+            {
+              fileSearch: {
+                fileSearchStoreNames: [params.storeName],
+                topK: 5,
+                ...(params.metadataFilter ? { metadataFilter: params.metadataFilter } : {}),
+              },
+            },
+          ],
+        },
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  try {
+    return await executeOnce()
+  } catch (err: any) {
+    const msg = String(err?.message || err || '')
+    const lower = msg.toLowerCase()
+    const status = Number(err?.statusCode || err?.status || err?.code || 0)
+    const isThinkingConfigError =
+      (status === 400 || lower.includes('invalid_argument') || lower.includes('400')) &&
+      (lower.includes('thinking') || lower.includes('thinking_budget') || lower.includes('thinkingbudget'))
+
+    if (isThinkingConfigError) {
+      if (lower.includes('not supported') || lower.includes('unknown field') || lower.includes('cannot find field')) {
+        unsupportedThinkingModels.add(modelKey)
+      } else if (!minThinkingModels.has(modelKey)) {
+        minThinkingModels.add(modelKey)
+      } else {
+        unsupportedThinkingModels.add(modelKey)
+      }
+      return await executeOnce()
+    }
+    throw err
+  }
+}
+
 export async function searchDigitalLibraryWithGemini(params: {
   query: string
   googleDocName?: string | null
+  canSeePdfPages?: boolean
 }): Promise<DigitalLibrarySearchResult> {
   const query = String(params.query || '').trim()
   if (!query) {
     throw new Error('Upit za pretragu ne može biti prazan.')
   }
 
+  const canSeePdfPages = Boolean(params.canSeePdfPages)
   const cfg = resolveDigitalLibraryConfig()
   if (!cfg.hasApiKey) {
     const err: any = new Error(
@@ -372,47 +590,80 @@ export async function searchDigitalLibraryWithGemini(params: {
       ].join('\n')
     : query
 
-  const failoverOutcome = await executeWithGeminiModelFailover({
-    apiKey: cfg.apiKey,
-    preferredModel: cfg.model,
-    requireFileSearch: true,
-    operation: 'digital_library_search',
-    runAttempt: async (candidateModel) => {
-      const resp = await ai.models.generateContent({
-        model: candidateModel,
-        contents: userPrompt,
-        config: {
-          systemInstruction: DIGITAL_LIBRARY_SYSTEM_INSTRUCTION,
-          temperature: 0.2,
-          tools: [
-            {
-              fileSearch: {
-                fileSearchStoreNames: [cfg.storeName],
-                ...(metadataFilter ? { metadataFilter } : {}),
-              },
-            },
-          ],
-        },
-      })
-      return { ok: true, data: resp }
-    },
-  })
+  const systemInstruction = buildDigitalLibrarySystemInstruction(canSeePdfPages)
+  const candidates = cfg.candidateModels
+  const triedModels: string[] = []
+  const failoverNotes: string[] = []
+  let response: Awaited<ReturnType<typeof generateFileSearchContentWithTimeout>> | null = null
+  let usedModel = candidates[0] || PRIMARY_FAST_SEARCH_MODEL
+  let lastStatusCode = 502
+  let lastReason = 'Gemini File Search trenutno nije dostupan.'
 
-  if (!failoverOutcome.ok) {
-    const err: any = new Error(failoverOutcome.reason)
-    err.statusCode = failoverOutcome.statusCode || 502
-    throw err
+  for (let i = 0; i < candidates.length; i++) {
+    const candidateModel = candidates[i]
+    const nextModel = i + 1 < candidates.length ? candidates[i + 1] : null
+    triedModels.push(candidateModel)
+
+    try {
+      response = await generateFileSearchContentWithTimeout({
+        ai,
+        modelId: candidateModel,
+        userPrompt,
+        systemInstruction,
+        storeName: cfg.storeName,
+        metadataFilter,
+      })
+      usedModel = candidateModel
+      break
+    } catch (err: any) {
+      const isTimeout =
+        err?.name === 'AbortError' ||
+        String(err?.message || '').includes('GEMINI_SEARCH_TIMEOUT_15S') ||
+        String(err?.cause?.message || '').includes('GEMINI_SEARCH_TIMEOUT_15S')
+
+      if (isTimeout) {
+        lastStatusCode = 504
+        lastReason = `Zahtjev prema modelu ${candidateModel} istekao je nakon 15 sekundi.`
+        markGeminiModelBusy(candidateModel, 503, 'Timeout 15s')
+        if (nextModel) {
+          failoverNotes.push(`${candidateModel} (Timeout 15 s) → ${nextModel}`)
+        }
+        continue
+      }
+
+      const classified = classifyGeminiThrownError(err)
+      lastStatusCode = classified.statusCode
+      lastReason = classified.message
+
+      if (classified.failover && nextModel) {
+        markGeminiModelBusy(candidateModel, classified.statusCode, classified.message)
+        failoverNotes.push(
+          `${candidateModel} (HTTP ${classified.statusCode}) → ${nextModel}`
+        )
+        continue
+      }
+
+      const outErr: any = new Error(lastReason)
+      outErr.statusCode = lastStatusCode
+      throw outErr
+    }
   }
 
-  const response = failoverOutcome.data
-  const usedModel = failoverOutcome.model
-  const failoverNote = failoverOutcome.failoverOccurred
-    ? failoverOutcome.failoverEvents
-        .map((e) => `${e.fromModel} (HTTP ${e.statusCode}) → ${e.toModel || usedModel}`)
-        .join('; ')
-    : null
+  if (!response) {
+    const outErr: any = new Error(
+      `Pretraga nije uspjela na modelima (${triedModels.join(', ')}): ${lastReason}`
+    )
+    outErr.statusCode = lastStatusCode
+    throw outErr
+  }
+
+  const failoverOccurred = triedModels.length > 1
+  const failoverNote = failoverOccurred ? failoverNotes.join('; ') : null
   const tookMs = Date.now() - startedAt
-  const answer = String(response.text || '').trim()
+  const rawAnswer = String(response.text || '').trim()
+  const answer = canSeePdfPages
+    ? rawAnswer
+    : sanitizeTextForRegularUser(rawAnswer)
   const candidate = response.candidates?.[0]
   const rawChunks = candidate?.groundingMetadata?.groundingChunks || []
 
@@ -430,10 +681,15 @@ export async function searchDigitalLibraryWithGemini(params: {
     const ctx = chunk?.retrievedContext
     if (!ctx) return
 
-    const text = String(ctx.text || '').trim()
+    const rawText = String(ctx.text || '').trim()
     const matchedBook = matchChunkToBook(chunk, sortedBooksForMatching, filteredBookRow)
-    const pageRefs = extractPageReferences(text)
-    if (pageRefs.length === 0 && typeof ctx.pageNumber === 'number' && ctx.pageNumber > 0) {
+    const pageRefs = extractPageReferences(rawText, canSeePdfPages)
+    if (
+      canSeePdfPages &&
+      pageRefs.length === 0 &&
+      typeof ctx.pageNumber === 'number' &&
+      ctx.pageNumber > 0
+    ) {
       pageRefs.push(`str. ${ctx.pageNumber}`)
     }
 
@@ -443,13 +699,16 @@ export async function searchDigitalLibraryWithGemini(params: {
       extractDocShortId(ctx.documentName || ctx.uri) ||
       `Izvor ${idx + 1}`
 
+    // Obični korisnici ne dobivaju pune sirove stranice teksta; članovi tijela i admin vide kontekst odlomaka
+    const publicText = canSeePdfPages ? rawText : ''
+
     sources.push({
       index: sources.length + 1,
       title,
-      text,
+      text: publicText,
       documentName: ctx.documentName ? String(ctx.documentName) : null,
       uri: ctx.uri ? String(ctx.uri) : null,
-      pageNumber: typeof ctx.pageNumber === 'number' ? ctx.pageNumber : null,
+      pageNumber: canSeePdfPages && typeof ctx.pageNumber === 'number' ? ctx.pageNumber : null,
       pageReferences: pageRefs,
       book: matchedBook,
     })
@@ -486,10 +745,13 @@ export async function searchDigitalLibraryWithGemini(params: {
       answer ||
       'Podatak nije pronađen u digitaliziranoj građi za zadani upit.',
     model: usedModel,
-    failoverOccurred: failoverOutcome.failoverOccurred,
+    model_used: usedModel,
+    failoverOccurred,
     failoverNote,
     storeName: cfg.storeName,
     tookMs,
+    duration_ms: tookMs,
+    canSeePdfPages,
     filteredDocName: googleDocName,
     filteredBook: filteredBookRow ? toBookSummary(filteredBookRow) : null,
     sources,
@@ -588,10 +850,32 @@ export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncRe
     const inventoryBroj =
       inventoryRaw && /^\d+$/.test(inventoryRaw) ? Number.parseInt(inventoryRaw, 10) : null
     const udk = meta.udk || ''
-    const pageCountRaw = meta.page_count || meta.pages || ''
-    const pageCountNum = Number(pageCountRaw)
-    const pageCount =
-      Number.isFinite(pageCountNum) && pageCountNum > 0 ? Math.trunc(pageCountNum) : null
+    const pageKeys = [
+      'pdf_page_count',
+      'pdf_pages',
+      'scanned_pages',
+      'total_pages',
+      'page_count',
+      'pages',
+      'num_pages',
+      'broj_stranica',
+      'stranice',
+    ]
+    let pageCount: number | null = null
+    for (const pk of pageKeys) {
+      const rawVal = meta[pk]
+      if (!rawVal) continue
+      const matches = String(rawVal).match(/\d+/g)
+      if (!matches) continue
+      for (const m of matches) {
+        const parsed = Number.parseInt(m, 10)
+        if (Number.isFinite(parsed) && parsed > 0 && parsed < 50000) {
+          if (pageCount === null || parsed > pageCount) {
+            pageCount = parsed
+          }
+        }
+      }
+    }
 
     // 1. Traženje postojećeg zapisa
     let existingBook: any = allBooks.find(
@@ -627,6 +911,7 @@ export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncRe
       ...(doc.state ? { google_state: String(doc.state) } : {}),
       ...(doc.mimeType ? { google_mime_type: doc.mimeType } : {}),
       ...(doc.sizeBytes ? { google_size_bytes: doc.sizeBytes } : {}),
+      ...(Object.keys(meta).length > 0 ? { google_custom_metadata: meta } : {}),
       ...(udk ? { udk } : {}),
       ...(inventoryRaw ? { inventory_number: inventoryRaw } : {}),
       ...(listMeta.keywords ? { keywords: listMeta.keywords } : {}),
@@ -653,7 +938,7 @@ export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncRe
       if (localBookId && !existingBook.local_book_id) {
         updates.local_book_id = localBookId
       }
-      if (pageCount !== null && !existingBook.digital_page_count) {
+      if (pageCount !== null && pageCount > 0 && pageCount !== Number(existingBook.digital_page_count || 0)) {
         updates.digital_page_count = pageCount
       }
       // Nikada ne briše niti gazi postojeće fizičke podatke — popunjava samo prazna polja

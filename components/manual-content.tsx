@@ -437,19 +437,20 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Izvoz knjiga (Excel, CSV, PDF): u zaglavlju Knjižnice gumb „Izvezi knjige” omogućuje preuzimanje trenutno filtriranih knjiga ili cijelog kataloga u Excel (.xlsx), CSV (.csv) ili službeni A4 PDF katalog.",
           "Časopisi i periodika: evidencija izdanja glasila „Rodoslovlje” i drugih stručnih časopisa.",
           "Oznake „Skenirano”, „Digitalizirano” i „Samo digitalno”: svaka publikacija može imati oznaku je li skenirana, digitalizirana (OCR) ili postoji samo u digitalnom obliku, uz mogućnost prilaganja digitalnih datoteka (PDF).",
-          "Digitalna knjižnica i oznaka „Digitalno” (Google Gemini File Search): na kartici „Digitalna knjižnica” (/library?tab=digital) unutar modula Knjižnica možete pretraživati sva obrađena i skenirana izdanja podignuta u Google File Search prirodnim jezikom (za sve knjige ili odabranu knjigu) uz izravne reference stranica (`Fizička knjiga: str. X | PDF: str. Y`), citirane odlomke, naslovnice i poveznice na katalog, te jednim klikom sinkronizirati sve knjige iz Google File Search baze.",
+          "Digitalna knjižnica i oznaka „Digitalno” (Google Gemini File Search): na kartici „Digitalna knjižnica” (/library?tab=digital) sustav tijekom tipkanja trenutačno pretražuje lokalni katalog (< 100 ms), a gumbom „AI pretraga sadržaja knjiga” u 2–4 sekunde vraća kratki opisni odgovor koji potvrđuje točnost podatka bez otkrivanja cijelih stranica. Članovi dobivaju stranicu u fizičkoj knjizi, dok članovi tijela Društva i administrator dobivaju i stranicu u PDF-u (`Fizička knjiga: str. X | PDF: str. Y`) te citirane odlomke; jednim klikom moguće je sinkronizirati knjige i točan broj skeniranih stranica iz Google File Search baze.",
           "Knjige izvan fonda („Nije u fondu”): ako određene knjige više nema u fondu Društva, u njezinim podacima možete je označiti te po želji upisati napomenu gdje se nalazi (ili ostaviti prazno ako nije poznato) uz poseban filter „Nije u fondu”.",
           "Vanjske knjižnice: popis povezanih kataloga drugih ustanova."
         ]
       },
       {
-        title: "2. Samostalni članski portal Digitalne knjižnice (/knjiznica)",
+        title: "2. Samostalni članski portal Digitalne knjižnice (/knjiznica) i javna pristupnica (/pristupnica)",
         description:
-          "Zasebni, brzi portal /knjiznica potpuno je odvojen od ostatka CMS-a i prilagođen velikom broju istovremenih korisnika:",
+          "Zasebni, brzi portal /knjiznica potpuno je odvojen od ostatka CMS-a, dok posebna javna poveznica /pristupnica (i /registracija) služi za izravno preusmjeravanje novih kandidata s web stranice Društva:",
         bullets: [
-          "Čisto korisničko sučelje: prijavljeni članovi vide isključivo polje za AI pretragu digitaliziranih knjiga i osnovnu statistiku fonda (broj knjiga u bazi i broj skeniranih stranica), bez prikaza CMS izbornika.",
+          "Čisto korisničko sučelje: prijavljeni članovi vide trenutačnu pretragu kataloga, brzu AI tražilicu sadržaja knjiga i osnovnu statistiku fonda (broj knjiga i ukupan broj skeniranih stranica), bez prikaza CMS izbornika.",
           "Zatraži pristup (za postojeće članove): upisom e-mail adrese evidentiranog člana sustav automatski šalje jednokratnu poveznicu za aktivaciju. Pri prvoj prijavi obvezno je postavljanje nove lozinke, a pristup može biti ograničen isključivo na knjižnicu.",
-          "Želim postati član (za nove kandidate): pristupnica sa svim poljima člana, automatskim i sljednim rednim brojem i brojem u matici te obveznim prihvatom Statuta, etičkog kodeksa te prava i obveza člana (www.rodoslovlje.hr). Po predaji automatski se šalje e-mail s uplatnicom i 2D QR kodom, a nakon evidencije uplate administrator odobrava pristup i aktivira članstvo.",
+          "Javna pristupnica (/pristupnica i „Želim postati član”): kandidat ispunjava sva članska polja uz automatski sljedni redni broj i broj u matici te obvezni prihvat Statuta i etičkog kodeksa (www.rodoslovlje.hr). Po predaji automatski prima e-mail sa sažetkom podataka, jednokratnom poveznicom za eventualnu dopunu praznih polja i uputama za uplatu članarine (HUB-3 uplatnica + 2D QR kod).",
+          "Nezaobilazne obavijesti administratoru: po svakoj novoj prijavi administrator odmah prima e-mail obavijest, a u aplikaciji vidi trajni gornji banner na Nadzornoj ploči, globalni gumb „Nove prijave” u zaglavlju, brojač na stavci Članovi i posebnu sekciju u prozoru „Što je novo?”, odakle jednim klikom odobrava članstvo nakon evidencije uplate.",
           "Administratorski nadzor uživo: administrator na portalu /knjiznica dodatno vidi sve metrike, trenutačno spojene korisnike i što upravo pretražuju, potpunu povijest svih pretraga te pristupnice na čekanju."
         ]
       },

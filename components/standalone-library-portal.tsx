@@ -47,6 +47,7 @@ import {
   ModalActionFooter,
   SaveActionButton,
 } from "@/components/ui/action-bar"
+import { MembershipApplicationForm } from "@/components/membership-application-form"
 
 interface PublicStats {
   totalBooks: number
@@ -98,13 +99,31 @@ interface AiSearchResponse {
   query: string
   answer: string
   model: string
+  model_used?: string
   failoverOccurred?: boolean
   failoverNote?: string | null
   tookMs: number
+  duration_ms?: number
+  canSeePdfPages?: boolean
   filteredDocName: string | null
   filteredBook: { id: number; naslov: string; autor: string | null; godina: string | null } | null
   sources: SearchSource[]
   matchedBooks: MatchedBook[]
+}
+
+interface InstantCatalogBook {
+  id: number
+  naslov: string
+  autor: string | null
+  godina: string | null
+  izdavac: string | null
+  signatura: string | null
+  cover_url: string | null
+  digital_page_count: number | null
+  google_file_search_doc_name: string | null
+  matchedIn: string[]
+  summarySnippet: string | null
+  catalogUrl: string
 }
 
 interface OnlineUserRow {
@@ -169,13 +188,16 @@ interface AdminTelemetryData {
 function renderTextWithHighlightedPages(text: string): React.ReactNode {
   if (!text) return null
   const pattern =
-    /(Fizička\s+knjiga:\s*str\.\s*[^|\n;)]+\|\s*PDF:\s*str\.\s*\d+|\bstr\.\s*\d+(?:\s*[-–]\s*\d+)?)/gi
+    /(Fizička\s+knjiga:\s*str\.\s*[^|\n;)]+\|\s*PDF:\s*str\.\s*\d+|Knjiga:\s*str\.\s*[^|\n;).,]+|\bstr\.\s*\d+(?:\s*[-–]\s*\d+)?)/gi
   const parts = text.split(pattern)
   if (parts.length === 1) return text
 
   return parts.map((part, idx) => {
     if (!part) return null
-    const isPageCitation = /^Fizička\s+knjiga:/i.test(part) || /^str\.\s*\d+/i.test(part)
+    const isPageCitation =
+      /^Fizička\s+knjiga:/i.test(part) ||
+      /^Knjiga:\s*str\./i.test(part) ||
+      /^str\.\s*\d+/i.test(part)
     if (isPageCitation) {
       return (
         <span
@@ -252,17 +274,19 @@ export function StandaloneLibraryPortal() {
 
   // Membership application modal state
   const [showApplyModal, setShowApplyModal] = useState(false)
-  const [applyForm, setApplyForm] = useState(EMPTY_APPLICATION_FORM)
-  const [applyError, setApplyError] = useState("")
   const [applySuccessBanner, setApplySuccessBanner] = useState("")
-  const [isApplying, setIsApplying] = useState(false)
 
-  // AI search state
+  // AI search & instant catalog search state
   const [query, setQuery] = useState("")
   const [selectedDocName, setSelectedDocName] = useState("")
   const [searching, setSearching] = useState(false)
+  const [searchElapsedMs, setSearchElapsedMs] = useState(0)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [searchResult, setSearchResult] = useState<AiSearchResponse | null>(null)
+  const [instantResults, setInstantResults] = useState<InstantCatalogBook[]>([])
+  const [instantTotalMatches, setInstantTotalMatches] = useState(0)
+  const [instantDurationMs, setInstantDurationMs] = useState<number | null>(null)
+  const [instantLoading, setInstantLoading] = useState(false)
 
   // Admin monitoring state
   const [telemetry, setTelemetry] = useState<AdminTelemetryData | null>(null)
@@ -273,6 +297,7 @@ export function StandaloneLibraryPortal() {
   const sessionKeyRef = useRef<string>("")
   const searchingRef = useRef<boolean>(false)
   const queryRef = useRef<string>("")
+  const instantAbortRef = useRef<AbortController | null>(null)
 
   searchingRef.current = searching
   queryRef.current = query
@@ -384,6 +409,78 @@ export function StandaloneLibraryPortal() {
     return () => window.clearInterval(timer)
   }, [isAdmin, user?.isTempPassword, loadAdminTelemetry])
 
+  useEffect(() => {
+    if (!searching) {
+      setSearchElapsedMs(0)
+      return
+    }
+    const start = Date.now()
+    setSearchElapsedMs(0)
+    const timer = window.setInterval(() => {
+      setSearchElapsedMs(Date.now() - start)
+    }, 100)
+    return () => window.clearInterval(timer)
+  }, [searching])
+
+  const runInstantSearch = useCallback(
+    async (rawQuery: string) => {
+      if (!isAuthenticated || user?.isTempPassword) return
+      const trimmed = rawQuery.trim()
+      instantAbortRef.current?.abort()
+      if (trimmed.length < 2) {
+        setInstantResults([])
+        setInstantTotalMatches(0)
+        setInstantDurationMs(null)
+        setInstantLoading(false)
+        return
+      }
+      const controller = new AbortController()
+      instantAbortRef.current = controller
+      setInstantLoading(true)
+      try {
+        const res = await fetch(
+          `/api/knjiznica/instant-search?q=${encodeURIComponent(trimmed)}&limit=8`,
+          { cache: "no-store", signal: controller.signal }
+        )
+        if (!res.ok) return
+        const data = await res.json().catch(() => ({}))
+        if (!controller.signal.aborted) {
+          setInstantResults(Array.isArray(data.books) ? data.books : [])
+          setInstantTotalMatches(Number(data.totalMatches || 0))
+          setInstantDurationMs(
+            typeof data.duration_ms === "number" ? data.duration_ms : null
+          )
+        }
+      } catch (err: any) {
+        if (err?.name !== "AbortError") {
+          setInstantResults([])
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setInstantLoading(false)
+        }
+      }
+    },
+    [isAuthenticated, user?.isTempPassword]
+  )
+
+  useEffect(() => {
+    if (!isAuthenticated || user?.isTempPassword) return
+    const trimmed = query.trim()
+    if (trimmed.length < 2) {
+      instantAbortRef.current?.abort()
+      setInstantResults([])
+      setInstantTotalMatches(0)
+      setInstantDurationMs(null)
+      setInstantLoading(false)
+      return
+    }
+    const timer = window.setTimeout(() => {
+      runInstantSearch(trimmed)
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [query, isAuthenticated, user?.isTempPassword, runInstantSearch])
+
   const googleBooks = useMemo(
     () => books.filter((b) => Boolean(b.google_file_search_doc_name?.trim())),
     [books]
@@ -432,47 +529,6 @@ export function StandaloneLibraryPortal() {
     }
   }
 
-  const handleApplyMembershipSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setApplyError("")
-
-    if (!applyForm.name.trim() || !applyForm.email.trim()) {
-      setApplyError("Ime i prezime te adresa e-pošte su obvezna polja.")
-      return
-    }
-    if (!applyForm.statuteAccepted) {
-      setApplyError(
-        "Morate označiti da prihvaćate Statut, etički kodeks te prava i obveze člana Društva."
-      )
-      return
-    }
-
-    setIsApplying(true)
-    try {
-      const res = await fetch("/api/knjiznica/apply-membership", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(applyForm),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setApplyError(data?.error || "Slanje pristupnice nije uspjelo.")
-        return
-      }
-      setShowApplyModal(false)
-      setApplyForm(EMPTY_APPLICATION_FORM)
-      setApplySuccessBanner(
-        data?.message ||
-          "Pristupnica je uspješno zaprimljena. Podaci za uplatu članarine poslani su na Vašu e-poštu."
-      )
-      toast.success("Pristupnica je uspješno poslana!")
-    } catch {
-      setApplyError("Mrežna pogreška pri slanju pristupnice. Pokušajte ponovno.")
-    } finally {
-      setIsApplying(false)
-    }
-  }
-
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault()
     const trimmed = query.trim()
@@ -483,6 +539,7 @@ export function StandaloneLibraryPortal() {
 
     setSearching(true)
     setSearchError(null)
+    runInstantSearch(trimmed)
     try {
       const res = await fetch("/api/knjiznica/ai-search", {
         method: "POST",
@@ -543,7 +600,7 @@ export function StandaloneLibraryPortal() {
         return
       }
       toast.success(
-        `Sinkronizacija završena: ukupno ${data.totalInStore || 0} knjiga u spremištu (novoupisanih: ${data.created || 0}, ažuriranih: ${data.updated || 0}).`
+        `Sinkronizacija završena: ukupno ${data.totalInGoogleStore || 0} knjiga u spremištu (novoupisanih: ${data.createdCount || 0}, povezanih s katalogom: ${data.linkedExistingCount || 0}, već sinkroniziranih: ${data.alreadySyncedCount || 0}).`
       )
       await Promise.all([loadPublicStats(), loadBooks(), loadAdminTelemetry()])
     } catch {
@@ -715,7 +772,6 @@ export function StandaloneLibraryPortal() {
                     type="button"
                     variant="outline"
                     onClick={() => {
-                      setApplyError("")
                       setShowApplyModal(true)
                     }}
                     className="h-10 rounded-full border-2 border-[#CEA369] bg-amber-50/60 hover:bg-amber-100/70 text-[#1B2B36] font-semibold gap-1.5 text-xs"
@@ -802,235 +858,17 @@ export function StandaloneLibraryPortal() {
               </DialogDescription>
             </DialogHeader>
 
-            <form onSubmit={handleApplyMembershipSubmit} className="flex flex-col flex-1 min-h-0">
-              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
-                {applyError && (
-                  <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 flex items-start gap-2">
-                    <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-                    <span>{applyError}</span>
-                  </div>
-                )}
-
-                <div className="rounded-xl border border-[#CEA369]/50 bg-amber-50/60 px-4 py-2.5 text-xs text-[#1B2B36]">
-                  <strong>Automatsko numeriranje:</strong> Redni broj upisa i broj u matici automatski se nastavljaju na postojeći registar članova nakon predaje pristupnice.
-                </div>
-
-                {/* Osobni podaci */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-name">Ime i prezime *</Label>
-                    <Input
-                      id="app-name"
-                      required
-                      value={applyForm.name}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, name: e.target.value }))}
-                      placeholder="npr. Ivan Horvat"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-maiden">Djevojačko prezime</Label>
-                    <Input
-                      id="app-maiden"
-                      value={applyForm.maidenName}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, maidenName: e.target.value }))}
-                      placeholder="ako je primjenjivo"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-email">E-mail adresa *</Label>
-                    <Input
-                      id="app-email"
-                      type="email"
-                      required
-                      value={applyForm.email}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, email: e.target.value }))}
-                      placeholder="ime.prezime@domena.hr"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-oib">OIB</Label>
-                    <Input
-                      id="app-oib"
-                      value={applyForm.oib}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, oib: e.target.value }))}
-                      placeholder="11 znamenki"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <DateOrYearInput
-                      id="app-birthDate"
-                      label="Datum rođenja (DD/MM/GGGG)"
-                      value={applyForm.birthDate}
-                      onChange={(val) => setApplyForm((p) => ({ ...p, birthDate: val }))}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-birthPlace">Mjesto rođenja</Label>
-                    <Input
-                      id="app-birthPlace"
-                      value={applyForm.birthPlace}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, birthPlace: e.target.value }))}
-                      placeholder="npr. Zagreb"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-birthCountry">Država rođenja</Label>
-                    <Input
-                      id="app-birthCountry"
-                      value={applyForm.birthCountry}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, birthCountry: e.target.value }))}
-                      placeholder="npr. Hrvatska"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-phone">Mobitel</Label>
-                    <Input
-                      id="app-phone"
-                      value={applyForm.phone}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, phone: e.target.value }))}
-                      placeholder="+385 9x xxx xxxx"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-landline">Fiksni telefon</Label>
-                    <Input
-                      id="app-landline"
-                      value={applyForm.landlinePhone}
-                      onChange={(e) =>
-                        setApplyForm((p) => ({ ...p, landlinePhone: e.target.value }))
-                      }
-                      placeholder="+385 1 xxx xxxx"
-                    />
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="app-address">Adresa stanovanja (ulica, kućni broj, poštanski broj i grad)</Label>
-                    <Input
-                      id="app-address"
-                      value={applyForm.address}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, address: e.target.value }))}
-                      placeholder="npr. Ilica 1, 10000 Zagreb"
-                    />
-                  </div>
-                </div>
-
-                {/* Stručni i rodoslovni podaci */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E8E4DE]">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-occupation">Zanimanje / struka</Label>
-                    <Input
-                      id="app-occupation"
-                      value={applyForm.occupation}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, occupation: e.target.value }))}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="app-languages">Strani jezici</Label>
-                    <Input
-                      id="app-languages"
-                      value={applyForm.foreignLanguages}
-                      onChange={(e) =>
-                        setApplyForm((p) => ({ ...p, foreignLanguages: e.target.value }))
-                      }
-                      placeholder="npr. engleski, njemački, latinski"
-                    />
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="app-workExp">Radno iskustvo</Label>
-                    <Textarea
-                      id="app-workExp"
-                      rows={2}
-                      value={applyForm.workExperience}
-                      onChange={(e) =>
-                        setApplyForm((p) => ({ ...p, workExperience: e.target.value }))
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="app-hobbies">Hobiji, interesi i vještine</Label>
-                    <Textarea
-                      id="app-hobbies"
-                      rows={2}
-                      value={applyForm.hobbiesSkills}
-                      onChange={(e) =>
-                        setApplyForm((p) => ({ ...p, hobbiesSkills: e.target.value }))
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="app-research">
-                      Istraživačka područja (prezimena i zemljopisni krajevi, odvojeno zarezom)
-                    </Label>
-                    <Input
-                      id="app-research"
-                      value={applyForm.researchAreas}
-                      onChange={(e) =>
-                        setApplyForm((p) => ({ ...p, researchAreas: e.target.value }))
-                      }
-                      placeholder="npr. Kovačević (Lika), Horvat (Međimurje)"
-                    />
-                  </div>
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="app-note">Dodatna napomena</Label>
-                    <Textarea
-                      id="app-note"
-                      rows={2}
-                      value={applyForm.note}
-                      onChange={(e) => setApplyForm((p) => ({ ...p, note: e.target.value }))}
-                    />
-                  </div>
-                </div>
-
-                {/* Obvezna suglasnost sa Statutom i etičkim kodeksom */}
-                <div className="rounded-2xl border-2 border-[#1B2B36]/20 bg-[#FBF9F6] p-4 space-y-2">
-                  <div className="flex items-start gap-3">
-                    <Checkbox
-                      id="app-statute"
-                      checked={applyForm.statuteAccepted}
-                      onCheckedChange={(checked) =>
-                        setApplyForm((p) => ({ ...p, statuteAccepted: Boolean(checked) }))
-                      }
-                      className="mt-0.5 border-[#1B2B36]"
-                    />
-                    <Label
-                      htmlFor="app-statute"
-                      className="text-xs sm:text-sm font-semibold text-[#1B2B36] leading-relaxed cursor-pointer"
-                    >
-                      Prihvaćam Statut, etički kodeks te prava i obveze člana Hrvatskog rodoslovnog društva &quot;Pavao Ritter Vitezović&quot;.
-                    </Label>
-                  </div>
-                  <p className="pl-7 text-[11px] text-[#6B7280] leading-relaxed">
-                    Dokumente (Statut, etički kodeks te prava i obveze člana) možete pronaći i pročitati na službenim mrežnim stranicama Društva:{" "}
-                    <a
-                      href="https://www.rodoslovlje.hr"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-semibold text-[#1F77C5] underline inline-flex items-center gap-0.5"
-                    >
-                      www.rodoslovlje.hr
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                    .
-                  </p>
-                </div>
-              </div>
-
-              <ModalActionFooter
-                right={
-                  <>
-                    <CloseActionButton
-                      label="Odustani"
-                      onClick={() => setShowApplyModal(false)}
-                    />
-                    <SaveActionButton
-                      type="submit"
-                      label="Pošalji pristupnicu"
-                      loading={isApplying}
-                      loadingLabel="Slanje pristupnice…"
-                    />
-                  </>
-                }
-              />
-            </form>
+            <MembershipApplicationForm
+              mode="modal"
+              onCancel={() => setShowApplyModal(false)}
+              onSuccess={(data) => {
+                setShowApplyModal(false)
+                setApplySuccessBanner(
+                  data?.message ||
+                    "Pristupnica je uspješno zaprimljena. Podaci za uplatu članarine poslani su na Vašu e-poštu."
+                )
+              }}
+            />
           </DialogContent>
         </Dialog>
       </div>
@@ -1164,12 +1002,12 @@ export function StandaloneLibraryPortal() {
                 {searching ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin text-[#CEA369]" />
-                    Pretraživanje…
+                    AI pretražuje…
                   </>
                 ) : (
                   <>
                     <Sparkles className="h-4 w-4 text-[#CEA369]" />
-                    Pretraži sadržaj
+                    AI pretraga sadržaja knjiga
                   </>
                 )}
               </Button>
@@ -1212,6 +1050,96 @@ export function StandaloneLibraryPortal() {
             )}
           </form>
 
+          {/* Trenutačni lokalni rezultati u katalogu (< 100 ms) */}
+          {query.trim().length >= 2 && (instantLoading || instantResults.length > 0) && (
+            <div className="rounded-3xl border border-[#CEA369]/60 bg-white p-4 sm:p-5 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8E4DE] pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Search className="h-4 w-4 text-[#D97706]" />
+                  <h3 className="font-serif text-sm sm:text-base font-bold text-[#1B2B36]">
+                    Trenutačni rezultati iz kataloga ({instantTotalMatches})
+                  </h3>
+                </div>
+                <span className="font-mono text-[11px] text-[#6B7280]">
+                  {instantLoading
+                    ? "Tražim…"
+                    : instantDurationMs !== null
+                      ? `${instantDurationMs} ms`
+                      : ""}
+                </span>
+              </div>
+              {instantResults.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {instantResults.map((ib) => (
+                    <div
+                      key={`instant-${ib.id}`}
+                      className="rounded-2xl border border-[#E8E4DE] bg-[#FBF9F6] p-3 flex items-start gap-3"
+                    >
+                      {ib.cover_url ? (
+                        <img
+                          src={ib.cover_url}
+                          alt={ib.naslov}
+                          className="h-16 w-12 rounded-lg object-cover border border-[#E8E4DE] shrink-0"
+                        />
+                      ) : (
+                        <div className="h-16 w-12 rounded-lg bg-[#1B2B36] text-[#CEA369] flex items-center justify-center shrink-0">
+                          <BookOpen className="h-4 w-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <p className="font-serif text-xs font-bold text-[#1B2B36] line-clamp-2">
+                          {ib.naslov}
+                        </p>
+                        {(ib.autor || ib.godina) && (
+                          <p className="text-[11px] text-[#6B7280] truncate">
+                            {[ib.autor, ib.godina].filter(Boolean).join(" • ")}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap gap-1">
+                          {ib.matchedIn.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full bg-amber-100 border border-[#CEA369]/60 px-1.5 py-0.2 text-[9px] font-bold text-[#7C2D12]"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                        {ib.google_file_search_doc_name && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedDocName(ib.google_file_search_doc_name || "")}
+                            className="text-[11px] font-semibold text-[#1F77C5] hover:underline"
+                          >
+                            Ograniči AI pretragu na ovu knjigu
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Napredak AI pretrage */}
+          {searching && (
+            <div className="rounded-3xl border-2 border-[#CEA369]/70 bg-white p-4 sm:p-5 shadow-xs space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-semibold text-[#1B2B36]">
+                <span className="inline-flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin text-[#D97706]" />
+                  Pretražujem sadržaj digitaliziranih knjiga putem Google File Searcha…
+                </span>
+                <span className="font-mono text-xs text-[#6B7280]">
+                  {(searchElapsedMs / 1000).toFixed(1).replace(".", ",")} s (obično 2–4 s)
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E8E4DE]">
+                <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-[#1B2B36] via-[#CEA369] to-[#1B2B36]" />
+              </div>
+            </div>
+          )}
+
           {/* Rezultat pretrage */}
           {searchResult && (
             <div className="space-y-5">
@@ -1232,6 +1160,27 @@ export function StandaloneLibraryPortal() {
 
                 <div className="whitespace-pre-wrap text-sm sm:text-[15px] leading-relaxed text-[#1B2B36]">
                   {renderTextWithHighlightedPages(searchResult.answer)}
+                </div>
+
+                {!searchResult.canSeePdfPages && (
+                  <p className="text-xs italic text-[#6B7280]">
+                    Prikazan je sažeti opis i broj stranice u knjizi. Za uvid u cjeloviti tekst ili presliku stranice obratite se knjižnici Društva.
+                  </p>
+                )}
+
+                <div className="pt-2 border-t border-[#E8E4DE] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B7280]">
+                  <span>
+                    Odgovor generiran za{" "}
+                    {(((searchResult.duration_ms ?? searchResult.tookMs) || 0) / 1000)
+                      .toFixed(1)
+                      .replace(".", ",")}{" "}
+                    s
+                  </span>
+                  {isAdmin && (
+                    <span className="font-mono">
+                      {searchResult.model_used || searchResult.model}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -1286,8 +1235,8 @@ export function StandaloneLibraryPortal() {
                 </div>
               )}
 
-              {/* Citirani odlomci */}
-              {searchResult.sources.length > 0 && (
+              {/* Citirani odlomci (vidljivo isključivo članovima tijela Društva / moderatorima / administratoru) */}
+              {searchResult.canSeePdfPages && searchResult.sources.length > 0 && (
                 <div className="space-y-3">
                   <h4 className="font-serif text-base font-bold text-[#1B2B36]">
                     Citirani odlomci iz građe ({searchResult.sources.length})

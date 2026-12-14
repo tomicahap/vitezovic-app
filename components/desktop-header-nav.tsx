@@ -7,6 +7,8 @@ import { useAuth } from "@/contexts/auth-context"
 import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
 import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
+import { PendingMembersIndicator } from "@/components/pending-members-indicator"
+import { useMembers } from "@/contexts/members-context"
 import { useGmailUnreadCount } from "@/lib/gmail-unread-client"
 import { cn } from "@/lib/utils"
 import {
@@ -135,7 +137,13 @@ export function HeaderUserLogout({ className }: { className?: string }) {
 
 export function DesktopHeaderNav({ activeItem, className, showBar = false }: DesktopHeaderNavProps) {
   const { user } = useAuth()
+  const { members } = useMembers()
   const pathname = usePathname()
+
+  const pendingApplicationsCount = React.useMemo(() => {
+    if (user?.role !== "admin") return 0
+    return members.filter((m) => m.membershipApplicationStatus === "pending_payment").length
+  }, [user?.role, members])
 
   const canAccessGmail = React.useMemo(() => {
     if (!user) return false
@@ -268,6 +276,7 @@ export function DesktopHeaderNav({ activeItem, className, showBar = false }: Des
                   const Icon = item.icon
                   const active = isCurrentActive(item)
                   const showUnreadBadge = item.id === "gmail" && gmailUnreadCount > 0
+                  const showPendingMembersBadge = item.id === "members" && pendingApplicationsCount > 0
                   return (
                     <DropdownMenuItem key={item.id} asChild>
                       <Link
@@ -277,11 +286,22 @@ export function DesktopHeaderNav({ activeItem, className, showBar = false }: Des
                           active && "bg-primary/10 font-semibold text-primary"
                         )}
                       >
-                        <Icon className={cn("h-4 w-4 shrink-0", showUnreadBadge && "text-red-600")} />
+                        <Icon
+                          className={cn(
+                            "h-4 w-4 shrink-0",
+                            showUnreadBadge && "text-red-600",
+                            showPendingMembersBadge && "text-amber-600"
+                          )}
+                        />
                         <span className="truncate flex-1">{item.label}</span>
                         {showUnreadBadge && (
                           <span className="ml-auto rounded-full bg-red-600 text-white px-1.5 py-0.5 text-[10px] font-bold font-mono leading-none">
                             {unreadLabel}
+                          </span>
+                        )}
+                        {showPendingMembersBadge && (
+                          <span className="ml-auto rounded-full bg-amber-600 text-white px-1.5 py-0.5 text-[10px] font-bold font-mono leading-none">
+                            {pendingApplicationsCount}
                           </span>
                         )}
                       </Link>
@@ -307,6 +327,7 @@ export function DesktopHeaderNav({ activeItem, className, showBar = false }: Des
         >
           {navContent}
           <div className="flex items-center gap-2.5 shrink-0">
+            <PendingMembersIndicator />
             <BirthdayIndicatorButton />
             <HeaderUserLogout />
           </div>

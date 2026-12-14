@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { DatabaseService, DigitalLibraryTelemetryDB } from '@/lib/database'
+import { DatabaseService, DigitalLibraryTelemetryDB, getAppDb } from '@/lib/database'
 import { requireModuleAccess } from '@/lib/module-auth-server'
+import { isBoardMember } from '@/lib/utils'
 import {
   getDigitalLibraryStatusSummary,
   searchDigitalLibraryWithGemini,
@@ -16,6 +17,34 @@ function authorizeLibraryOrAiLibrary(request: NextRequest) {
   const aiAuth = requireModuleAccess(request, 'ai_library')
   if (aiAuth.ok) return aiAuth
   return libAuth
+}
+
+function resolveCanSeePdfPages(actor: { id: string; email?: string; role: string }): boolean {
+  const role = String(actor.role || '').trim().toLowerCase()
+  if (role === 'admin' || role === 'moderator') return true
+
+  try {
+    const db = getAppDb()
+    const numId = Number(actor.id)
+    let memberRow: any = null
+    if (Number.isFinite(numId) && numId > 0 && numId !== 2579) {
+      memberRow = db
+        .prepare('SELECT id, functions, expelled, deceased FROM members WHERE id = ? LIMIT 1')
+        .get(numId)
+    }
+    if (!memberRow && actor.email) {
+      memberRow = db
+        .prepare(
+          'SELECT id, functions, expelled, deceased FROM members WHERE lower(trim(email)) = ? LIMIT 1'
+        )
+        .get(actor.email.trim().toLowerCase())
+    }
+    if (!memberRow) return false
+    if (memberRow.deceased === 1 || memberRow.expelled === 1) return false
+    return isBoardMember(memberRow)
+  } catch {
+    return false
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -70,11 +99,18 @@ export async function POST(request: NextRequest) {
     })
   }
 
+  const canSeePdfPages = resolveCanSeePdfPages(auth.actor)
+
   try {
     const result = await searchDigitalLibraryWithGemini({
       query,
       googleDocName,
+      canSeePdfPages,
     })
+
+    console.log(
+      `[AI Search Digital Library] model=${result.model_used} duration_ms=${result.duration_ms} sources=${result.sources.length} canSeePdfPages=${canSeePdfPages} query="${query.slice(0, 80)}"`
+    )
 
     DigitalLibraryTelemetryDB.insertSearchHistory({
       userId: auth.actor.id,

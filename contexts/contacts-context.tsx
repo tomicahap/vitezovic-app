@@ -68,7 +68,9 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     if (
       pathname?.startsWith('/dopuna-podataka') ||
       pathname?.startsWith('/pozivnica') ||
-      pathname?.startsWith('/knjiznica')
+      pathname?.startsWith('/knjiznica') ||
+      pathname?.startsWith('/pristupnica') ||
+      pathname?.startsWith('/registracija')
     ) return
     if (!user) {
       hasTriggeredInitialLoadRef.current = false

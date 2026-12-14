@@ -272,7 +272,9 @@ export function MembersProvider({ children }: { children: ReactNode }) {
       pathname?.startsWith('/dopuna-podataka') ||
       pathname?.startsWith('/pozivnica') ||
       pathname?.startsWith('/ocjena-istrazivanja') ||
-      pathname?.startsWith('/knjiznica')
+      pathname?.startsWith('/knjiznica') ||
+      pathname?.startsWith('/pristupnica') ||
+      pathname?.startsWith('/registracija')
     ) return
 
     if (!user) {

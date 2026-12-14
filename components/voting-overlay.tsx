@@ -30,7 +30,12 @@ export function VotingOverlay() {
 
   useEffect(() => {
     if (isAuthLoading) return
-    if (pathname?.startsWith("/knjiznica") || user?.libraryOnly) {
+    if (
+      pathname?.startsWith("/knjiznica") ||
+      pathname?.startsWith("/pristupnica") ||
+      pathname?.startsWith("/registracija") ||
+      user?.libraryOnly
+    ) {
       setActivePoll(null)
       return
     }

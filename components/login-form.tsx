@@ -266,12 +266,18 @@ export function LoginForm() {
                 >
                   Zaboravili ste lozinku? Postavite novu putem e-pošte
                 </button>
-                <div className="pt-2 border-t border-border">
+                <div className="pt-2 border-t border-border flex flex-col items-center gap-1.5">
                   <Link
                     href="/knjiznica"
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#7C2D12] hover:text-[#1E3A5F] hover:underline transition-colors"
                   >
                     Samostalna Digitalna knjižnica za članove →
+                  </Link>
+                  <Link
+                    href="/pristupnica"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E3A5F] hover:text-[#1F77C5] hover:underline transition-colors"
+                  >
+                    Pristupnica za nove članove →
                   </Link>
                 </div>
               </div>

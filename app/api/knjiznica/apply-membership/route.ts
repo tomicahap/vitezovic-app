@@ -2,12 +2,21 @@ import crypto from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { DatabaseService, getAppDb } from '@/lib/database'
 import { SettingsService } from '@/src/services/settings-service'
-import { sendEmail, hasConfiguredEmailTransport } from '@/lib/mail'
+import {
+  sendEmail,
+  hasConfiguredEmailTransport,
+  resolveDefaultSenderEmail,
+} from '@/lib/mail'
 import { buildHrdMasterEmail, escapeHtml } from '@/lib/hrd-email-system'
 import { getNextSequentialMemberNumber } from '@/lib/member-numbering'
 import { inspectMemberDate } from '@/lib/date-validation'
 import { hashPassword } from '@/lib/password-hash'
-import { formatDateDMY } from '@/lib/utils'
+import { formatDateDMY, formatDateTimeDMY } from '@/lib/utils'
+import {
+  getMissingMemberFields,
+  SINGLE_USE_LINK_EMAIL_NOTICE_HTML,
+  SINGLE_USE_LINK_EMAIL_NOTICE_PLAIN,
+} from '@/lib/member-missing-fields'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -117,6 +126,38 @@ export async function POST(request: NextRequest) {
     })
     const placeholderPasswordHash = hashPassword(crypto.randomBytes(24).toString('hex'))
 
+    const source =
+      typeof body.source === 'string' && body.source.trim() === 'web_pristupnica'
+        ? 'web_pristupnica'
+        : 'knjiznica'
+    const sourceLabel =
+      source === 'web_pristupnica'
+        ? 'Mrežna pristupnica (/pristupnica)'
+        : 'Digitalna knjižnica (/knjiznica)'
+
+    const missingFields = getMissingMemberFields({
+      name,
+      email,
+      maidenName,
+      oib,
+      birthDate: birthDateIso,
+      birthPlace,
+      birthCountry,
+      phone,
+      landlinePhone,
+      address,
+      occupation,
+      workExperience,
+      hobbiesSkills,
+      foreignLanguages,
+      researchAreas: researchAreasArr,
+      joinDate: todayIso,
+    })
+    const hasMissingFields = missingFields.length > 0
+    const dataFormToken = hasMissingFields
+      ? crypto.randomBytes(24).toString('hex')
+      : null
+
     let createdMemberId = 0
     let assignedNumber = '001'
 
@@ -154,7 +195,8 @@ export async function POST(request: NextRequest) {
                researchAreas, research_areas, additionalAreas, functions, note,
                avatar, role, payments, honorary, exemptFromPayment, expelled, deceased,
                accessRights, access_rights, password, is_temp_password, status_clana,
-               statute_accepted, statute_accepted_at, membership_application_status
+               statute_accepted, statute_accepted_at, membership_application_status,
+               data_form_token, data_form_single_use, data_form_sent_at
              ) VALUES (
                ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?, ?,
@@ -163,7 +205,8 @@ export async function POST(request: NextRequest) {
                ?, ?, 0, '[]', ?,
                '/placeholder.svg', 'member', '[]', 0, 0, 0, 0,
                ?, ?, ?, 1, 'NA ČEKANJU',
-               1, ?, 'pending_payment'
+               1, ?, 'pending_payment',
+               ?, ?, ?
              )`
           )
           .run(
@@ -191,7 +234,10 @@ export async function POST(request: NextRequest) {
             accessRightsJson,
             accessRightsJson,
             placeholderPasswordHash,
-            nowIso
+            nowIso,
+            dataFormToken,
+            dataFormToken ? 1 : 0,
+            dataFormToken ? nowIso : null
           )
 
         createdMemberId = Number(result.lastInsertRowid)
@@ -205,9 +251,20 @@ export async function POST(request: NextRequest) {
       throw txErr
     }
 
-    // Slanje automatskog e-maila s podacima za uplatu članarine, uplatnicom i QR kodom
+    // Slanje automatskog e-maila sa svim podacima pristupnice, eventualnim linkom za dopunu te uputama za uplatu
     const settingsService = new SettingsService()
     const settings = (await settingsService.getSettings()) as any
+
+    const host =
+      request.headers.get('x-forwarded-host') ||
+      request.headers.get('host') ||
+      request.nextUrl.host
+    const protocol =
+      request.headers.get('x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https')
+    const origin = `${protocol}://${host}`
+    const dataFormUrl = dataFormToken
+      ? `${origin}/dopuna-podataka/${dataFormToken}`
+      : null
 
     let emailSent = false
     let emailWarning: string | null = null
@@ -262,7 +319,93 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        let embedHtml = ''
+        const summaryRows: Array<[string, string]> = [
+          ['Ime i prezime', name],
+          ['Djevojačko prezime', maidenName || 'nije upisano'],
+          ['E-mail adresa', email],
+          ['OIB', oib || 'nije upisano'],
+          ['Datum rođenja', birthDateIso ? formatDateDMY(birthDateIso) : 'nije upisano'],
+          [
+            'Mjesto i država rođenja',
+            [birthPlace, birthCountry].filter(Boolean).join(', ') || 'nije upisano',
+          ],
+          ['Mobitel', phone || 'nije upisano'],
+          ['Fiksni telefon', landlinePhone || 'nije upisano'],
+          ['Adresa stanovanja', address || 'nije upisano'],
+          ['Zanimanje / struka', occupation || 'nije upisano'],
+          ['Strani jezici', foreignLanguages || 'nije upisano'],
+          ['Radno iskustvo', workExperience || 'nije upisano'],
+          ['Hobiji i vještine', hobbiesSkills || 'nije upisano'],
+          [
+            'Istraživačka područja',
+            researchAreasArr.length > 0 ? researchAreasArr.join(', ') : 'nije upisano',
+          ],
+          ['Napomena', note || 'nije upisano'],
+          ['Statut i etički kodeks', 'Prihvaćeno (www.rodoslovlje.hr)'],
+        ]
+
+        const summaryTableHtml = `
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FFFFFF; border: 1px solid #E2E8F0; margin-bottom: 16px;">
+            <tr>
+              <td colspan="2" style="background-color: #1E3A5F; color: #FFFFFF; padding: 10px 14px; font-family: Georgia, 'Times New Roman', serif; font-size: 14px; font-weight: bold;">
+                Pregled zaprimljenih podataka iz Vaše pristupnice
+              </td>
+            </tr>
+            ${summaryRows
+              .map(
+                ([label, value]) => `
+              <tr>
+                <td width="38%" style="padding: 8px 12px; border-top: 1px solid #E2E8F0; background-color: #F8FAFC; font-family: Arial, Helvetica, sans-serif; font-size: 12px; font-weight: bold; color: #1E3A5F; vertical-align: top;">
+                  ${escapeHtml(label)}
+                </td>
+                <td width="62%" style="padding: 8px 12px; border-top: 1px solid #E2E8F0; font-family: Arial, Helvetica, sans-serif; font-size: 12px; color: ${
+                  value === 'nije upisano' ? '#64748B' : '#1F2937'
+                }; vertical-align: top;">
+                  ${escapeHtml(value)}
+                </td>
+              </tr>`
+              )
+              .join('')}
+          </table>`
+
+        const missingFieldsHtml =
+          hasMissingFields && dataFormUrl
+            ? `
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FEFCE8; border: 1px solid #E2E8F0; border-left: 4px solid #D97706; margin-bottom: 16px;">
+            <tr>
+              <td style="padding: 14px 16px; font-family: Arial, Helvetica, sans-serif; font-size: 13px; color: #1F2937;">
+                <div style="font-family: Georgia, 'Times New Roman', serif; font-size: 14px; font-weight: bold; color: #7C2D12; margin-bottom: 6px;">
+                  Dopuna podataka koji nedostaju u kartonu
+                </div>
+                <div style="margin-bottom: 8px;">
+                  Sljedeća polja ostala su nepopunjena prilikom prijave:
+                  <strong>${escapeHtml(missingFields.map((f) => f.label).join(', '))}</strong>.
+                </div>
+                <div style="margin-bottom: 8px;">
+                  Možete ih dopuniti putem Vaše osobne jednokratne poveznice:<br/>
+                  <a href="${escapeHtml(dataFormUrl)}" style="color: #1F77C5; font-weight: bold; word-break: break-all;">${escapeHtml(dataFormUrl)}</a>
+                </div>
+                ${SINGLE_USE_LINK_EMAIL_NOTICE_HTML}
+              </td>
+            </tr>
+          </table>`
+            : ''
+
+        const paymentInstructionsHtml = `
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-left: 4px solid #1E3A5F; margin-bottom: 16px;">
+            <tr>
+              <td style="padding: 14px 16px; font-family: Arial, Helvetica, sans-serif; font-size: 13px; color: #1F2937; line-height: 1.6;">
+                <div style="font-family: Georgia, 'Times New Roman', serif; font-size: 14px; font-weight: bold; color: #7C2D12; margin-bottom: 6px;">
+                  Uputa za uplatu godišnje članarine
+                </div>
+                <div><strong>Primatelj:</strong> Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović”</div>
+                <div><strong>Opis / svrha plaćanja:</strong> Članarina — ${escapeHtml(name)} (Br. ${escapeHtml(assignedNumber)})</div>
+                <div><strong>Rok i aktivacija:</strong> Nakon što uplata bude vidljiva na računu Društva, administrator će odobriti Vaš zahtjev te ćete na ovu adresu e-pošte primiti poveznicu za aktivaciju i ulaz u Digitalnu knjižnicu.</div>
+              </td>
+            </tr>
+          </table>`
+
+        let embedHtml = summaryTableHtml + missingFieldsHtml + paymentInstructionsHtml
         if (qrBase64) {
           embedHtml += `
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #F8FAFC; border: 1px solid #E2E8F0; margin-bottom: 16px;">
@@ -293,10 +436,13 @@ export async function POST(request: NextRequest) {
         }
 
         const emailSubject =
-          'Zaprimljena pristupnica i upute za uplatu članarine — HRD „Pavao Ritter Vitezović”'
+          'Zaprimljena pristupnica, pregled podataka i upute za uplatu članarine — HRD „Pavao Ritter Vitezović”'
         const emailBody =
           'Zahvaljujemo na ispunjenoj pristupnici i zanimanju za članstvo u Hrvatskom rodoslovnom društvu „Pavao Ritter Vitezović”.\n\n' +
-          'Vaši podaci uspješno su evidentirani zajedno s prihvatom Statuta, etičkog kodeksa te prava i obveza člana (dostupnih na www.rodoslovlje.hr).\n\n' +
+          'Vaši podaci uspješno su evidentirani zajedno s prihvatom Statuta, etičkog kodeksa te prava i obveza člana (dostupnih na www.rodoslovlje.hr). U nastavku ove poruke dostavljamo Vam cjeloviti pregled zaprimljenih podataka.\n\n' +
+          (hasMissingFields && dataFormUrl
+            ? `Ako želite naknadno dopuniti prazna polja (${missingFields.map((f) => f.label).join(', ')}), upotrijebite svoju jednokratnu poveznicu:\n${dataFormUrl}\n\n${SINGLE_USE_LINK_EMAIL_NOTICE_PLAIN}\n\n`
+            : '') +
           'Kako bismo dovršili upis i aktivirali Vaš pristup Digitalnoj knjižnici Društva, molimo izvršite uplatu godišnje članarine prema uplatnici i 2D barkodu u nastavku. Nakon što evidentiramo uplatu, administrator će odobriti pristup i aktivirati Vaše članstvo, o čemu ćete odmah dobiti obavijest e-poštom.'
 
         const infoBoxHtml = `
@@ -333,6 +479,53 @@ export async function POST(request: NextRequest) {
         console.error('[Library Apply Membership Mail Error]:', mailErr)
         emailWarning = mailErr?.message || 'Slanje e-maila za uplatu nije uspjelo.'
       }
+
+      // Obavijest administratoru e-poštom da imamo novog člana na čekanju
+      try {
+        const adminEmail = resolveDefaultSenderEmail(settings)
+        if (adminEmail) {
+          const memberCardUrl = `${origin}/members/${createdMemberId}`
+          const adminSubject = `Nova prijava za članstvo: ${name} (Br. ${assignedNumber}) — HRD „Pavao Ritter Vitezović”`
+          const adminBody =
+            `Zaprimljena je nova pristupnica za članstvo u Hrvatskom rodoslovnom društvu „Pavao Ritter Vitezović”.\n\n` +
+            `Kandidat je pohranjen u registar sa statusom „Na čekanju” i automatski je dobio e-mail sa sažetkom podataka i uputama za uplatu članarine.\n\n` +
+            `Nakon provjere i evidentiranja uplate članarine, kliknite na donju poveznicu za otvaranje kartona člana i aktivaciju članstva.`
+
+          const adminInfoHtml = `
+            <div>Ime i prezime: <strong>${escapeHtml(name)}</strong></div>
+            <div>E-pošta: <strong>${escapeHtml(email)}</strong></div>
+            <div>Mobitel: <strong>${escapeHtml(phone || '—')}</strong></div>
+            <div>Redni broj / matica: <strong>${escapeHtml(assignedNumber)}</strong></div>
+            <div>Izvor prijave: <strong>${escapeHtml(sourceLabel)}</strong></div>
+            <div>Datum i vrijeme prijave: <strong>${escapeHtml(formatDateTimeDMY(nowIso))}</strong></div>
+            <div>E-mail kandidatu: <strong>${emailSent ? 'Poslan sa svim podacima i uputama za uplatu' : 'Nije poslan (' + escapeHtml(emailWarning || 'greška') + ')'}</strong></div>
+          `
+
+          const adminBuilt = buildHrdMasterEmail({
+            templateType: 'informacije_clanstvo',
+            title: adminSubject,
+            greeting: 'Poštovani administratore,',
+            bodyTextOrHtml: adminBody,
+            infoBoxTitle: 'Podaci o novom kandidatu za članstvo',
+            infoBoxHtml: adminInfoHtml,
+            ctaText: 'Otvori karton novog člana',
+            ctaUrl: memberCardUrl,
+            closingText: 'Ova obavijest je automatski generirana u sustavu Rodoslovac.',
+            settings,
+          })
+
+          await sendEmail({
+            to: adminEmail,
+            subject: adminSubject,
+            body: adminBuilt.plainText,
+            html: adminBuilt.html,
+            config: settings,
+            attachments: adminBuilt.inlineAttachments,
+          })
+        }
+      } catch (adminMailErr) {
+        console.error('[Apply Membership Admin Notification Mail Error]:', adminMailErr)
+      }
     } else {
       emailWarning = 'Slanje e-pošte trenutno nije konfigurirano u postavkama sustava.'
     }
@@ -342,8 +535,11 @@ export async function POST(request: NextRequest) {
         userId: String(createdMemberId || 'public'),
         userName: name,
         userRole: 'member',
-        action: 'Nova pristupnica putem Digitalne knjižnice',
-        details: `Kandidat ${name} (${email}) podnio je pristupnicu (Redni br. / Matica: ${assignedNumber}). Statut prihvaćen. E-mail za uplatu: ${emailSent ? 'poslan' : 'nije poslan'}.`,
+        action:
+          source === 'web_pristupnica'
+            ? 'Nova pristupnica (web registracija)'
+            : 'Nova pristupnica putem Digitalne knjižnice',
+        details: `Kandidat ${name} (${email}) podnio je pristupnicu putem ${sourceLabel} (Redni br. / Matica: ${assignedNumber}). Statut prihvaćen. E-mail za uplatu: ${emailSent ? 'poslan' : 'nije poslan'}.`,
         timestamp: nowIso,
       })
     } catch {}
@@ -355,8 +551,9 @@ export async function POST(request: NextRequest) {
       registryNumber: assignedNumber,
       emailSent,
       emailWarning,
+      hasMissingFields,
       message: emailSent
-        ? `Pristupnica je uspješno zaprimljena (Redni broj i matica: ${assignedNumber}). Na ${email} poslani su podaci za uplatu članarine s uplatnicom i QR kodom.`
+        ? `Pristupnica je uspješno zaprimljena (Redni broj i matica: ${assignedNumber}). Na ${email} poslani su svi podaci i upute za uplatu članarine s uplatnicom i QR kodom.`
         : `Pristupnica je uspješno zaprimljena (Redni broj i matica: ${assignedNumber}), ali automatsko slanje e-maila nije uspjelo. Obratite se administratoru društva.`,
     })
   } catch (error: any) {

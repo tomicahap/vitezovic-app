@@ -40,6 +40,7 @@ import { useSettings } from "@/contexts/settings-context"
 import { useActivityLog } from "@/contexts/activity-log-context"
 import { DesktopHeaderNav, HeaderUserLogout } from "@/components/desktop-header-nav"
 import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
+import { PendingMembersIndicator } from "@/components/pending-members-indicator"
 import { DashboardHealthGuardian } from "@/components/dashboard-health-guardian"
 import { getUserAccessRights, getInquiryPermissions, getMemberActionPermissions, canAccessFinancesModule } from "@/lib/inquiry-permissions"
 import { fetchPendingPollsForMember } from "@/lib/polls-client"
@@ -231,6 +232,7 @@ export function DashboardContent() {
           setShowSummaryModal(true)
         } else {
           const hasNew = (data.totalNew && data.totalNew > 0) || (
+            (isAdmin && (data.pendingApplicationsCount || 0) > 0) ||
             (data.newMembers || 0) > 0 ||
             (data.newMeetings || 0) > 0 ||
             (data.newLectures || 0) > 0 ||
@@ -519,6 +521,8 @@ export function DashboardContent() {
               <span>Što je novo?</span>
             </button>
 
+            <PendingMembersIndicator />
+
             <BirthdayIndicatorButton />
 
             <HeaderUserLogout />
@@ -547,6 +551,54 @@ export function DashboardContent() {
             </div>
           </div>
         )}
+
+        {/* Admin Action Banner: Pending Membership Applications */}
+        {isAdmin &&
+          members.filter((m) => m.membershipApplicationStatus === "pending_payment").length > 0 && (() => {
+            const pendingApps = members
+              .filter((m) => m.membershipApplicationStatus === "pending_payment")
+              .sort((a, b) => Number(b.id) - Number(a.id))
+            return (
+              <div className="bg-gradient-to-r from-[#1E3A5F] via-[#264E82] to-[#1E3A5F] text-white border-b-2 border-[#D97706] px-4 md:px-8 py-3 shadow-md">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 w-full">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-1.5 rounded-full bg-[#D97706]/25 border border-[#D97706]/60">
+                      <UserPlus className="h-4 w-4 text-[#F3D19C]" />
+                    </div>
+                    <p className="text-xs md:text-sm font-semibold leading-snug">
+                      <strong>Nova prijava za članstvo ({pendingApps.length}):</strong>{" "}
+                      {pendingApps
+                        .slice(0, 3)
+                        .map((m) => m.name)
+                        .join(", ")}
+                      {pendingApps.length > 3 ? ` i još ${pendingApps.length - 3}` : ""} — čeka provjeru uplate članarine i odobrenje administratora.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {pendingApps[0] && (
+                      <Link href={`/members/${pendingApps[0].id}`}>
+                        <Button
+                          size="sm"
+                          className="rounded-full bg-[#D97706] hover:bg-[#b45309] text-white text-xs font-bold h-7 px-3.5 shadow"
+                        >
+                          Otvori karton →
+                        </Button>
+                      </Link>
+                    )}
+                    <Link href="/members?status=pending">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="rounded-full text-xs font-bold h-7 px-3.5 shadow"
+                      >
+                        Sve prijave ({pendingApps.length})
+                      </Button>
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
 
         <div className="w-full p-4 md:p-8 pb-16 space-y-6">
           {/* Page Header */}
@@ -1626,6 +1678,65 @@ export function DashboardContent() {
                   </div>
                 </div>
               )}
+
+              {/* Pending membership applications (Admin) */}
+              {isAdmin &&
+                Array.isArray(summaryData.pendingApplications) &&
+                summaryData.pendingApplications.length > 0 && (
+                  <div className="p-3.5 rounded-2xl border-2 border-amber-300 bg-amber-50/90 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-1.5 rounded-lg bg-amber-200 text-amber-900">
+                          <UserPlus className="h-4 w-4" />
+                        </div>
+                        <p className="text-xs font-bold text-amber-950">
+                          Nove prijave za članstvo na čekanju odobrenja ({summaryData.pendingApplications.length})
+                        </p>
+                      </div>
+                      <Link
+                        href="/members?status=pending"
+                        onClick={handleAcknowledgeSummary}
+                        className="text-[11px] font-bold text-amber-900 hover:underline shrink-0"
+                      >
+                        Prikaži sve →
+                      </Link>
+                    </div>
+                    <ul className="space-y-1.5 text-xs text-amber-950">
+                      {summaryData.pendingApplications.map((app: any) => (
+                        <li
+                          key={`pending-app-${app.id}`}
+                          className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-amber-200"
+                        >
+                          <Link
+                            href={`/members/${app.id}`}
+                            onClick={handleAcknowledgeSummary}
+                            className="font-semibold hover:underline truncate"
+                          >
+                            {app.name}
+                            {app.registryNumber ? ` (Br. ${app.registryNumber})` : ""}
+                          </Link>
+                          <div className="flex items-center gap-2 shrink-0 text-[10px]">
+                            <span
+                              className={cn(
+                                "rounded-full px-2 py-0.5 font-bold",
+                                app.paymentsCount > 0
+                                  ? "bg-emerald-100 text-emerald-900"
+                                  : "bg-amber-100 text-amber-900"
+                              )}
+                            >
+                              {app.paymentsCount > 0 ? "Uplata evidentirana" : "Čeka uplatu"}
+                            </span>
+                            {app.createdAt && (
+                              <span className="text-muted-foreground font-mono">
+                                {formatDateTimeDMY(app.createdAt)}
+                              </span>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
               {/* New Members */}
               {canViewMembers && summaryData.newMembers > 0 && (

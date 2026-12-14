@@ -21,7 +21,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [checkingStatus, setCheckingStatus] = useState(false)
   const lastStatusSyncRef = useRef<number>(Date.now())
 
-  const isStandaloneLibrary = Boolean(pathname?.startsWith("/knjiznica"))
+  const isStandaloneLibrary = Boolean(
+    pathname?.startsWith("/knjiznica") ||
+      pathname?.startsWith("/pristupnica") ||
+      pathname?.startsWith("/registracija")
+  )
 
   // Lagana periodička sinkronizacija statusa sustava (/api/system/status ~150 B)
   useEffect(() => {

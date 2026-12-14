@@ -30,10 +30,11 @@ export async function GET(request: NextRequest) {
            autor,
            godina,
            google_file_search_doc_name,
-           COALESCE(digital_page_count, stranice, 0) AS digital_page_count,
+           COALESCE(NULLIF(digital_page_count, 0), CAST(stranice AS INTEGER), 0) AS digital_page_count,
            cover_url
          FROM library_books
          WHERE COALESCE(is_digital, 0) = 1
+            OR TRIM(COALESCE(google_file_search_doc_name, '')) != ''
          ORDER BY naslov COLLATE NOCASE ASC, id ASC`
       )
       .all() as any[]
