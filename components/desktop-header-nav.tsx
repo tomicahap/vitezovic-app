@@ -4,7 +4,14 @@ import React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useAuth } from "@/contexts/auth-context"
-import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
+import {
+  getInquiryPermissions,
+  getFunctionsPermissions,
+  canAccessFinancesModule,
+  getUserAccessRights,
+  getPhysicalLibraryPermissions,
+  getDigitalLibraryPermissions,
+} from "@/lib/inquiry-permissions"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
 import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
 import { PendingMembersIndicator } from "@/components/pending-members-indicator"
@@ -86,7 +93,8 @@ const ALL_DESKTOP_ITEMS: NavItemConfig[] = [
 
   { id: "research", label: "Istraživanja", shortLabel: "Istraživanja", icon: FileSearch, href: "/research", group: "strucni_rad" },
   { id: "projects", label: "Projekti", shortLabel: "Projekti", icon: FolderKanban, href: "/projects", group: "strucni_rad" },
-  { id: "library", label: "Knjižnica", shortLabel: "Knjižnica", icon: Library, href: "/library", group: "strucni_rad" },
+  { id: "library", label: "Fizička knjižnica", shortLabel: "Fizička knj.", icon: Library, href: "/library", group: "strucni_rad" },
+  { id: "digital_library", label: "Digitalna knjižnica", shortLabel: "Digitalna knj.", icon: Sparkles, href: "/digital-library", group: "strucni_rad" },
   { id: "archive", label: "Arhiv građe", shortLabel: "Arhiv građe", icon: Archive, href: "/archive", group: "strucni_rad" },
   { id: "links", label: "Linkovi", shortLabel: "Linkovi", icon: LinkIcon, href: "/links", group: "strucni_rad" },
 
@@ -183,6 +191,14 @@ export function DesktopHeaderNav({ activeItem, className, showBar = false }: Des
 
       if (item.id === "research") {
         return Boolean(inqPerms.canViewAny)
+      }
+
+      if (item.id === "library") {
+        return getPhysicalLibraryPermissions(user).view
+      }
+
+      if (item.id === "digital_library") {
+        return getDigitalLibraryPermissions(user).view
       }
 
       if (item.id === "members") {

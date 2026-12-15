@@ -77,11 +77,28 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
     setDraftRights({ ...getUserAccessRights(m) })
   }
 
+  const sanitizeRightsForSave = (rawRights: Record<string, any>): Record<string, any> => {
+    const next = { ...rawRights }
+    const otherModuleKeys = APP_MODULE_PERMISSIONS_LIST.map((m) => m.key).filter(
+      (k) => k !== "digital_library" && k !== "functions"
+    )
+    const hasOtherModules = otherModuleKeys.some(
+      (k) => next[k]?.view === true || next[k]?.edit === true
+    )
+    const hasAnyAction = MEMBER_ACTION_PERMISSIONS_LIST.some(
+      (a) => next[a.key] === true || next[a.key]?.view === true || next[a.key]?.edit === true
+    )
+    if (next.digital_library?.edit === true || hasOtherModules || hasAnyAction) {
+      delete next.library_only
+    }
+    return next
+  }
+
   const toggleModuleRight = (category: AppModulePermissionKey, field: keyof MemberAccessRight, value: boolean) => {
     setDraftRights((prev) => {
       const def = category === "functions" ? { view: true, edit: false } : { view: false, edit: false }
       const existing = prev[category] ?? def
-      return {
+      return sanitizeRightsForSave({
         ...prev,
         [category]: {
           ...existing,
@@ -89,7 +106,7 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
           ...(field === "edit" && value ? { view: true } : {}),
           ...(field === "view" && !value ? { edit: false } : {}),
         },
-      }
+      })
     })
   }
 
@@ -104,7 +121,7 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
             ? { view: true, edit: false }
             : { view: false, edit: false }
       }
-      return next
+      return sanitizeRightsForSave(next)
     })
   }
 
@@ -144,10 +161,11 @@ export function SettingsAccessTab({ onNotify }: SettingsAccessTabProps) {
     if (!editingMember) return
     setSaving(true)
     try {
+      const cleanedRights = sanitizeRightsForSave(draftRights)
       await updateMember(editingMember.id, {
         role: editingMember.role === "admin" ? "admin" : draftRole,
-        accessRights: draftRights as any,
-        access_rights: draftRights as any,
+        accessRights: cleanedRights as any,
+        access_rights: cleanedRights as any,
       } as any)
       onNotify(`✓ Prava pristupa i ovlasti za člana ${editingMember.name} su spremljene.`)
       setEditingMember(null)

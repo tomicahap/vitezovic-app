@@ -3,7 +3,7 @@ import { SettingsService } from '@/src/services/settings-service'
 import { getAppDb, DatabaseService, ResearchInquiriesDB, ExternalUsersDB } from '@/lib/database'
 import { hashPassword, isHashedPassword, verifyPassword } from '@/lib/password-hash'
 import { setSessionCookie } from '@/lib/session-auth'
-import { parseAccessRights } from '@/lib/inquiry-permissions'
+import { isLibraryOnlyUser, parseAccessRights } from '@/lib/inquiry-permissions'
 import { resolveServerSenderIdentity } from '@/lib/sender-role-server'
 
 export async function POST(request: NextRequest) {
@@ -149,10 +149,7 @@ export async function POST(request: NextRequest) {
       )
       const parsedRights = parseAccessRights(foundMember.access_rights ?? foundMember.accessRights)
       const memberRole = foundMember.role || 'member'
-      const libraryOnly =
-        memberRole !== 'admin' &&
-        memberRole !== 'moderator' &&
-        parsedRights?.library_only === true
+      const libraryOnly = isLibraryOnlyUser({ role: memberRole, accessRights: parsedRights })
       const memberResolved = resolveServerSenderIdentity(
         {
           userId: foundMember.id,

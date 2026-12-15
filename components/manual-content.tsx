@@ -428,18 +428,15 @@ const MANUAL_SECTIONS: ManualSection[] = [
       "Knjižnica društva omogućuje pregled cjelokupnog knjižničnog fonda HRD „Pavao Ritter Vitezović” (knjiga, zbornika i časopisa), praćenje skeniranih i digitaliziranih izdanja te pristup bazi provjerenih rodoslovnih poveznica.",
     steps: [
       {
-        title: "1. Katalog knjiga, Časopisi i Vanjske knjižnice (/library)",
+        title: "1. Fizička knjižnica (/library), Digitalna knjižnica (/digital-library) i automatska sinkronizacija",
         description:
-          "Modul Knjižnica podijeljen je u pregledne kartice:",
+          "Knjižnica je podijeljena u dva potpuno neovisna modula s odvojenim bazama podataka (`physical_library.db` i `digital_library.db`) i zasebnim pravima pristupa po članu:",
         bullets: [
-          "Knjige: zadani kartični prikaz s većim naslovnicama (te mogućnost prebacivanja u tablični prikaz sa sličicama), autorom, godinom izdanja, izdavačem, signaturom/lokacijom, web izvorom i dostupnošću.",
-          "Web stranica izvora i skupna AI dopuna: za svaku knjigu možete upisati URL web stranice s koje AI povlači podatke i naslovnicu, odnosno označiti više knjiga odjednom i pokrenuti skupnu AI dopunu s potvrdom prije spremanja.",
-          "Izvoz knjiga (Excel, CSV, PDF): u zaglavlju Knjižnice gumb „Izvezi knjige” omogućuje preuzimanje trenutno filtriranih knjiga ili cijelog kataloga u Excel (.xlsx), CSV (.csv) ili službeni A4 PDF katalog.",
-          "Časopisi i periodika: evidencija izdanja glasila „Rodoslovlje” i drugih stručnih časopisa.",
-          "Oznake „Skenirano”, „Digitalizirano” i „Samo digitalno”: svaka publikacija može imati oznaku je li skenirana, digitalizirana (OCR) ili postoji samo u digitalnom obliku, uz mogućnost prilaganja digitalnih datoteka (PDF).",
-          "Digitalna knjižnica i oznaka „Digitalno” (Google Gemini File Search): na kartici „Digitalna knjižnica” (/library?tab=digital) sustav tijekom tipkanja trenutačno pretražuje lokalni katalog (< 100 ms), a gumbom „AI pretraga sadržaja knjiga” u 2–4 sekunde vraća kratki opisni odgovor koji potvrđuje točnost podatka bez otkrivanja cijelih stranica. Članovi dobivaju stranicu u fizičkoj knjizi, dok članovi tijela Društva i administrator dobivaju i stranicu u PDF-u (`Fizička knjiga: str. X | PDF: str. Y`) te citirane odlomke; jednim klikom moguće je sinkronizirati knjige i točan broj skeniranih stranica iz Google File Search baze.",
-          "Knjige izvan fonda („Nije u fondu”): ako određene knjige više nema u fondu Društva, u njezinim podacima možete je označiti te po želji upisati napomenu gdje se nalazi (ili ostaviti prazno ako nije poznato) uz poseban filter „Nije u fondu”.",
-          "Vanjske knjižnice: popis povezanih kataloga drugih ustanova."
+          "Fizička knjižnica (/library): kartični i tablični prikaz tiskanih knjiga, evidencija posudbi, časopisa, vanjskih ustanova, web izvora, suglasnosti za digitalizaciju i izvoz u Excel (.xlsx), CSV (.csv) i A4 PDF.",
+          "Automatska sinkronizacija u Digitalnu knjižnicu: kada se unutar fizičke knjige uključi oznaka „U Digitalnoj knjižnici (obrađeno za pretragu)”, knjiga se automatski stvara i održava u bazi Digitalne knjižnice.",
+          "Digitalna knjižnica (/digital-library): brza FTS5 pretraga punog teksta po svim stranicama digitalnih knjiga, uređivanje metapodataka i OCR stranica te sinkronizacija s Google File Search bazom.",
+          "Posebna prava pristupa po članu: u Postavkama ili u Kartonu člana administrator može zasebno dodijeliti pravo pregleda ili uređivanja Digitalne knjižnice bilo kojem članu, neovisno o članstvu u tijelima društva.",
+          "Knjige izvan fonda („Nije u fondu”): ako određene knjige više nema u fondu Društva, u njezinim podacima možete je označiti uz napomenu o lokaciji i filter „Nije u fondu”."
         ]
       },
       {
@@ -733,17 +730,17 @@ const MANUAL_SECTIONS: ManualSection[] = [
     badge: "Zaštita podataka",
     audience: "Samo Administrator",
     summary:
-      "Sve tri SQLite baze podataka sustava (`app.db`, `mailcrawl.db`, `company_scraper.db`) pohranjene su na centraliziranoj lokaciji `/var/data/prv_data/db/`. Sustav omogućuje automatsku i ručnu izradu komprimiranih sigurnosnih kopija lokalno i u oblaku (Dropbox).",
+      "Svih pet SQLite baza podataka sustava (`app.db`, `physical_library.db`, `digital_library.db`, `mailcrawl.db`, `company_scraper.db`) pohranjene su na centraliziranoj lokaciji `/var/data/prv_data/db/`. Sustav omogućuje automatsku i ručnu izradu komprimiranih sigurnosnih kopija lokalno i u oblaku (Dropbox).",
     steps: [
       {
         title: "1. Izrada cjelovite sigurnosne kopije (ZIP + Excel izvozi + Dropbox sinkronizacija)",
         description:
-          "U „Postavke -> Sigurnosne kopije” možete izraditi cjelovitu .zip sigurnosnu kopiju svih odvojenih SQLite baza (app.db, mailcrawl.db, company_scraper.db), mape uploads/ i Excel izvoza (exports/) uz manifest.json, automatski je poslati na Dropbox ili preuzeti JSON snimku cijelog sustava. Prilikom svakog automatskog i ručnog Dropbox backupa uz ZIP datoteku automatski se generiraju i spremaju i dvije zasebne Excel (.xlsx) datoteke sa svim podacima članova (clanovi_export_*.xlsx) i knjižnice (knjiznica_export_*.xlsx)."
+          "U „Postavke -> Sigurnosne kopije” možete izraditi cjelovitu .zip sigurnosnu kopiju svih odvojenih SQLite baza (app.db, physical_library.db, digital_library.db, mailcrawl.db, company_scraper.db), mape uploads/ i Excel izvoza (exports/) uz manifest.json, automatski je poslati na Dropbox ili preuzeti JSON snimku cijelog sustava. Prilikom svakog automatskog i ručnog Dropbox backupa uz ZIP datoteku automatski se generiraju i spremaju i dvije zasebne Excel (.xlsx) datoteke sa svim podacima članova (clanovi_export_*.xlsx) i knjižnice (knjiznica_export_*.xlsx)."
       },
       {
         title: "2. Dry-Run simulacija povrata (Provjera integriteta i odvojenosti baza bez rizika)",
         description:
-          "Pored svake sigurnosne kopije nalazi se gumb za simulaciju povrata (Dry-Run). On u izoliranom sandboxu provjerava SQLite integritet sve tri odvojene baze, potvrđuje da tablice nisu pomiješane, provjerava strane ključeve, kritične stupce sheme, sve privitke u uploads/ i ispisuje usporedbu broja zapisa naspram živog sustava."
+          "Pored svake sigurnosne kopije nalazi se gumb za simulaciju povrata (Dry-Run). On u izoliranom sandboxu provjerava SQLite integritet svih pet odvojenih baza, potvrđuje da tablice nisu pomiješane, provjerava strane ključeve, kritične stupce sheme, sve privitke u uploads/ i ispisuje usporedbu broja zapisa naspram živog sustava."
       },
       {
         title: "3. Oporavak sustava (Restore) iz sigurnosne kopije",
@@ -783,7 +780,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
       {
         title: "Praćenje verzije i Popis promjena (/changelog)",
         description:
-          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v14.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
+          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v15.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
       }
     ]
   },
@@ -928,7 +925,7 @@ export function ManualContent() {
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <Badge className="bg-blue-600 text-white hover:bg-blue-700 font-mono text-xs">
-                  Sustav „Rodoslovac” • v14.12.2026
+                  Sustav „Rodoslovac” • v15.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
                   Cjeloviti edukacijski priručnik (18 poglavlja + FAQ)
@@ -1317,7 +1314,7 @@ export function ManualContent() {
                 Sigurnost podataka i arhitektura pohrane
               </h3>
               <p className="text-xs md:text-sm text-emerald-900/80 leading-relaxed">
-                Sve SQLite baze podataka sustava (`app.db`, `mailcrawl.db`, `company_scraper.db`) pohranjuju se na
+                Sve SQLite baze podataka sustava (`app.db`, `physical_library.db`, `digital_library.db`, `mailcrawl.db`, `company_scraper.db`) pohranjuju se na
                 centraliziranoj lokaciji <code className="font-mono font-bold">/var/data/prv_data/db/</code> i obuhvaćene
                 su automatskim te ručnim sigurnosnim kopijama s ugrađenim Dry-Run mehanizmom provjere.
               </p>
@@ -1325,14 +1322,14 @@ export function ManualContent() {
           </div>
           <Link href="/changelog" className="shrink-0 print:hidden">
             <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800 text-white">
-              Pregledaj Changelog (v14.12.2026)
+              Pregledaj Changelog (v15.12.2026)
             </Button>
           </Link>
         </CardContent>
       </Card>
 
       <footer className="pt-6 border-t border-border flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-muted-foreground">
-        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v14.12.2026</p>
+        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v15.12.2026</p>
         <div className="flex gap-5 font-medium text-blue-600">
           <span className="flex items-center gap-1">
             <Check className="h-3.5 w-3.5" /> Centralizirana baza /var/data/prv_data/db/

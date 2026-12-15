@@ -2,8 +2,29 @@ import 'server-only'
 import Database from 'better-sqlite3'
 import path from 'path'
 import fs from 'fs'
-import { getAppDbPath, getMailcrawlDbPath, getCompanyScraperDbPath } from './db-path'
+import {
+  getAppDbPath,
+  getCompanyScraperDbPath,
+  getDigitalLibraryDbPath,
+  getMailcrawlDbPath,
+  getPhysicalLibraryDbPath,
+} from './db-path'
 import { inferCityFromLocationOrTitle } from './croatia-cities'
+import {
+  closePhysicalLibraryDb,
+  getPhysicalLibraryDb,
+  PhysicalExternalLibrariesDB,
+  PhysicalLibraryDB,
+  reopenPhysicalLibraryDb,
+} from './physical-library-db'
+import {
+  closeDigitalLibraryDb,
+  DigitalBookPagesDB,
+  DigitalLibraryDB,
+  DigitalLibraryTelemetryDB,
+  reopenDigitalLibraryDb,
+} from './digital-library-db'
+import { ensureLibrariesMigratedFromAppDb } from './library-migration'
 
 const dbPath = getAppDbPath()
 const dbDir = path.dirname(dbPath)
@@ -12,7 +33,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true })
 }
 
-const DB_SCHEMA_VERSION = 45
+const DB_SCHEMA_VERSION = 46
 
 const globalForDb = globalThis as unknown as {
   __hrdAppDb?: Database.Database
@@ -103,11 +124,6 @@ function ensurePerformanceIndexes(conn: Database.Database) {
     'CREATE INDEX IF NOT EXISTS idx_meetings_created_at ON meetings(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_lectures_created_at ON lectures(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_lectures_status_date_tbd ON lectures(status, date_tbd)',
-    'CREATE INDEX IF NOT EXISTS idx_library_books_created_at ON library_books(created_at)',
-    'CREATE INDEX IF NOT EXISTS idx_library_books_ai_index ON library_books(in_ai_index, is_digital_only)',
-    'CREATE INDEX IF NOT EXISTS idx_library_books_is_digital ON library_books(is_digital)',
-    'CREATE INDEX IF NOT EXISTS idx_library_books_local_book_id ON library_books(local_book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_library_books_gfs_doc ON library_books(google_file_search_doc_name)',
     'CREATE INDEX IF NOT EXISTS idx_projects_created_at ON projects(created_at)',
     'CREATE INDEX IF NOT EXISTS idx_board_announcements_sent_at ON board_announcements(sent_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_archive_member_contacts_member_id ON archive_member_contacts(member_id)',
@@ -120,11 +136,6 @@ function ensurePerformanceIndexes(conn: Database.Database) {
     'CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref)',
     'CREATE INDEX IF NOT EXISTS idx_members_app_status ON members(membership_application_status)',
-    'CREATE INDEX IF NOT EXISTS idx_dl_search_history_created ON digital_library_search_history(created_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_dl_search_history_user ON digital_library_search_history(user_id)',
-    'CREATE INDEX IF NOT EXISTS idx_dl_presence_last_seen ON digital_library_presence(last_seen_at DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_digital_book_pages_book_id ON digital_book_pages(book_id)',
-    'CREATE INDEX IF NOT EXISTS idx_digital_book_pages_book_pdf ON digital_book_pages(book_id, pdf_page)',
   ]
   for (const sql of indexStatements) {
     try { conn.exec(sql) } catch {}
@@ -968,75 +979,6 @@ db.exec(`
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
-  CREATE TABLE IF NOT EXISTS library_books (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      broj INTEGER,
-      autor TEXT,
-      naslov TEXT NOT NULL,
-      podnaslov TEXT,
-      izdavac TEXT,
-      mjesto TEXT,
-      godina TEXT,
-      isbn TEXT,
-      uvez TEXT,
-      stranice INTEGER,
-      jezik TEXT DEFAULT 'Hrvatski',
-      signatura TEXT,
-      polica TEXT,
-      napomena TEXT,
-      cover_url TEXT,
-      ai_enriched_fields TEXT,
-      ai_enriched_at TEXT,
-      ai_enriched_source TEXT,
-      source_url TEXT,
-      attachments TEXT, -- JSON
-      loan_member_id INTEGER,
-      loan_member_name TEXT,
-      loan_date TEXT,
-      loan_return_date TEXT,
-      loan_notes TEXT,
-      rights_contacted INTEGER DEFAULT 0,
-      rights_contact_date TEXT,
-      rights_responded INTEGER DEFAULT 0,
-      rights_response_date TEXT,
-      rights_consent INTEGER DEFAULT 0,
-      rights_attachment TEXT,
-      is_scanned INTEGER DEFAULT 0,
-      is_digitized INTEGER DEFAULT 0,
-      is_digital INTEGER DEFAULT 0,
-      is_digital_only INTEGER DEFAULT 0,
-      in_ai_index INTEGER DEFAULT 0,
-      ai_book_code TEXT DEFAULT '',
-      local_book_id TEXT,
-      google_file_search_doc_name TEXT,
-      digital_page_count INTEGER,
-      udk TEXT,
-      digital_metadata TEXT,
-      missing_from_collection INTEGER DEFAULT 0,
-      missing_location_note TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-
-  CREATE TABLE IF NOT EXISTS library_journals (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      broj INTEGER,
-      naslov TEXT NOT NULL,
-      svesci TEXT,
-      podrucje TEXT,
-      izdavac TEXT,
-      issn TEXT,
-      napomena TEXT,
-      cover_url TEXT,
-      ai_enriched_fields TEXT,
-      ai_enriched_at TEXT,
-      ai_enriched_source TEXT,
-      source_url TEXT,
-      attachments TEXT, -- JSON
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-
   CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -1056,34 +998,6 @@ db.exec(`
     created_by TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-
-  CREATE TABLE IF NOT EXISTS external_libraries (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    k_kod TEXT,
-    naziv TEXT NOT NULL,
-    postanski_broj TEXT,
-    mjesto TEXT,
-    adresa TEXT,
-    email_sluzbeni TEXT,
-    email_direktni TEXT,
-    telefon TEXT,
-    odgovorna_osoba TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  );
-
-  CREATE TABLE IF NOT EXISTS library_contact_logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    library_id INTEGER NOT NULL,
-    contact_date TEXT NOT NULL,
-    contact_person_id INTEGER, -- CMS member id
-    contact_person_name TEXT,  -- Name of person who contacted
-    library_contact_person TEXT,
-    notes TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (library_id) REFERENCES external_libraries (id) ON DELETE CASCADE
   );
 
   CREATE TABLE IF NOT EXISTS research_inquiries (
@@ -1460,65 +1374,6 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
-    CREATE TABLE IF NOT EXISTS digital_library_search_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id TEXT NOT NULL,
-      user_name TEXT NOT NULL,
-      user_email TEXT,
-      user_role TEXT DEFAULT 'member',
-      query TEXT NOT NULL,
-      google_doc_name TEXT,
-      filtered_book_title TEXT,
-      sources_count INTEGER DEFAULT 0,
-      took_ms INTEGER DEFAULT 0,
-      model_used TEXT,
-      answer_preview TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE TABLE IF NOT EXISTS digital_library_presence (
-      session_key TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      user_name TEXT NOT NULL,
-      user_email TEXT,
-      user_role TEXT DEFAULT 'member',
-      status TEXT DEFAULT 'browsing',
-      current_query TEXT,
-      last_query TEXT,
-      connected_at TEXT NOT NULL,
-      last_seen_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS digital_book_pages (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      book_id INTEGER NOT NULL,
-      pdf_page INTEGER NOT NULL,
-      printed_page_label TEXT DEFAULT '',
-      content TEXT NOT NULL DEFAULT '',
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (book_id) REFERENCES library_books(id) ON DELETE CASCADE,
-      UNIQUE(book_id, pdf_page)
-    );
-    CREATE VIRTUAL TABLE IF NOT EXISTS digital_book_pages_fts USING fts5(
-      content,
-      printed_page_label,
-      content='digital_book_pages',
-      content_rowid='id',
-      tokenize='unicode61 remove_diacritics 2'
-    );
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ai AFTER INSERT ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
-      VALUES (new.id, new.content, new.printed_page_label);
-    END;
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ad AFTER DELETE ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
-      VALUES ('delete', old.id, old.content, old.printed_page_label);
-    END;
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_au AFTER UPDATE ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
-      VALUES ('delete', old.id, old.content, old.printed_page_label);
-      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
-      VALUES (new.id, new.content, new.printed_page_label);
-    END;
   `);
 } catch (e) {}
 
@@ -1543,8 +1398,6 @@ try { db.exec('ALTER TABLE meetings ADD COLUMN next_meeting_location TEXT') } ca
 try { db.exec('ALTER TABLE meetings ADD COLUMN next_meeting_agenda TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE meetings ADD COLUMN created_by TEXT') } catch (e) {}
 
-try { db.exec('ALTER TABLE library_books ADD COLUMN attachments TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_journals ADD COLUMN attachments TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE members ADD COLUMN invitationSent INTEGER DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN overdueAfterDays INTEGER DEFAULT 365') } catch (e) {}
 try { db.exec('ALTER TABLE settings ADD COLUMN inactiveAfterDays INTEGER DEFAULT 730') } catch (e) {}
@@ -1798,27 +1651,8 @@ try { db.exec('ALTER TABLE meetings ADD COLUMN notification_sent_at TEXT') } cat
 try { db.exec('ALTER TABLE meetings ADD COLUMN notification_recipients TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE lectures ADD COLUMN notification_sent_at TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE lectures ADD COLUMN notification_recipients TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN is_scanned INTEGER DEFAULT 0') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN is_digitized INTEGER DEFAULT 0') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN is_digital INTEGER DEFAULT 0') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN is_digital_only INTEGER DEFAULT 0') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN in_ai_index INTEGER DEFAULT 0') } catch (e) {}
-try { db.exec("ALTER TABLE library_books ADD COLUMN ai_book_code TEXT DEFAULT ''") } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN local_book_id TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN google_file_search_doc_name TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN digital_page_count INTEGER') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN udk TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN digital_metadata TEXT') } catch (e) {}
-try { db.exec('UPDATE library_books SET is_digital = 1 WHERE COALESCE(is_digital_only, 0) = 1 AND COALESCE(is_digital, 0) = 0') } catch (e) {}
 try { db.exec('ALTER TABLE book_index_settings ADD COLUMN daily_user_query_limit INTEGER NOT NULL DEFAULT 0') } catch (e) {}
 try { db.exec('ALTER TABLE book_index_settings ADD COLUMN daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN cover_url TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_fields TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_at TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN ai_enriched_source TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN missing_from_collection INTEGER DEFAULT 0') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN missing_location_note TEXT') } catch (e) {}
-try { db.exec('ALTER TABLE library_books ADD COLUMN source_url TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE projects ADD COLUMN contributors TEXT') } catch (e) {}
 try { db.exec('ALTER TABLE projects ADD COLUMN contributor_template_id TEXT') } catch (e) {}
 try { db.exec("ALTER TABLE board_announcements ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'") } catch (e) {}
@@ -1926,85 +1760,31 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
-    CREATE TABLE IF NOT EXISTS digital_library_search_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id TEXT NOT NULL,
-      user_name TEXT NOT NULL,
-      user_email TEXT,
-      user_role TEXT DEFAULT 'member',
-      query TEXT NOT NULL,
-      google_doc_name TEXT,
-      filtered_book_title TEXT,
-      sources_count INTEGER DEFAULT 0,
-      took_ms INTEGER DEFAULT 0,
-      model_used TEXT,
-      answer_preview TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE TABLE IF NOT EXISTS digital_library_presence (
-      session_key TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      user_name TEXT NOT NULL,
-      user_email TEXT,
-      user_role TEXT DEFAULT 'member',
-      status TEXT DEFAULT 'browsing',
-      current_query TEXT,
-      last_query TEXT,
-      connected_at TEXT NOT NULL,
-      last_seen_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS digital_book_pages (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      book_id INTEGER NOT NULL,
-      pdf_page INTEGER NOT NULL,
-      printed_page_label TEXT DEFAULT '',
-      content TEXT NOT NULL DEFAULT '',
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (book_id) REFERENCES library_books(id) ON DELETE CASCADE,
-      UNIQUE(book_id, pdf_page)
-    );
-    CREATE VIRTUAL TABLE IF NOT EXISTS digital_book_pages_fts USING fts5(
-      content,
-      printed_page_label,
-      content='digital_book_pages',
-      content_rowid='id',
-      tokenize='unicode61 remove_diacritics 2'
-    );
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ai AFTER INSERT ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
-      VALUES (new.id, new.content, new.printed_page_label);
-    END;
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ad AFTER DELETE ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
-      VALUES ('delete', old.id, old.content, old.printed_page_label);
-    END;
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_au AFTER UPDATE ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
-      VALUES ('delete', old.id, old.content, old.printed_page_label);
-      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
-      VALUES (new.id, new.content, new.printed_page_label);
-    END;
   `)
 } catch (e) {}
+try { ensureLibrariesMigratedFromAppDb(db) } catch (e) { console.error('[DB] Library migration error:', e) }
+try { migrateMembersDigitalLibraryRights(db) } catch (e) { console.error('[DB] Member rights migration error:', e) }
 try { db.pragma(`user_version = ${DB_SCHEMA_VERSION}`) } catch (e) {}
 } // end currentUserVersion < DB_SCHEMA_VERSION
 
 ensurePerformanceIndexes(db)
+try { ensureLibrariesMigratedFromAppDb(db) } catch {}
+try { migrateMembersDigitalLibraryRights(db) } catch {}
 
-// Automatska inicijalizacija popisa vanjskih knjižnica i ustanova ako je tablica prazna
+// Automatska inicijalizacija popisa vanjskih knjižnica i ustanova u physical_library.db ako je tablica prazna
 try {
-  const hasAnyLib = db.prepare('SELECT 1 FROM external_libraries LIMIT 1').get()
+  const physDb = getPhysicalLibraryDb()
+  const hasAnyLib = physDb.prepare('SELECT 1 FROM external_libraries LIMIT 1').get()
   if (!hasAnyLib) {
     const seedPath = path.join(process.cwd(), 'lib', 'seed-libraries.json')
     if (fs.existsSync(seedPath)) {
       const seedLibraries = JSON.parse(fs.readFileSync(seedPath, 'utf8'))
       if (Array.isArray(seedLibraries) && seedLibraries.length > 0) {
-        const insertStmt = db.prepare(`
+        const insertStmt = physDb.prepare(`
           INSERT INTO external_libraries (id, k_kod, naziv, postanski_broj, mjesto, adresa, email_sluzbeni, email_direktni, telefon, odgovorna_osoba)
           VALUES (@id, @k_kod, @naziv, @postanski_broj, @mjesto, @adresa, @email_sluzbeni, @email_direktni, @telefon, @odgovorna_osoba)
         `)
-        const seedTx = db.transaction((list: any[]) => {
+        const seedTx = physDb.transaction((list: any[]) => {
           for (const item of list) {
             insertStmt.run({
               id: item.id,
@@ -2021,7 +1801,7 @@ try {
           }
         })
         seedTx(seedLibraries)
-        console.log(`[Database] Uspješno inicijalizirano ${seedLibraries.length} vanjskih knjižnica i ustanova.`)
+        console.log(`[Database] Uspješno inicijalizirano ${seedLibraries.length} vanjskih knjižnica i ustanova u physical_library.db.`)
       }
     }
   }
@@ -2520,11 +2300,24 @@ export class DatabaseService {
   }
 
   static async restoreDatabase(buffer: Buffer, fileName: string = '') {
-    // 1. Zatvori trenutnu bazu
+    // 1. Zatvori trenutnu glavnu bazu i obje odvojene baze knjižnice
     try {
       db.close()
     } catch (err) {
       console.warn('[DB] Upozorenje prilikom zatvaranja baze za restore:', err)
+    }
+    closePhysicalLibraryDb()
+    closeDigitalLibraryDb()
+
+    const physDestPath = getPhysicalLibraryDbPath()
+    const digDestPath = getDigitalLibraryDbPath()
+    const removeDbAndSidecars = (targetPath: string) => {
+      for (const suffix of ['', '-wal', '-shm']) {
+        const p = targetPath + suffix
+        if (fs.existsSync(p)) {
+          try { fs.unlinkSync(p) } catch {}
+        }
+      }
     }
 
     try {
@@ -2554,6 +2347,44 @@ export class DatabaseService {
           
           fs.writeFileSync(dbPath, dbEntry.getData())
           console.log('[DB] ZIP Restore: Baza je uspješno prebrisana preko manifesta.')
+
+          // Restore physical_library.db ako je prisutna u backupu (ili obriši staru da migracija iz app.db popuni svježe)
+          const physPathInZip = manifest.physicalLibraryDatabase || 'database/physical_library.db'
+          const physEntry = zipEntries.find(
+            (e: any) => e.entryName === physPathInZip || e.entryName === 'physical_library.db'
+          )
+          if (physEntry) {
+            try {
+              const physDir = path.dirname(physDestPath)
+              if (!fs.existsSync(physDir)) fs.mkdirSync(physDir, { recursive: true })
+              removeDbAndSidecars(physDestPath)
+              fs.writeFileSync(physDestPath, physEntry.getData())
+              console.log('[DB] ZIP Restore: Baza fizičke knjižnice (physical_library.db) uspješno vraćena.')
+            } catch (physErr) {
+              console.warn('[DB] Upozorenje pri vraćanju physical_library.db:', physErr)
+            }
+          } else {
+            removeDbAndSidecars(physDestPath)
+          }
+
+          // Restore digital_library.db ako je prisutna u backupu (ili obriši staru da migracija iz app.db popuni svježe)
+          const digPathInZip = manifest.digitalLibraryDatabase || 'database/digital_library.db'
+          const digEntry = zipEntries.find(
+            (e: any) => e.entryName === digPathInZip || e.entryName === 'digital_library.db'
+          )
+          if (digEntry) {
+            try {
+              const digDir = path.dirname(digDestPath)
+              if (!fs.existsSync(digDir)) fs.mkdirSync(digDir, { recursive: true })
+              removeDbAndSidecars(digDestPath)
+              fs.writeFileSync(digDestPath, digEntry.getData())
+              console.log('[DB] ZIP Restore: Baza digitalne knjižnice (digital_library.db) uspješno vraćena.')
+            } catch (digErr) {
+              console.warn('[DB] Upozorenje pri vraćanju digital_library.db:', digErr)
+            }
+          } else {
+            removeDbAndSidecars(digDestPath)
+          }
 
           // Restore mailcrawl.db ako je prisutna u backupu
           const mcPathInZip = manifest.mailcrawlDatabase || 'database/mailcrawl.db'
@@ -2603,12 +2434,36 @@ export class DatabaseService {
           }
         } else {
           // 2. Fallback za stare backupe (Legacy)
-          const dbEntry = zipEntries.find((e: any) => e.entryName === 'db' || e.entryName === 'database/app.db' || (e.entryName.endsWith('.db') && !e.entryName.includes('mailcrawl') && !e.entryName.includes('company_scraper')) || e.entryName.endsWith('.sqlite'))
+          const dbEntry = zipEntries.find((e: any) => e.entryName === 'db' || e.entryName === 'database/app.db' || (e.entryName.endsWith('.db') && !e.entryName.includes('mailcrawl') && !e.entryName.includes('company_scraper') && !e.entryName.includes('physical_library') && !e.entryName.includes('digital_library')) || e.entryName.endsWith('.sqlite'))
           if (dbEntry) {
             fs.writeFileSync(dbPath, dbEntry.getData())
             console.log('[DB] ZIP Restore (Legacy): Baza je uspješno prebrisana.')
           } else {
             throw new Error('Glavna datoteka baze podataka (db) nije pronađena u ZIP arhivi.')
+          }
+
+          const physEntry = zipEntries.find((e: any) => e.entryName.endsWith('physical_library.db'))
+          if (physEntry) {
+            try {
+              const physDir = path.dirname(physDestPath)
+              if (!fs.existsSync(physDir)) fs.mkdirSync(physDir, { recursive: true })
+              removeDbAndSidecars(physDestPath)
+              fs.writeFileSync(physDestPath, physEntry.getData())
+            } catch {}
+          } else {
+            removeDbAndSidecars(physDestPath)
+          }
+
+          const digEntry = zipEntries.find((e: any) => e.entryName.endsWith('digital_library.db'))
+          if (digEntry) {
+            try {
+              const digDir = path.dirname(digDestPath)
+              if (!fs.existsSync(digDir)) fs.mkdirSync(digDir, { recursive: true })
+              removeDbAndSidecars(digDestPath)
+              fs.writeFileSync(digDestPath, digEntry.getData())
+            } catch {}
+          } else {
+            removeDbAndSidecars(digDestPath)
           }
 
           const mcEntry = zipEntries.find((e: any) => e.entryName.endsWith('mailcrawl.db'))
@@ -2650,7 +2505,9 @@ export class DatabaseService {
         // Obrisi temp zip
         fs.unlinkSync(tempZipPath)
       } else {
-        // Običan .db datoteka
+        // Običan .db datoteka (legacy app.db)
+        removeDbAndSidecars(physDestPath)
+        removeDbAndSidecars(digDestPath)
         fs.writeFileSync(dbPath, buffer)
         console.log('[DB] File Restore: Baza je uspješno prebrisana (.db datotekom).')
       }
@@ -2737,33 +2594,8 @@ export class DatabaseService {
         'ALTER TABLE members ADD COLUMN expulsion_date TEXT',
         'ALTER TABLE members ADD COLUMN expulsion_reason TEXT',
         'ALTER TABLE members ADD COLUMN death_date TEXT',
-        'ALTER TABLE library_books ADD COLUMN attachments TEXT',
-        'ALTER TABLE library_books ADD COLUMN is_scanned INTEGER DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN is_digitized INTEGER DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN is_digital INTEGER DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN is_digital_only INTEGER DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN in_ai_index INTEGER DEFAULT 0',
-        "ALTER TABLE library_books ADD COLUMN ai_book_code TEXT DEFAULT ''",
-        'ALTER TABLE library_books ADD COLUMN local_book_id TEXT',
-        'ALTER TABLE library_books ADD COLUMN google_file_search_doc_name TEXT',
-        'ALTER TABLE library_books ADD COLUMN digital_page_count INTEGER',
-        'ALTER TABLE library_books ADD COLUMN udk TEXT',
-        'ALTER TABLE library_books ADD COLUMN digital_metadata TEXT',
         'ALTER TABLE book_index_settings ADD COLUMN daily_user_query_limit INTEGER NOT NULL DEFAULT 0',
         'ALTER TABLE book_index_settings ADD COLUMN daily_token_warning_threshold INTEGER NOT NULL DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN rights_contacted INTEGER DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN rights_contact_date TEXT',
-        'ALTER TABLE library_books ADD COLUMN rights_responded INTEGER DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN rights_response_date TEXT',
-        'ALTER TABLE library_books ADD COLUMN rights_consent INTEGER DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN rights_attachment TEXT',
-        'ALTER TABLE library_books ADD COLUMN cover_url TEXT',
-        'ALTER TABLE library_books ADD COLUMN ai_enriched_fields TEXT',
-        'ALTER TABLE library_books ADD COLUMN ai_enriched_at TEXT',
-        'ALTER TABLE library_books ADD COLUMN ai_enriched_source TEXT',
-        'ALTER TABLE library_books ADD COLUMN missing_from_collection INTEGER DEFAULT 0',
-        'ALTER TABLE library_books ADD COLUMN missing_location_note TEXT',
-        'ALTER TABLE library_books ADD COLUMN source_url TEXT',
         'ALTER TABLE projects ADD COLUMN contributors TEXT',
         'ALTER TABLE projects ADD COLUMN contributor_template_id TEXT',
         'ALTER TABLE research_inquiries ADD COLUMN project_id TEXT',
@@ -3022,65 +2854,6 @@ export class DatabaseService {
           );
           CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
           CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
-          CREATE TABLE IF NOT EXISTS digital_library_search_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id TEXT NOT NULL,
-            user_name TEXT NOT NULL,
-            user_email TEXT,
-            user_role TEXT DEFAULT 'member',
-            query TEXT NOT NULL,
-            google_doc_name TEXT,
-            filtered_book_title TEXT,
-            sources_count INTEGER DEFAULT 0,
-            took_ms INTEGER DEFAULT 0,
-            model_used TEXT,
-            answer_preview TEXT,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-          );
-          CREATE TABLE IF NOT EXISTS digital_library_presence (
-            session_key TEXT PRIMARY KEY,
-            user_id TEXT NOT NULL,
-            user_name TEXT NOT NULL,
-            user_email TEXT,
-            user_role TEXT DEFAULT 'member',
-            status TEXT DEFAULT 'browsing',
-            current_query TEXT,
-            last_query TEXT,
-            connected_at TEXT NOT NULL,
-            last_seen_at TEXT NOT NULL
-          );
-          CREATE TABLE IF NOT EXISTS digital_book_pages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            book_id INTEGER NOT NULL,
-            pdf_page INTEGER NOT NULL,
-            printed_page_label TEXT DEFAULT '',
-            content TEXT NOT NULL DEFAULT '',
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (book_id) REFERENCES library_books(id) ON DELETE CASCADE,
-            UNIQUE(book_id, pdf_page)
-          );
-          CREATE VIRTUAL TABLE IF NOT EXISTS digital_book_pages_fts USING fts5(
-            content,
-            printed_page_label,
-            content='digital_book_pages',
-            content_rowid='id',
-            tokenize='unicode61 remove_diacritics 2'
-          );
-          CREATE TRIGGER IF NOT EXISTS digital_book_pages_ai AFTER INSERT ON digital_book_pages BEGIN
-            INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
-            VALUES (new.id, new.content, new.printed_page_label);
-          END;
-          CREATE TRIGGER IF NOT EXISTS digital_book_pages_ad AFTER DELETE ON digital_book_pages BEGIN
-            INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
-            VALUES ('delete', old.id, old.content, old.printed_page_label);
-          END;
-          CREATE TRIGGER IF NOT EXISTS digital_book_pages_au AFTER UPDATE ON digital_book_pages BEGIN
-            INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
-            VALUES ('delete', old.id, old.content, old.printed_page_label);
-            INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
-            VALUES (new.id, new.content, new.printed_page_label);
-          END;
         `)
       } catch {}
       try {
@@ -3091,6 +2864,10 @@ export class DatabaseService {
              OR LOWER(TRIM(COALESCE(name, ''))) IN ('administrator', 'rezervni administrator')
         `)
       } catch {}
+      try { ensureLibrariesMigratedFromAppDb(db) } catch (migErr) { console.error('[DB] Post-restore library migration error:', migErr) }
+      try { migrateMembersDigitalLibraryRights(db) } catch (rightsErr) { console.error('[DB] Post-restore rights migration error:', rightsErr) }
+      try { reopenPhysicalLibraryDb() } catch {}
+      try { reopenDigitalLibraryDb() } catch {}
       ensurePerformanceIndexes(db)
       try { db.pragma(`user_version = ${DB_SCHEMA_VERSION}`) } catch {}
       console.log('[DB] Ponovno otvaranje baze i sinkronizacija polja nakon restora: uspješno.')
@@ -3318,8 +3095,17 @@ export class DatabaseService {
       const newLectureVideos = db.prepare(`SELECT COUNT(*) as count FROM lectures WHERE youtube_url IS NOT NULL AND youtube_url != '' AND created_at > ?`).get(cleanTs) as any;
       const newVideos = (newMeetingVideos?.count || 0) + (newLectureVideos?.count || 0);
 
-      const newBooks = db.prepare(`SELECT COUNT(*) as count FROM library_books WHERE created_at > ?`).get(cleanTs) as any;
-      const updatedBooks = db.prepare(`SELECT COUNT(*) as count FROM library_books WHERE updated_at > ? AND updated_at != created_at`).get(cleanTs) as any;
+      let newBooksCount = 0;
+      let updatedBooksCount = 0;
+      try {
+        const physDb = getPhysicalLibraryDb();
+        const nb = physDb.prepare(`SELECT COUNT(*) as count FROM physical_books WHERE created_at > ?`).get(cleanTs) as any;
+        const ub = physDb.prepare(`SELECT COUNT(*) as count FROM physical_books WHERE updated_at > ? AND updated_at != created_at`).get(cleanTs) as any;
+        newBooksCount = nb?.count || 0;
+        updatedBooksCount = ub?.count || 0;
+      } catch {}
+      const newBooks = { count: newBooksCount };
+      const updatedBooks = { count: updatedBooksCount };
 
       const newProjects = db.prepare(`SELECT COUNT(*) as count FROM projects WHERE created_at > ?`).get(cleanTs) as any;
       const newContacts = db.prepare(`SELECT COUNT(*) as count FROM contacts WHERE created_at > ?`).get(cleanTs) as any;
@@ -3479,79 +3265,18 @@ export function deserializeActivityLog(l: any): any {
   return { ...l, details }
 }
 
-function parseLib(it: any) {
-  if (!it) return it
-  let aiFields: string[] = []
-  if (Array.isArray(it.ai_enriched_fields)) {
-    aiFields = it.ai_enriched_fields
-  } else if (typeof it.ai_enriched_fields === 'string' && it.ai_enriched_fields.trim()) {
-    try {
-      const parsed = JSON.parse(it.ai_enriched_fields)
-      if (Array.isArray(parsed)) aiFields = parsed.map(String)
-    } catch {}
-  }
-  let digitalMetadata: Record<string, any> | null = null
-  if (it.digital_metadata && typeof it.digital_metadata === 'object') {
-    digitalMetadata = it.digital_metadata
-  } else if (typeof it.digital_metadata === 'string' && it.digital_metadata.trim()) {
-    try {
-      const parsedMeta = JSON.parse(it.digital_metadata)
-      if (parsedMeta && typeof parsedMeta === 'object' && !Array.isArray(parsedMeta)) {
-        digitalMetadata = parsedMeta
-      }
-    } catch {}
-  }
-  return {
-    ...it,
-    attachments: it.attachments ? JSON.parse(it.attachments) : [],
-    ai_enriched_fields: aiFields,
-    digital_metadata: digitalMetadata,
-  }
-}
+export const LibraryDB = PhysicalLibraryDB;
 
-export const LibraryDB = {
-  getJournal(id: number): any { return parseLib(db.prepare('SELECT * FROM library_journals WHERE id = ?').get(id)) },
-  getAllJournals(s?: string): any[] { const q = s ? db.prepare('SELECT * FROM library_journals WHERE naslov LIKE :s OR napomena LIKE :s ORDER BY id DESC').all({ s: `%${s}%` }) : db.prepare('SELECT * FROM library_journals ORDER BY id DESC').all(); return q.map(parseLib) },
-  insertJournal(d: any): number { const data = { ...d, attachments: JSON.stringify(d.attachments || []) }; const cols = Object.keys(data); const vals = cols.map(c => `:${c}`); return db.prepare(`INSERT INTO library_journals (${cols.join(',')}) VALUES (${vals.join(',')})`).run(data).lastInsertRowid as number },
-  updateJournal(id: number, d: any): void { const data = { ...d, attachments: JSON.stringify(d.attachments || []) }; const cols = Object.keys(data); const sets = cols.map(c => `${c}=:${c}`); db.prepare(`UPDATE library_journals SET ${sets.join(',')} WHERE id=:id`).run({ ...data, id }) },
-  deleteJournal(id: number): void { db.prepare('DELETE FROM library_journals WHERE id = ?').run(id) },
-  getBook(id: number): any { return parseLib(db.prepare('SELECT * FROM library_books WHERE id = ?').get(id)) },
-  getAllBooks(s?: string, l?: boolean): any[] { let sql = 'SELECT * FROM library_books'; const w: string[] = []; const p: any = {}; if (s) { w.push('(naslov LIKE :s OR autor LIKE :s OR napomena LIKE :s)'); p.s = `%${s}%` }; if (l) { w.push('loan_member_name IS NOT NULL AND loan_member_name != ""') }; if (w.length) sql += ' WHERE ' + w.join(' AND '); return db.prepare(sql + ' ORDER BY naslov ASC').all(p).map(parseLib) },
-  insertBook(d: any): number {
-    const clean: any = {}
-    for (const [k, v] of Object.entries(d || {})) {
-      if (v !== undefined) clean[k] = v
-    }
-    clean.attachments = JSON.stringify(clean.attachments || [])
-    if (Array.isArray(clean.ai_enriched_fields)) {
-      clean.ai_enriched_fields = JSON.stringify(clean.ai_enriched_fields)
-    }
-    if (clean.digital_metadata && typeof clean.digital_metadata === 'object') {
-      clean.digital_metadata = JSON.stringify(clean.digital_metadata)
-    }
-    const cols = Object.keys(clean); const vals = cols.map(c => `:${c}`); return db.prepare(`INSERT INTO library_books (${cols.join(',')}) VALUES (${vals.join(',')})`).run(clean).lastInsertRowid as number
-  },
-  updateBook(id: number, d: any): void {
-    const clean: any = {}
-    for (const [k, v] of Object.entries(d || {})) {
-      if (k !== 'id' && v !== undefined) clean[k] = v
-    }
-    if (clean.attachments !== undefined) {
-      clean.attachments = Array.isArray(clean.attachments) ? JSON.stringify(clean.attachments) : clean.attachments
-    }
-    if (Array.isArray(clean.ai_enriched_fields)) {
-      clean.ai_enriched_fields = JSON.stringify(clean.ai_enriched_fields)
-    }
-    if (clean.digital_metadata !== undefined && clean.digital_metadata !== null && typeof clean.digital_metadata === 'object') {
-      clean.digital_metadata = JSON.stringify(clean.digital_metadata)
-    }
-    const cols = Object.keys(clean); if (cols.length === 0) return; const sets = cols.map(c => `${c}=:${c}`); db.prepare(`UPDATE library_books SET ${sets.join(',')}, updated_at=CURRENT_TIMESTAMP WHERE id=:id`).run({ ...clean, id })
-  },
-  deleteBook(id: number): void {
-    try { db.prepare('DELETE FROM digital_book_pages WHERE book_id = ?').run(id) } catch {}
-    db.prepare('DELETE FROM library_books WHERE id = ?').run(id)
-  }
-}
+export const ExternalLibrariesDB = PhysicalExternalLibrariesDB;
+
+export {
+  PhysicalLibraryDB,
+  PhysicalExternalLibrariesDB,
+  DigitalLibraryDB,
+  DigitalBookPagesDB,
+  DigitalLibraryTelemetryDB,
+};
+export type { DigitalBookPageInput, DigitalBookPageHit, ScannerLibraryStatsOverride } from './digital-library-db';
 
 export const ContactsDB = { getAll(): any[] { return db.prepare('SELECT * FROM contacts ORDER BY name ASC').all() }, insert(c: any): number { const cols = Object.keys(c); const vals = cols.map(v => `:${v}`); return db.prepare(`INSERT INTO contacts (${cols.join(',')}) VALUES (${vals.join(',')})`).run(c).lastInsertRowid as number }, update(id: number, c: any): void { const cols = Object.keys(c); const sets = cols.map(v => `${v}=:${v}`); db.prepare(`UPDATE contacts SET ${sets.join(',')}, updated_at=CURRENT_TIMESTAMP WHERE id=:id`).run({ ...c, id }) }, delete(id: number): void { db.prepare('DELETE FROM contacts WHERE id = ?').run(id) } }
 export const LinksDB = { getAll(): any[] { return db.prepare('SELECT * FROM useful_links ORDER BY title ASC').all() }, insert(l: any): number { const cols = Object.keys(l); const vals = cols.map(v => `:${v}`); return db.prepare(`INSERT INTO useful_links (${cols.join(',')}) VALUES (${vals.join(',')})`).run(l).lastInsertRowid as number }, update(id: number, l: any): void { const cols = Object.keys(l); const sets = cols.map(v => `${v}=:${v}`); db.prepare(`UPDATE useful_links SET ${sets.join(',')}, updated_at=CURRENT_TIMESTAMP WHERE id=:id`).run({ ...l, id }) }, delete(id: number): void { db.prepare('DELETE FROM useful_links WHERE id = ?').run(id) } }
@@ -3599,41 +3324,52 @@ export const VoteResultsDB = {
   } 
 }
 
-export const ExternalLibrariesDB = {
-  getAll(): any[] { 
-    return db.prepare(`
-      SELECT el.*, 
-             MAX(lcl.contact_date) as last_contact_date, 
-             COUNT(lcl.id) as contact_count 
-      FROM external_libraries el 
-      LEFT JOIN library_contact_logs lcl ON el.id = lcl.library_id 
-      GROUP BY el.id 
-      ORDER BY el.naziv ASC
-    `).all() 
-  },
-  getById(id: number): any { return db.prepare('SELECT * FROM external_libraries WHERE id = ?').get(id) },
-  insert(l: any): number {
-    const cols = Object.keys(l);
-    const vals = cols.map(v => `:${v}`);
-    return db.prepare(`INSERT INTO external_libraries (${cols.join(',')}) VALUES (${vals.join(',')})`).run(l).lastInsertRowid as number
-  },
-  update(id: number, l: any): void {
-    const cols = Object.keys(l);
-    const sets = cols.map(v => `${v}=:${v}`);
-    db.prepare(`UPDATE external_libraries SET ${sets.join(',')}, updated_at=CURRENT_TIMESTAMP WHERE id=:id`).run({ ...l, id })
-  },
-  delete(id: number): void { db.prepare('DELETE FROM external_libraries WHERE id = ?').run(id) },
-  
-  getContactLogs(libraryId: number): any[] {
-    return db.prepare('SELECT * FROM library_contact_logs WHERE library_id = ? ORDER BY contact_date DESC').all(libraryId)
-  },
-  insertContactLog(log: any): number {
-    const cols = Object.keys(log);
-    const vals = cols.map(v => `:${v}`);
-    return db.prepare(`INSERT INTO library_contact_logs (${cols.join(',')}) VALUES (${vals.join(',')})`).run(log).lastInsertRowid as number
-  },
-  deleteContactLog(id: number): void {
-    db.prepare('DELETE FROM library_contact_logs WHERE id = ?').run(id)
+export function migrateMembersDigitalLibraryRights(conn: Database.Database): void {
+  try {
+    const rows = conn
+      .prepare('SELECT id, role, access_rights FROM members')
+      .all() as Array<{ id: number; role?: string; access_rights?: string | null }>
+
+    const updateStmt = conn.prepare(
+      'UPDATE members SET access_rights = ? WHERE id = ?'
+    )
+
+    const tx = conn.transaction(() => {
+      for (const r of rows) {
+        const raw = r.access_rights
+        if (!raw || !String(raw).trim()) continue
+        let parsed: Record<string, any> | null = null
+        try {
+          const obj = JSON.parse(String(raw))
+          parsed = typeof obj === 'string' ? JSON.parse(obj) : obj
+        } catch {
+          continue
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+        if (parsed.digital_library !== undefined) continue
+
+        const isLibraryOnly = parsed.library_only === true
+        const hasLib = Boolean(parsed.library?.view || parsed.library?.edit)
+        const hasAi = Boolean(parsed.ai_library?.view || parsed.ai_library?.edit)
+        if (!isLibraryOnly && !hasLib && !hasAi) continue
+
+        const next: Record<string, any> = { ...parsed }
+        if (isLibraryOnly) {
+          next.digital_library = { view: true, edit: Boolean(parsed.library?.edit || parsed.ai_library?.edit) }
+          delete next.library
+        } else {
+          next.digital_library = {
+            view: Boolean(parsed.library?.view || parsed.library?.edit || parsed.ai_library?.view || parsed.ai_library?.edit),
+            edit: Boolean(parsed.library?.edit || parsed.ai_library?.edit),
+          }
+        }
+        const json = JSON.stringify(next)
+        updateStmt.run(json, Number(r.id))
+      }
+    })
+    tx()
+  } catch (e) {
+    console.warn('[DB] migrateMembersDigitalLibraryRights warning:', e)
   }
 }
 
@@ -3782,659 +3518,6 @@ export const MailReadsDB = {
     } catch (e) {
       console.error('[MailReadsDB] Error fetching reads by thread IDs:', e)
       return {}
-    }
-  },
-}
-
-function parsePositivePageNumber(val: unknown): number {
-  if (val === null || val === undefined || val === '') return 0
-  if (typeof val === 'number') {
-    return Number.isFinite(val) && val > 0 ? Math.trunc(val) : 0
-  }
-  const str = String(val).trim()
-  if (!str) return 0
-  const normalizedThousands = str.replace(/(\d)[.,](\d{3})(?!\d)/g, '$1$2')
-  if (/^\d+$/.test(normalizedThousands)) {
-    const n = Number.parseInt(normalizedThousands, 10)
-    return Number.isFinite(n) && n > 0 ? n : 0
-  }
-  const matches = normalizedThousands.match(/\d+/g)
-  if (!matches) return 0
-  let maxVal = 0
-  for (const m of matches) {
-    const n = Number.parseInt(m, 10)
-    if (Number.isFinite(n) && n > maxVal && n < 100000) {
-      maxVal = n
-    }
-  }
-  return maxVal
-}
-
-function parseBookDigitalMetadata(row: any): Record<string, any> | null {
-  if (row?.digital_metadata && typeof row.digital_metadata === 'object') {
-    return row.digital_metadata
-  }
-  if (typeof row?.digital_metadata === 'string' && row.digital_metadata.trim()) {
-    try {
-      const parsed = JSON.parse(row.digital_metadata)
-      if (parsed && typeof parsed === 'object') return parsed
-    } catch {}
-  }
-  return null
-}
-
-function resolveBookScannedPageCount(row: any): number {
-  const candidates: number[] = []
-  candidates.push(parsePositivePageNumber(row?.digital_page_count))
-  candidates.push(parsePositivePageNumber(row?.stranice))
-
-  const meta = parseBookDigitalMetadata(row)
-  if (meta) {
-    const sources: Array<Record<string, any>> = [meta]
-    if (meta.google_custom_metadata && typeof meta.google_custom_metadata === 'object') {
-      sources.push(meta.google_custom_metadata)
-    }
-    const keys = [
-      'source_pages',
-      'sourcePages',
-      'izvorne_stranice',
-      'original_pages',
-      'originalPages',
-      'pdf_page_count',
-      'pdfPageCount',
-      'pdf_pages',
-      'pdfPages',
-      'scanned_pages',
-      'scannedPages',
-      'total_pages',
-      'totalPages',
-      'page_count',
-      'pageCount',
-      'pages_count',
-      'pagesCount',
-      'pages',
-      'num_pages',
-      'numPages',
-      'broj_stranica',
-      'stranice',
-    ]
-    for (const src of sources) {
-      for (const k of keys) {
-        candidates.push(parsePositivePageNumber(src[k]))
-      }
-      for (const [k, v] of Object.entries(src)) {
-        if (/(page|stran)/i.test(k) && !/ocr/i.test(k)) {
-          candidates.push(parsePositivePageNumber(v))
-        }
-      }
-    }
-  }
-
-  return candidates.reduce((max, cur) => (cur > max ? cur : max), 0)
-}
-
-function resolveBookOcrPageCount(row: any): number {
-  const meta = parseBookDigitalMetadata(row)
-  if (!meta) return 0
-  const candidates: number[] = []
-  const sources: Array<Record<string, any>> = [meta]
-  if (meta.google_custom_metadata && typeof meta.google_custom_metadata === 'object') {
-    sources.push(meta.google_custom_metadata)
-  }
-  const keys = [
-    'ocr_pages',
-    'ocrPages',
-    'ocr_page_count',
-    'ocrPageCount',
-    'ocr_stranice',
-    'indexed_pages',
-    'processed_pages',
-  ]
-  for (const src of sources) {
-    for (const k of keys) {
-      candidates.push(parsePositivePageNumber(src[k]))
-    }
-  }
-  return candidates.reduce((max, cur) => (cur > max ? cur : max), 0)
-}
-
-export interface ScannerLibraryStatsOverride {
-  totalSourcePages: number
-  totalOcrPages: number
-  totalBooks?: number | null
-  source?: string | null
-  updatedAt?: string | null
-}
-
-export const DigitalLibraryTelemetryDB = {
-  getScannerStatsOverride(): ScannerLibraryStatsOverride | null {
-    try {
-      const row = db
-        .prepare('SELECT digital_library_stats FROM settings WHERE id = 1 LIMIT 1')
-        .get() as { digital_library_stats?: string | null } | undefined
-      const raw = row?.digital_library_stats
-      if (!raw || !String(raw).trim()) {
-        return {
-          totalSourcePages: 29910,
-          totalOcrPages: 29304,
-          source: 'scanner_baseline',
-          updatedAt: null,
-        }
-      }
-      const parsed = JSON.parse(String(raw))
-      const totalSourcePages = parsePositivePageNumber(parsed?.totalSourcePages)
-      const totalOcrPages = parsePositivePageNumber(parsed?.totalOcrPages)
-      return {
-        totalSourcePages,
-        totalOcrPages,
-        totalBooks:
-          parsed?.totalBooks !== undefined && parsed?.totalBooks !== null
-            ? Number(parsed.totalBooks)
-            : null,
-        source: parsed?.source ? String(parsed.source) : null,
-        updatedAt: parsed?.updatedAt ? String(parsed.updatedAt) : null,
-      }
-    } catch {
-      return {
-        totalSourcePages: 29910,
-        totalOcrPages: 29304,
-        source: 'scanner_baseline',
-        updatedAt: null,
-      }
-    }
-  },
-
-  setScannerStatsOverride(patch: {
-    totalSourcePages?: number | null
-    totalOcrPages?: number | null
-    totalBooks?: number | null
-    source?: string | null
-  }): ScannerLibraryStatsOverride {
-    const prev = this.getScannerStatsOverride() || {
-      totalSourcePages: 29910,
-      totalOcrPages: 29304,
-    }
-    const next: ScannerLibraryStatsOverride = {
-      totalSourcePages:
-        patch.totalSourcePages !== undefined && patch.totalSourcePages !== null
-          ? Math.max(0, Math.trunc(Number(patch.totalSourcePages) || 0))
-          : prev.totalSourcePages,
-      totalOcrPages:
-        patch.totalOcrPages !== undefined && patch.totalOcrPages !== null
-          ? Math.max(0, Math.trunc(Number(patch.totalOcrPages) || 0))
-          : prev.totalOcrPages,
-      totalBooks:
-        patch.totalBooks !== undefined ? patch.totalBooks : (prev.totalBooks ?? null),
-      source: patch.source || 'manual_or_sync',
-      updatedAt: new Date().toISOString(),
-    }
-    const serialized = JSON.stringify(next)
-    const info = db
-      .prepare('UPDATE settings SET digital_library_stats = ? WHERE id = 1')
-      .run(serialized)
-    if (info.changes === 0) {
-      db.prepare('INSERT OR IGNORE INTO settings (id, digital_library_stats) VALUES (1, ?)').run(
-        serialized
-      )
-    }
-    return next
-  },
-
-  getPublicLibraryStats(): {
-    totalBooks: number
-    totalScannedPages: number
-    totalSourcePages: number
-    totalOcrPages: number
-    catalogScannedPages: number
-    booksWithPageCount: number
-    booksMissingPageCount: number
-  } {
-    try {
-      const rows = db
-        .prepare(
-          `SELECT
-             id, is_digital, is_digitized, is_scanned,
-             stranice, digital_page_count, google_file_search_doc_name, digital_metadata
-           FROM library_books
-           WHERE COALESCE(is_digital, 0) = 1
-              OR TRIM(COALESCE(google_file_search_doc_name, '')) != ''
-              OR COALESCE(is_digitized, 0) = 1
-              OR COALESCE(is_scanned, 0) = 1`
-        )
-        .all() as any[]
-
-      const strictDigitalRows = rows.filter(
-        (r) =>
-          Number(r.is_digital || 0) === 1 ||
-          String(r.google_file_search_doc_name || '').trim() !== ''
-      )
-      const activeSet = strictDigitalRows.length > 0 ? strictDigitalRows : rows
-
-      let catalogScannedPages = 0
-      let catalogOcrPages = 0
-      let booksWithPageCount = 0
-      let booksMissingPageCount = 0
-
-      for (const row of rows) {
-        const pages = resolveBookScannedPageCount(row)
-        const ocr = resolveBookOcrPageCount(row)
-        if (pages > 0) {
-          catalogScannedPages += pages
-          booksWithPageCount += 1
-        } else {
-          booksMissingPageCount += 1
-        }
-        if (ocr > 0) {
-          catalogOcrPages += ocr
-        }
-      }
-
-      const scannerOverride = this.getScannerStatsOverride()
-      const totalSourcePages = Math.max(
-        catalogScannedPages,
-        scannerOverride?.totalSourcePages || 0
-      )
-      const totalOcrPages = Math.max(
-        catalogOcrPages,
-        scannerOverride?.totalOcrPages || 0
-      )
-      const totalScannedPages = Math.max(totalSourcePages, totalOcrPages)
-
-      return {
-        totalBooks: activeSet.length,
-        totalScannedPages,
-        totalSourcePages,
-        totalOcrPages,
-        catalogScannedPages,
-        booksWithPageCount,
-        booksMissingPageCount,
-      }
-    } catch {
-      return {
-        totalBooks: 0,
-        totalScannedPages: 29910,
-        totalSourcePages: 29910,
-        totalOcrPages: 29304,
-        catalogScannedPages: 0,
-        booksWithPageCount: 0,
-        booksMissingPageCount: 0,
-      }
-    }
-  },
-
-  insertSearchHistory(entry: {
-    userId: string
-    userName: string
-    userEmail?: string | null
-    userRole?: string
-    query: string
-    googleDocName?: string | null
-    filteredBookTitle?: string | null
-    sourcesCount?: number
-    tookMs?: number
-    modelUsed?: string | null
-    answerPreview?: string | null
-  }) {
-    try {
-      const res = db
-        .prepare(
-          `INSERT INTO digital_library_search_history (
-             user_id, user_name, user_email, user_role, query,
-             google_doc_name, filtered_book_title, sources_count, took_ms, model_used, answer_preview, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          String(entry.userId || 'unknown'),
-          String(entry.userName || 'Korisnik'),
-          entry.userEmail ? String(entry.userEmail) : null,
-          String(entry.userRole || 'member'),
-          String(entry.query || '').trim(),
-          entry.googleDocName || null,
-          entry.filteredBookTitle || null,
-          Number(entry.sourcesCount || 0),
-          Number(entry.tookMs || 0),
-          entry.modelUsed || null,
-          entry.answerPreview ? String(entry.answerPreview).slice(0, 600) : null,
-          new Date().toISOString()
-        )
-      return Number(res.lastInsertRowid || 0)
-    } catch (e) {
-      console.error('[DigitalLibraryTelemetryDB] insertSearchHistory error:', e)
-      return 0
-    }
-  },
-
-  listSearchHistory(options?: { limit?: number; search?: string }) {
-    try {
-      const limit = Math.min(Math.max(Number(options?.limit || 100), 1), 500)
-      const q = (options?.search || '').trim()
-      if (q) {
-        const pattern = `%${q}%`
-        return db
-          .prepare(
-            `SELECT * FROM digital_library_search_history
-             WHERE query LIKE ? OR user_name LIKE ? OR user_email LIKE ? OR COALESCE(filtered_book_title, '') LIKE ?
-             ORDER BY datetime(created_at) DESC, id DESC
-             LIMIT ?`
-          )
-          .all(pattern, pattern, pattern, pattern, limit) as any[]
-      }
-      return db
-        .prepare(
-          `SELECT * FROM digital_library_search_history
-           ORDER BY datetime(created_at) DESC, id DESC
-           LIMIT ?`
-        )
-        .all(limit) as any[]
-    } catch (e) {
-      console.error('[DigitalLibraryTelemetryDB] listSearchHistory error:', e)
-      return []
-    }
-  },
-
-  getSearchStats() {
-    try {
-      const todayPrefix = new Date().toISOString().slice(0, 10)
-      const totals = db
-        .prepare(
-          `SELECT
-             COUNT(*) AS totalSearches,
-             COUNT(DISTINCT COALESCE(NULLIF(TRIM(user_email), ''), user_id)) AS uniqueSearchers
-           FROM digital_library_search_history`
-        )
-        .get() as any
-      const todayRow = db
-        .prepare(
-          `SELECT COUNT(*) AS searchesToday
-           FROM digital_library_search_history
-           WHERE created_at LIKE ?`
-        )
-        .get(`${todayPrefix}%`) as any
-      return {
-        totalSearches: Number(totals?.totalSearches || 0),
-        uniqueSearchers: Number(totals?.uniqueSearchers || 0),
-        searchesToday: Number(todayRow?.searchesToday || 0),
-      }
-    } catch {
-      return { totalSearches: 0, uniqueSearchers: 0, searchesToday: 0 }
-    }
-  },
-
-  upsertPresence(data: {
-    sessionKey: string
-    userId: string
-    userName: string
-    userEmail?: string | null
-    userRole?: string
-    status?: 'browsing' | 'searching'
-    currentQuery?: string | null
-    lastQuery?: string | null
-  }) {
-    const key = String(data.sessionKey || '').trim().slice(0, 120)
-    if (!key) return
-    const now = new Date().toISOString()
-    try {
-      const existing = db
-        .prepare('SELECT session_key, connected_at, last_query FROM digital_library_presence WHERE session_key = ?')
-        .get(key) as any
-      const status = data.status === 'searching' ? 'searching' : 'browsing'
-      const currentQuery =
-        data.currentQuery !== undefined ? data.currentQuery : status === 'browsing' ? null : null
-      const lastQuery =
-        data.lastQuery !== undefined && data.lastQuery !== null
-          ? data.lastQuery
-          : existing?.last_query || null
-
-      if (existing) {
-        db.prepare(
-          `UPDATE digital_library_presence
-           SET user_id = ?, user_name = ?, user_email = ?, user_role = ?,
-               status = ?, current_query = ?, last_query = ?, last_seen_at = ?
-           WHERE session_key = ?`
-        ).run(
-          String(data.userId || 'unknown'),
-          String(data.userName || 'Korisnik'),
-          data.userEmail ? String(data.userEmail) : null,
-          String(data.userRole || 'member'),
-          status,
-          currentQuery,
-          lastQuery,
-          now,
-          key
-        )
-      } else {
-        db.prepare(
-          `INSERT INTO digital_library_presence (
-             session_key, user_id, user_name, user_email, user_role,
-             status, current_query, last_query, connected_at, last_seen_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          key,
-          String(data.userId || 'unknown'),
-          String(data.userName || 'Korisnik'),
-          data.userEmail ? String(data.userEmail) : null,
-          String(data.userRole || 'member'),
-          status,
-          currentQuery,
-          lastQuery,
-          now,
-          now
-        )
-      }
-
-      // Očisti vrlo stare neaktivne zapise (> 24 sata)
-      const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
-      db.prepare('DELETE FROM digital_library_presence WHERE last_seen_at < ?').run(dayAgo)
-    } catch (e) {
-      console.error('[DigitalLibraryTelemetryDB] upsertPresence error:', e)
-    }
-  },
-
-  removePresence(sessionKey: string) {
-    const key = String(sessionKey || '').trim()
-    if (!key) return
-    try {
-      db.prepare('DELETE FROM digital_library_presence WHERE session_key = ?').run(key)
-    } catch {}
-  },
-
-  listActivePresence(withinSeconds = 75) {
-    try {
-      const cutoff = new Date(Date.now() - withinSeconds * 1000).toISOString()
-      return db
-        .prepare(
-          `SELECT * FROM digital_library_presence
-           WHERE last_seen_at >= ?
-           ORDER BY CASE WHEN status = 'searching' THEN 0 ELSE 1 END, last_seen_at DESC`
-        )
-        .all(cutoff) as any[]
-    } catch (e) {
-      console.error('[DigitalLibraryTelemetryDB] listActivePresence error:', e)
-      return []
-    }
-  },
-}
-
-const FTS_CROATIAN_STOP_WORDS = new Set([
-  'gdje', 'se', 'spominje', 'spominju', 'prezime', 'prezimena', 'ime', 'imena',
-  'u', 'o', 'za', 'je', 'su', 'koje', 'koji', 'koja', 'knjige', 'knjiga', 'knjizi',
-  'ima', 'li', 'tko', 'sto', 'šta', 'sta', 'na', 'iz', 'od', 'do', 'po', 'sa', 's',
-  'ili', 'da', 'ne', 'te', 'kao', 'sve', 'mi', 'recite', 'pronadi', 'pronađi',
-  'trazi', 'traži', 'podatak', 'podatke', 'mjesto', 'mjestu',
-])
-
-function buildFtsTokenExpr(rawToken: string): string | null {
-  const clean = rawToken.replace(/[^\p{L}\p{N}]/gu, '').toLowerCase()
-  if (clean.length < 2) return null
-
-  const variants = new Set<string>([clean])
-  if (clean.includes('đ')) {
-    variants.add(clean.replace(/đ/g, 'd'))
-    variants.add(clean.replace(/đ/g, 'dj'))
-  }
-  if (clean.includes('dj')) {
-    variants.add(clean.replace(/dj/g, 'đ'))
-  }
-
-  const terms = Array.from(variants).map((v) => `"${v}"*`)
-  return terms.length > 1 ? `(${terms.join(' OR ')})` : terms[0]
-}
-
-function extractFtsTerms(rawQuery: string): string[] {
-  const matches = String(rawQuery || '').match(/[\p{L}\p{N}]+/gu) || []
-  const lowered = matches.map((t) => t.toLowerCase()).filter((t) => t.length >= 2)
-  const filtered = lowered.filter((t) => !FTS_CROATIAN_STOP_WORDS.has(t))
-  const chosen = filtered.length > 0 ? filtered : lowered
-  const unique = Array.from(new Set(chosen)).slice(0, 8)
-  return unique
-    .map((t) => buildFtsTokenExpr(t))
-    .filter((expr): expr is string => Boolean(expr))
-}
-
-export interface DigitalBookPageInput {
-  pdf_page: number
-  printed_page_label: string
-  content: string
-}
-
-export interface DigitalBookPageHit {
-  pageId: number
-  bookId: number
-  pdfPage: number
-  printedPageLabel: string
-  snippet: string
-  rank: number
-}
-
-export const DigitalBookPagesDB = {
-  replaceBookPages(
-    bookId: number,
-    pages: DigitalBookPageInput[]
-  ): { savedPages: number; nonEmptyPages: number } {
-    const deduped = new Map<number, DigitalBookPageInput>()
-    for (const p of pages) {
-      const pdfPage = Math.trunc(Number(p.pdf_page))
-      if (!Number.isFinite(pdfPage) || pdfPage < 1) continue
-      deduped.set(pdfPage, {
-        pdf_page: pdfPage,
-        printed_page_label: String(p.printed_page_label ?? '').trim(),
-        content: String(p.content ?? '').trim(),
-      })
-    }
-
-    const sorted = Array.from(deduped.values()).sort((a, b) => a.pdf_page - b.pdf_page)
-    let nonEmptyPages = 0
-
-    const tx = db.transaction((targetBookId: number, rows: DigitalBookPageInput[]) => {
-      db.prepare('DELETE FROM digital_book_pages WHERE book_id = ?').run(targetBookId)
-      const insertStmt = db.prepare(`
-        INSERT INTO digital_book_pages (book_id, pdf_page, printed_page_label, content, updated_at)
-        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-      `)
-      for (const row of rows) {
-        if (row.content.length > 0) nonEmptyPages += 1
-        insertStmt.run(targetBookId, row.pdf_page, row.printed_page_label, row.content)
-      }
-    })
-
-    tx(bookId, sorted)
-    return { savedPages: sorted.length, nonEmptyPages }
-  },
-
-  countPagesForBook(bookId: number): number {
-    try {
-      const row = db
-        .prepare('SELECT COUNT(*) AS c FROM digital_book_pages WHERE book_id = ?')
-        .get(bookId) as { c?: number } | undefined
-      return Number(row?.c || 0)
-    } catch {
-      return 0
-    }
-  },
-
-  getTotalIndexedPages(): number {
-    try {
-      const row = db
-        .prepare('SELECT COUNT(*) AS c FROM digital_book_pages')
-        .get() as { c?: number } | undefined
-      return Number(row?.c || 0)
-    } catch {
-      return 0
-    }
-  },
-
-  searchPages(
-    rawQuery: string,
-    options?: { limit?: number; bookId?: number }
-  ): { hits: DigitalBookPageHit[]; totalMatches: number } {
-    const terms = extractFtsTerms(rawQuery)
-    if (terms.length === 0) {
-      return { hits: [], totalMatches: 0 }
-    }
-
-    const limit = Math.min(Math.max(Math.trunc(options?.limit ?? 120), 1), 300)
-    const bookId =
-      typeof options?.bookId === 'number' && Number.isFinite(options.bookId) && options.bookId > 0
-        ? Math.trunc(options.bookId)
-        : null
-
-    const runFts = (matchExpr: string): { hits: DigitalBookPageHit[]; totalMatches: number } => {
-      const whereBook = bookId !== null ? 'AND p.book_id = ?' : ''
-      const paramsList: any[] = bookId !== null ? [matchExpr, bookId, limit] : [matchExpr, limit]
-      const countParams: any[] = bookId !== null ? [matchExpr, bookId] : [matchExpr]
-
-      const rows = db
-        .prepare(
-          `SELECT
-             p.id AS pageId,
-             p.book_id AS bookId,
-             p.pdf_page AS pdfPage,
-             p.printed_page_label AS printedPageLabel,
-             snippet(digital_book_pages_fts, 0, '«', '»', '…', 20) AS snippet,
-             bm25(digital_book_pages_fts) AS rank
-           FROM digital_book_pages_fts
-           JOIN digital_book_pages p ON p.id = digital_book_pages_fts.rowid
-           WHERE digital_book_pages_fts MATCH ?
-             ${whereBook}
-           ORDER BY bm25(digital_book_pages_fts) ASC, p.pdf_page ASC
-           LIMIT ?`
-        )
-        .all(...paramsList) as any[]
-
-      const countRow = db
-        .prepare(
-          `SELECT COUNT(*) AS c
-           FROM digital_book_pages_fts
-           JOIN digital_book_pages p ON p.id = digital_book_pages_fts.rowid
-           WHERE digital_book_pages_fts MATCH ?
-             ${whereBook}`
-        )
-        .get(...countParams) as { c?: number } | undefined
-
-      return {
-        hits: rows.map((r) => ({
-          pageId: Number(r.pageId),
-          bookId: Number(r.bookId),
-          pdfPage: Number(r.pdfPage),
-          printedPageLabel: String(r.printedPageLabel || '').trim(),
-          snippet: String(r.snippet || '').trim(),
-          rank: Number(r.rank || 0),
-        })),
-        totalMatches: Number(countRow?.c || rows.length),
-      }
-    }
-
-    try {
-      const andExpr = terms.join(' AND ')
-      const primary = runFts(andExpr)
-      if (primary.hits.length > 0 || terms.length < 2) {
-        return primary
-      }
-      const orExpr = terms.join(' OR ')
-      return runFts(orExpr)
-    } catch (e) {
-      console.error('[DigitalBookPagesDB] searchPages error:', e)
-      return { hits: [], totalMatches: 0 }
     }
   },
 }

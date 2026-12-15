@@ -121,7 +121,7 @@ export async function POST(request: NextRequest) {
     const note = typeof body.note === 'string' ? body.note.trim() : ''
     const initials = buildInitials(name)
     const accessRightsJson = JSON.stringify({
-      library: { view: true, edit: false },
+      digital_library: { view: true, edit: false },
       library_only: true,
     })
     const placeholderPasswordHash = hashPassword(crypto.randomBytes(24).toString('hex'))

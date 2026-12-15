@@ -63,7 +63,7 @@ export interface LibraryBookPdfRow {
   is_scanned?: number | null
   is_digitized?: number | null
   is_digital?: number | null
-  is_digital_only?: number | null
+  in_digital_library?: number | null
   in_ai_index?: number | null
   missing_from_collection?: number | null
   missing_location_note?: string | null
@@ -284,8 +284,7 @@ export function generateLibraryBooksPdfBuffer(input: LibraryBooksPdfInput): Buff
     if (b.rights_consent === 1) rightsTags.push("Dozvola: Da")
     if (b.is_scanned === 1) rightsTags.push("Skenirano")
     if (b.is_digitized === 1) rightsTags.push("Digitalizirano")
-    if (b.is_digital === 1) rightsTags.push("Digitalno")
-    if (b.is_digital_only === 1) rightsTags.push("Samo digitalno")
+    if (b.in_digital_library === 1 || b.is_digital === 1) rightsTags.push("U Digitalnoj knjižnici")
     if (b.in_ai_index === 1) rightsTags.push("U AI bazi")
     if (b.rights_contacted === 1) rightsTags.push("Kontaktiran")
     if (b.rights_responded === 1) rightsTags.push("Odgovoreno")
@@ -304,8 +303,6 @@ export function generateLibraryBooksPdfBuffer(input: LibraryBooksPdfInput): Buff
     } else if (b.missing_from_collection === 1) {
       const locNote = b.missing_location_note ? String(b.missing_location_note).trim() : ""
       loanPart = locNote ? `Nije u fondu\n${locNote}` : "Nije u fondu"
-    } else if (b.is_digital_only === 1) {
-      loanPart = "Samo digitalno"
     }
 
     return [numLabel, titlePart, authorPart, publisherPart, metaPart, statusPart, loanPart]

@@ -227,12 +227,14 @@ export function BackupSimulationDialog({
                       Centralna pohrana: <code className="font-mono">/var/data/prv_data/db/</code>
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {[
                       { name: "app.db (Glavni CMS)", info: report.databases.app },
+                      { name: "physical_library.db (Fizička knjižnica)", info: report.databases.physicalLibrary },
+                      { name: "digital_library.db (Digitalna knjižnica)", info: report.databases.digitalLibrary },
                       { name: "mailcrawl.db (Donacije)", info: report.databases.mailcrawl },
                       { name: "company_scraper.db (Tvrtke)", info: report.databases.companyScraper },
-                    ].map(({ name, info }) => (
+                    ].filter((x) => Boolean(x.info)).map(({ name, info }) => (
                       <div
                         key={name}
                         className={`rounded-xl border p-3 text-xs space-y-1.5 ${

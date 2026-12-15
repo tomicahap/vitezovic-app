@@ -1,40 +1,41 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getAppDb } from '@/lib/database'
+import { getDigitalLibraryDb } from '@/lib/digital-library-db'
 import { requireModuleAccess } from '@/lib/module-auth-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-function authorizeLibraryOrAiLibrary(request: NextRequest) {
+function authorizeDigitalLibrary(request: NextRequest) {
+  const dlAuth = requireModuleAccess(request, 'digital_library')
+  if (dlAuth.ok) return dlAuth
+  if (dlAuth.status === 401) return dlAuth
   const libAuth = requireModuleAccess(request, 'library')
   if (libAuth.ok) return libAuth
-  if (libAuth.status === 401) return libAuth
   const aiAuth = requireModuleAccess(request, 'ai_library')
   if (aiAuth.ok) return aiAuth
-  return libAuth
+  return dlAuth
 }
 
 export async function GET(request: NextRequest) {
-  const auth = authorizeLibraryOrAiLibrary(request)
+  const auth = authorizeDigitalLibrary(request)
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
 
   try {
-    const db = getAppDb()
+    const db = getDigitalLibraryDb()
     const rows = db
       .prepare(
         `SELECT
            id,
+           physical_book_id,
            naslov,
            autor,
            godina,
            google_file_search_doc_name,
            COALESCE(NULLIF(digital_page_count, 0), CAST(stranice AS INTEGER), 0) AS digital_page_count,
            cover_url
-         FROM library_books
-         WHERE COALESCE(is_digital, 0) = 1
-            OR TRIM(COALESCE(google_file_search_doc_name, '')) != ''
+         FROM digital_books
          ORDER BY naslov COLLATE NOCASE ASC, id ASC`
       )
       .all() as any[]
@@ -43,6 +44,7 @@ export async function GET(request: NextRequest) {
       {
         books: rows.map((r) => ({
           id: Number(r.id),
+          physical_book_id: r.physical_book_id ? Number(r.physical_book_id) : null,
           naslov: String(r.naslov || ''),
           autor: r.autor || null,
           godina: r.godina || null,

@@ -24,6 +24,7 @@ import {
   Users,
 } from "lucide-react"
 import { useAuth } from "@/contexts/auth-context"
+import { getDigitalLibraryPermissions } from "@/lib/inquiry-permissions"
 import { formatDateDMY, formatDateTimeDMY } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -231,6 +232,9 @@ export function StandaloneLibraryPortal() {
   queryRef.current = query
 
   const isAdmin = Boolean(isAuthenticated && user?.role === "admin")
+  const canEditDigitalLibrary = Boolean(
+    isAuthenticated && !user?.isTempPassword && getDigitalLibraryPermissions(user).edit
+  )
 
   const loadPublicStats = useCallback(async () => {
     try {
@@ -843,30 +847,30 @@ export function StandaloneLibraryPortal() {
 
           <div className="flex flex-wrap items-center gap-2.5">
             {isAdmin && (
-              <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={syncingGoogle}
+                onClick={handleSyncGoogle}
+                className="h-9 rounded-full border-[#CEA369] bg-white text-[#1B2B36] text-xs font-semibold gap-1.5"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingGoogle ? "animate-spin" : ""}`} />
+                {syncingGoogle ? "Sinkronizacija…" : "Sinkroniziraj Google bazu"}
+              </Button>
+            )}
+            {canEditDigitalLibrary && (
+              <Link href="/digital-library">
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={syncingGoogle}
-                  onClick={handleSyncGoogle}
-                  className="h-9 rounded-full border-[#CEA369] bg-white text-[#1B2B36] text-xs font-semibold gap-1.5"
+                  className="h-9 rounded-full border-[#1B2B36]/30 bg-white text-[#1B2B36] text-xs font-semibold gap-1.5"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncingGoogle ? "animate-spin" : ""}`} />
-                  {syncingGoogle ? "Sinkronizacija…" : "Sinkroniziraj Google bazu"}
+                  <LayoutDashboard className="h-3.5 w-3.5 text-[#CEA369]" />
+                  Uredi Digitalnu knjižnicu
                 </Button>
-                <Link href="/library?tab=digital">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-9 rounded-full border-[#1B2B36]/30 bg-white text-[#1B2B36] text-xs font-semibold gap-1.5"
-                  >
-                    <LayoutDashboard className="h-3.5 w-3.5 text-[#CEA369]" />
-                    Glavni CMS
-                  </Button>
-                </Link>
-              </>
+              </Link>
             )}
 
             <div className="hidden sm:flex items-center gap-2 rounded-full border border-[#E8E4DE] bg-white px-3 py-1 text-xs">

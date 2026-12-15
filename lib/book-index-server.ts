@@ -2,6 +2,9 @@ import 'server-only'
 import crypto from 'crypto'
 import type { NextRequest } from 'next/server'
 import { getAppDb } from './database'
+import { getDigitalLibraryDb } from './digital-library-db'
+import { getPhysicalLibraryDb } from './physical-library-db'
+import { linkDigitalBookToMatchingPhysicalBook } from './library-migration'
 import { getVerifiedSession } from './session-auth'
 import { extractActor } from './trash'
 import { callGeminiJson, getAiCache, setAiCache } from './ai-assistant-server'
@@ -521,12 +524,6 @@ export function normalizeBookMatchKey(title?: string | null): string {
     .trim()
 }
 
-function ensureLibraryAiColumns(db: ReturnType<typeof getAppDb>) {
-  try { db.exec('ALTER TABLE library_books ADD COLUMN is_digital_only INTEGER DEFAULT 0') } catch {}
-  try { db.exec('ALTER TABLE library_books ADD COLUMN in_ai_index INTEGER DEFAULT 0') } catch {}
-  try { db.exec("ALTER TABLE library_books ADD COLUMN ai_book_code TEXT DEFAULT ''") } catch {}
-}
-
 export function syncAiBooksToLibrary(indexedBooks: BookIndexIndexedBook[]): {
   insertedCount: number
   linkedCount: number
@@ -537,14 +534,12 @@ export function syncAiBooksToLibrary(indexedBooks: BookIndexIndexedBook[]): {
   }
 
   try {
-    const db = getAppDb()
-    ensureLibraryAiColumns(db)
-
-    const existingRows = db
+    const digDb = getDigitalLibraryDb()
+    const existingRows = digDb
       .prepare(
-        `SELECT id, broj, naslov, autor, godina, stranice, source_url,
-                is_digitized, is_digital_only, in_ai_index, ai_book_code
-         FROM library_books`
+        `SELECT id, physical_book_id, broj, naslov, autor, godina, stranice, source_url,
+                in_ai_index, ai_book_code, local_book_id
+         FROM digital_books`
       )
       .all() as any[]
 
@@ -555,16 +550,15 @@ export function syncAiBooksToLibrary(indexedBooks: BookIndexIndexedBook[]): {
     for (const row of existingRows) {
       const bNum = Number(row.broj || 0)
       if (Number.isFinite(bNum) && bNum > maxBroj) maxBroj = bNum
-      const code = String(row.ai_book_code || '').trim().toLowerCase()
+      const code = String(row.ai_book_code || row.local_book_id || '').trim().toLowerCase()
       if (code && !byCode.has(code)) byCode.set(code, row)
       const tKey = normalizeBookMatchKey(row.naslov)
       if (tKey && !byTitleKey.has(tKey)) byTitleKey.set(tKey, row)
     }
 
-    const updateStmt = db.prepare(
-      `UPDATE library_books
+    const updateStmt = digDb.prepare(
+      `UPDATE digital_books
        SET in_ai_index = 1,
-           is_digitized = 1,
            ai_book_code = CASE WHEN TRIM(COALESCE(ai_book_code, '')) = '' AND ? != '' THEN ? ELSE ai_book_code END,
            stranice = CASE WHEN (stranice IS NULL OR stranice = 0) AND ? > 0 THEN ? ELSE stranice END,
            source_url = CASE WHEN TRIM(COALESCE(source_url, '')) = '' AND ? != '' THEN ? ELSE source_url END,
@@ -572,17 +566,18 @@ export function syncAiBooksToLibrary(indexedBooks: BookIndexIndexedBook[]): {
        WHERE id = ?`
     )
 
-    const insertStmt = db.prepare(
-      `INSERT INTO library_books (
+    const insertStmt = digDb.prepare(
+      `INSERT INTO digital_books (
         broj, naslov, autor, godina, stranice, jezik, source_url,
-        napomena, is_digitized, is_digital_only, in_ai_index, ai_book_code, attachments
-      ) VALUES (?, ?, ?, ?, ?, 'Hrvatski', ?, ?, 1, 1, 1, ?, '[]')`
+        napomena, is_searchable, in_ai_index, ai_book_code, attachments
+      ) VALUES (?, ?, ?, ?, ?, 'Hrvatski', ?, ?, 1, 1, ?, '[]')`
     )
 
     let insertedCount = 0
     let linkedCount = 0
+    const touchedIds: number[] = []
 
-    const tx = db.transaction((items: BookIndexIndexedBook[]) => {
+    const tx = digDb.transaction((items: BookIndexIndexedBook[]) => {
       for (const item of items) {
         const title = String(item.book_title || '').trim()
         if (!title) continue
@@ -599,12 +594,11 @@ export function syncAiBooksToLibrary(indexedBooks: BookIndexIndexedBook[]): {
         if (matched) {
           const alreadyMarked =
             Number(matched.in_ai_index || 0) === 1 &&
-            Number(matched.is_digitized || 0) === 1 &&
             (!code || String(matched.ai_book_code || '').trim() !== '')
           updateStmt.run(code, code, pages, pages, url, url, matched.id)
+          touchedIds.push(Number(matched.id))
           if (!alreadyMarked) linkedCount++
           matched.in_ai_index = 1
-          matched.is_digitized = 1
           if (code && !matched.ai_book_code) {
             matched.ai_book_code = code
             byCode.set(codeLower, matched)
@@ -618,15 +612,15 @@ export function syncAiBooksToLibrary(indexedBooks: BookIndexIndexedBook[]): {
             item.year ? String(item.year) : '',
             pages > 0 ? pages : null,
             url,
-            'Automatski upisano iz AI baze (samo digitalno izdanje).',
+            'Automatski upisano iz AI baze (Digitalna knjižnica).',
             code
           )
+          const newId = Number(res.lastInsertRowid)
+          touchedIds.push(newId)
           const created = {
-            id: Number(res.lastInsertRowid),
+            id: newId,
             broj: maxBroj,
             naslov: title,
-            is_digital_only: 1,
-            is_digitized: 1,
             in_ai_index: 1,
             ai_book_code: code,
           }
@@ -638,30 +632,51 @@ export function syncAiBooksToLibrary(indexedBooks: BookIndexIndexedBook[]): {
     })
 
     tx(indexedBooks)
+    for (const did of touchedIds) {
+      try { linkDigitalBookToMatchingPhysicalBook(did) } catch {}
+    }
     return { insertedCount, linkedCount, totalProcessed: indexedBooks.length }
   } catch (err) {
-    console.warn('[Book Index Sync] Upozorenje pri sinkronizaciji u library_books:', err)
+    console.warn('[Book Index Sync] Upozorenje pri sinkronizaciji u digital_books:', err)
     return { insertedCount: 0, linkedCount: 0, totalProcessed: indexedBooks.length }
   }
 }
 
+function getPhysicalBookLookupMap(): Map<number, { id: number; broj: number | null; loan_member_name: string | null; missing_from_collection: number }> {
+  const map = new Map<number, { id: number; broj: number | null; loan_member_name: string | null; missing_from_collection: number }>()
+  try {
+    const physDb = getPhysicalLibraryDb()
+    const physRows = physDb
+      .prepare('SELECT id, broj, loan_member_name, missing_from_collection FROM physical_books')
+      .all() as any[]
+    for (const p of physRows) {
+      map.set(Number(p.id), {
+        id: Number(p.id),
+        broj: p.broj !== null && p.broj !== undefined ? Number(p.broj) : null,
+        loan_member_name: p.loan_member_name ? String(p.loan_member_name) : null,
+        missing_from_collection: Number(p.missing_from_collection || 0),
+      })
+    }
+  } catch {}
+  return map
+}
+
 function enrichAndMergeCatalogBooks(upstreamBooks: BookIndexIndexedBook[]): BookIndexIndexedBook[] {
   try {
-    const db = getAppDb()
-    ensureLibraryAiColumns(db)
-    const rows = db
+    const digDb = getDigitalLibraryDb()
+    const physMap = getPhysicalBookLookupMap()
+    const rows = digDb
       .prepare(
-        `SELECT id, broj, naslov, autor, godina, stranice, source_url,
-                is_digitized, is_digital_only, in_ai_index, ai_book_code,
-                loan_member_name, missing_from_collection
-         FROM library_books`
+        `SELECT id, physical_book_id, broj, naslov, autor, godina, stranice, source_url,
+                is_searchable, in_ai_index, ai_book_code, local_book_id
+         FROM digital_books`
       )
       .all() as any[]
 
     const byCode = new Map<string, any>()
     const byTitleKey = new Map<string, any>()
     for (const r of rows) {
-      const code = String(r.ai_book_code || '').trim().toLowerCase()
+      const code = String(r.ai_book_code || r.local_book_id || '').trim().toLowerCase()
       if (code && !byCode.has(code)) byCode.set(code, r)
       const tk = normalizeBookMatchKey(r.naslov)
       if (tk && !byTitleKey.has(tk)) byTitleKey.set(tk, r)
@@ -676,27 +691,29 @@ function enrichAndMergeCatalogBooks(upstreamBooks: BookIndexIndexedBook[]): Book
         (tKey ? byTitleKey.get(tKey) : undefined)
 
       if (cat) matchedIds.add(Number(cat.id))
+      const phys = cat?.physical_book_id ? physMap.get(Number(cat.physical_book_id)) : undefined
 
       return {
         ...item,
         source: 'ai_service' as const,
-        catalog_book_id: cat ? Number(cat.id) : null,
-        catalog_broj: cat?.broj !== null && cat?.broj !== undefined ? Number(cat.broj) : null,
-        is_digital_only: cat ? Number(cat.is_digital_only || 0) === 1 : false,
-        is_digitized: cat ? Number(cat.is_digitized || 0) === 1 : true,
+        catalog_book_id: phys ? phys.id : cat ? Number(cat.id) : null,
+        catalog_broj: phys?.broj ?? (cat?.broj !== null && cat?.broj !== undefined ? Number(cat.broj) : null),
+        is_digital_only: cat ? !cat.physical_book_id : false,
+        is_digitized: cat ? Number(cat.is_searchable ?? 1) === 1 : true,
         in_ai_index: cat ? Number(cat.in_ai_index || 0) === 1 : true,
-        loan_member_name: cat?.loan_member_name ? String(cat.loan_member_name) : null,
-        missing_from_collection: cat ? Number(cat.missing_from_collection || 0) === 1 : false,
+        loan_member_name: phys?.loan_member_name || null,
+        missing_from_collection: phys ? phys.missing_from_collection === 1 : false,
       }
     })
 
     for (const r of rows) {
       if (matchedIds.has(Number(r.id))) continue
-      if (Number(r.in_ai_index || 0) !== 1 && Number(r.is_digital_only || 0) !== 1) continue
+      if (Number(r.in_ai_index || 0) !== 1 && Number(r.is_searchable ?? 1) !== 1) continue
+      const phys = r.physical_book_id ? physMap.get(Number(r.physical_book_id)) : undefined
       const yearNum = r.godina ? parseInt(String(r.godina).replace(/\D+/g, ''), 10) : NaN
       enriched.push({
         id: `catalog-${r.id}`,
-        book_code: r.ai_book_code ? String(r.ai_book_code).trim() : r.broj ? `#${r.broj}` : null,
+        book_code: r.ai_book_code ? String(r.ai_book_code).trim() : r.local_book_id ? String(r.local_book_id).trim() : r.broj ? `#${r.broj}` : null,
         book_title: String(r.naslov || '').trim(),
         author: String(r.autor || '').trim(),
         year: Number.isFinite(yearNum) && yearNum > 0 ? yearNum : null,
@@ -705,13 +722,13 @@ function enrichAndMergeCatalogBooks(upstreamBooks: BookIndexIndexedBook[]): Book
         buy_or_borrow_url: r.source_url ? String(r.source_url).trim() : null,
         indexed_at: null,
         source: 'catalog' as const,
-        catalog_book_id: Number(r.id),
-        catalog_broj: r.broj !== null && r.broj !== undefined ? Number(r.broj) : null,
-        is_digital_only: Number(r.is_digital_only || 0) === 1,
-        is_digitized: Number(r.is_digitized || 0) === 1,
+        catalog_book_id: phys ? phys.id : Number(r.id),
+        catalog_broj: phys?.broj ?? (r.broj !== null && r.broj !== undefined ? Number(r.broj) : null),
+        is_digital_only: !r.physical_book_id,
+        is_digitized: Number(r.is_searchable ?? 1) === 1,
         in_ai_index: Number(r.in_ai_index || 0) === 1,
-        loan_member_name: r.loan_member_name ? String(r.loan_member_name) : null,
-        missing_from_collection: Number(r.missing_from_collection || 0) === 1,
+        loan_member_name: phys?.loan_member_name || null,
+        missing_from_collection: phys ? phys.missing_from_collection === 1 : false,
       })
     }
 
@@ -1518,19 +1535,19 @@ export function matchCatalogForSearchResults(
 ): NormalizedBookSearchResult[] {
   if (!Array.isArray(results) || results.length === 0) return []
   try {
-    const db = getAppDb()
-    ensureLibraryAiColumns(db)
-    const rows = db
+    const digDb = getDigitalLibraryDb()
+    const physMap = getPhysicalBookLookupMap()
+    const rows = digDb
       .prepare(
-        `SELECT id, broj, naslov, ai_book_code, is_digital_only, loan_member_name, missing_from_collection
-         FROM library_books`
+        `SELECT id, physical_book_id, broj, naslov, ai_book_code, local_book_id
+         FROM digital_books`
       )
       .all() as any[]
 
     const byCode = new Map<string, any>()
     const byTitle = new Map<string, any>()
     for (const r of rows) {
-      const code = String(r.ai_book_code || '').trim().toLowerCase()
+      const code = String(r.ai_book_code || r.local_book_id || '').trim().toLowerCase()
       if (code && !byCode.has(code)) byCode.set(code, r)
       const tk = normalizeBookMatchKey(r.naslov)
       if (tk && !byTitle.has(tk)) byTitle.set(tk, r)
@@ -1544,13 +1561,14 @@ export function matchCatalogForSearchResults(
         (tKey ? byTitle.get(tKey) : undefined)
 
       if (!cat) return item
+      const phys = cat.physical_book_id ? physMap.get(Number(cat.physical_book_id)) : undefined
       return {
         ...item,
-        catalog_book_id: Number(cat.id),
-        catalog_broj: cat.broj !== null && cat.broj !== undefined ? Number(cat.broj) : null,
-        is_digital_only: Number(cat.is_digital_only || 0) === 1,
-        loan_member_name: cat.loan_member_name ? String(cat.loan_member_name) : null,
-        missing_from_collection: Number(cat.missing_from_collection || 0) === 1,
+        catalog_book_id: phys ? phys.id : Number(cat.id),
+        catalog_broj: phys?.broj ?? (cat.broj !== null && cat.broj !== undefined ? Number(cat.broj) : null),
+        is_digital_only: !cat.physical_book_id,
+        loan_member_name: phys?.loan_member_name || null,
+        missing_from_collection: phys ? phys.missing_from_collection === 1 : false,
       }
     })
   } catch {

@@ -188,7 +188,7 @@ export function SettingsStorageMonitorCard() {
                 </p>
                 <p className="mt-1 text-[11px] text-muted-foreground">
                   Podaci i indeksi: {formatBytes(stats.totalDatabasesLogicalBytes)} •{" "}
-                  {stats.databases.filter((d) => d.exists).length}/3 aktivne baze
+                  {stats.databases.filter((d) => d.exists).length}/{stats.databases.length} aktivne baze
                 </p>
               </div>
 
@@ -227,7 +227,7 @@ export function SettingsStorageMonitorCard() {
               </div>
             </div>
 
-            {/* 2. Tri odvojene SQLite baze */}
+            {/* 2. Odvojene SQLite baze */}
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#1B2B36] flex items-center gap-1.5">

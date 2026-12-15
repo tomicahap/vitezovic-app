@@ -270,13 +270,30 @@ export default function MemberDetailsPage() {
     )
   }
 
+  const sanitizeMemberRights = (raw: Record<string, any>): Record<string, any> => {
+    const next = { ...raw }
+    const otherModuleKeys = APP_MODULE_PERMISSIONS_LIST.map((m) => m.key).filter(
+      (k) => k !== 'digital_library' && k !== 'functions'
+    )
+    const hasOtherModules = otherModuleKeys.some(
+      (k) => next[k]?.view === true || next[k]?.edit === true
+    )
+    const hasAnyAction = MEMBER_ACTION_PERMISSIONS_LIST.some(
+      (a) => next[a.key] === true || next[a.key]?.view === true || next[a.key]?.edit === true
+    )
+    if (next.digital_library?.edit === true || hasOtherModules || hasAnyAction) {
+      delete next.library_only
+    }
+    return next
+  }
+
   const handleAccessChange = (category: AppModulePermissionKey, field: keyof MemberAccessRight, value: boolean) => {
     setFormState((prev) => {
       if (!prev) return prev
       const current = parseAccessRights((prev as any).accessRights || (prev as any).access_rights)
       const defaultRight = category === 'functions' ? { view: true, edit: false } : { view: false, edit: false }
       const existing = current[category] ?? defaultRight
-      const updated = {
+      const updated = sanitizeMemberRights({
         ...current,
         [category]: {
           ...existing,
@@ -284,7 +301,7 @@ export default function MemberDetailsPage() {
           ...(field === 'edit' && value ? { view: true } : {}),
           ...(field === 'view' && !value ? { edit: false } : {}),
         },
-      }
+      })
       if (!isEditing && member) {
         updateMember(member.id, { accessRights: updated, access_rights: updated } as any)
         setSaveNotice('✓ Prava pristupa su spremljena.')
@@ -306,8 +323,9 @@ export default function MemberDetailsPage() {
             ? { view: true, edit: false }
             : { view: false, edit: false }
       }
+      const cleaned = sanitizeMemberRights(updated)
       if (!isEditing && member) {
-        updateMember(member.id, { accessRights: updated, access_rights: updated } as any)
+        updateMember(member.id, { accessRights: cleaned, access_rights: cleaned } as any)
         setSaveNotice(
           mode === 'edit'
             ? '✓ Odobren je puni pristup (Pregled i Uređivanje) za sve module.'
@@ -316,7 +334,7 @@ export default function MemberDetailsPage() {
             : '✓ Uklonjen je pristup svim modulima sustava.'
         )
       }
-      return { ...prev, accessRights: updated, access_rights: updated } as unknown as Member
+      return { ...prev, accessRights: cleaned, access_rights: cleaned } as unknown as Member
     })
   }
 
@@ -324,10 +342,10 @@ export default function MemberDetailsPage() {
     setFormState((prev) => {
       if (!prev) return prev
       const current = parseAccessRights((prev as any).accessRights || (prev as any).access_rights)
-      const updated = {
+      const updated = sanitizeMemberRights({
         ...current,
         [key]: { view: enabled, edit: enabled },
-      }
+      })
       if (key === 'member_action_dopuna_podataka') {
         updated['member_action_zatrazi_dopunu'] = { view: enabled, edit: enabled }
       }
@@ -352,22 +370,23 @@ export default function MemberDetailsPage() {
       }
       updated['member_action_zatrazi_dopunu'] = { view: enabled, edit: enabled }
       updated['member_action_krivi_datumi'] = { view: enabled, edit: enabled }
+      const cleaned = sanitizeMemberRights(updated)
       if (!isEditing && member) {
-        updateMember(member.id, { accessRights: updated, access_rights: updated } as any)
+        updateMember(member.id, { accessRights: cleaned, access_rights: cleaned } as any)
         setSaveNotice(
           enabled
             ? '✓ Odobrene su sve ovlasti za alate i akcije.'
             : '✓ Uklonjene su sve ovlasti za alate i akcije.'
         )
       }
-      return { ...prev, accessRights: updated, access_rights: updated } as unknown as Member
+      return { ...prev, accessRights: cleaned, access_rights: cleaned } as unknown as Member
     })
   }
 
   const handleApplyPreset = (presetId: string) => {
     setFormState((prev) => {
       if (!prev) return prev
-      const updated = buildRightsFromPreset(presetId)
+      const updated = sanitizeMemberRights(buildRightsFromPreset(presetId))
       if (!isEditing && member) {
         updateMember(member.id, { accessRights: updated, access_rights: updated } as any)
         setSaveNotice('✓ Primijenjen je predložak uloge i spremljene su sve ovlasti.')

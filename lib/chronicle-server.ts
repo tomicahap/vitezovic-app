@@ -1,5 +1,7 @@
 import "server-only"
 import { getAppDb } from "./database"
+import { getPhysicalLibraryDb } from "./physical-library-db"
+import { getDigitalLibraryDb } from "./digital-library-db"
 import { CHANGELOG_DATA } from "./changelog-data"
 import { formatDateDMY, formatDateTimeDMY, isMandateActive } from "./utils"
 import { parseExternalAttendees } from "./attendance"
@@ -804,19 +806,30 @@ export function generateVerifiedChronicleReport(
   const libraryEvents: ChronicleEventItem[] = []
 
   try {
-    const bookRows = db
+    const physDb = getPhysicalLibraryDb()
+    const bookRows = physDb
       .prepare(
         `SELECT id, broj, autor, naslov, izdavac, godina, is_scanned, is_digitized, created_at
-         FROM library_books`
+         FROM physical_books`
       )
       .all() as any[]
     libraryTotalBooks = bookRows.length
-    libraryDigitizedBooks = bookRows.filter((b) => b.is_scanned === 1 || b.is_digitized === 1).length
+    let digitalTotalBooks = 0
+    try {
+      const digDb = getDigitalLibraryDb()
+      digitalTotalBooks = Number(
+        (digDb.prepare("SELECT COUNT(*) as c FROM digital_books").get() as any)?.c || 0
+      )
+    } catch {}
+    libraryDigitizedBooks = Math.max(
+      digitalTotalBooks,
+      bookRows.filter((b) => b.is_scanned === 1 || b.is_digitized === 1).length
+    )
 
-    const journalRows = db
+    const journalRows = physDb
       .prepare(
         `SELECT id, broj, naslov, svesci, izdavac, created_at
-         FROM library_journals`
+         FROM physical_journals`
       )
       .all() as any[]
     libraryTotalJournals = journalRows.length

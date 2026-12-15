@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getAppDb, ResearchInquiriesDB, ExternalUsersDB } from '@/lib/database'
 import { extractActor } from '@/lib/trash'
-import { parseAccessRights } from '@/lib/inquiry-permissions'
+import { isLibraryOnlyUser, parseAccessRights } from '@/lib/inquiry-permissions'
 import { getVerifiedSession, setSessionCookie } from '@/lib/session-auth'
 import { resolveServerSenderIdentity } from '@/lib/sender-role-server'
 import { DatabaseService } from '@/lib/database'
@@ -152,10 +152,7 @@ export async function GET(request: NextRequest) {
 
     const parsedRights = parseAccessRights(member.access_rights)
     const memberRole = member.role || 'member'
-    const libraryOnly =
-      memberRole !== 'admin' &&
-      memberRole !== 'moderator' &&
-      parsedRights?.library_only === true
+    const libraryOnly = isLibraryOnlyUser({ role: memberRole, accessRights: parsedRights })
     const assignedStats = ResearchInquiriesDB.getAssignedStatsForMember(Number(member.id), member.name)
     const memberResolved = resolveServerSenderIdentity(
       {

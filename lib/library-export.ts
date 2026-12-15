@@ -75,8 +75,6 @@ export function buildLibraryBooksExportRows(books: Book[]): Record<string, strin
         ? "Posuđeno"
         : b.missing_from_collection === 1
         ? "Nije u fondu"
-        : b.is_digital_only === 1
-        ? "Samo digitalno"
         : "Dostupno",
       "U fondu Društva": b.missing_from_collection === 1 ? "Ne" : "Da",
       "Gdje se nalazi (ako nije u fondu)":
@@ -92,8 +90,7 @@ export function buildLibraryBooksExportRows(books: Book[]): Record<string, strin
       "Dozvola za posudbu": b.rights_consent === 1 ? "Da" : "Ne",
       "Skenirano": b.is_scanned === 1 ? "Da" : "Ne",
       "Digitalizirano": b.is_digitized === 1 ? "Da" : "Ne",
-      "Digitalno": b.is_digital === 1 ? "Da" : "Ne",
-      "Samo digitalno": b.is_digital_only === 1 ? "Da" : "Ne",
+      "U Digitalnoj knjižnici": (b.in_digital_library === 1 || b.is_digital === 1) ? "Da" : "Ne",
       "Uvršteno u AI bazu": b.in_ai_index === 1 ? "Da" : "Ne",
       "AI šifra": b.ai_book_code || "",
       "UDK": b.udk || "",

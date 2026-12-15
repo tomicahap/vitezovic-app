@@ -42,7 +42,14 @@ import { usePathname } from "next/navigation"
 import { useAuth } from "@/contexts/auth-context"
 import { useSettings } from "@/contexts/settings-context"
 import { useMembers } from "@/contexts/members-context"
-import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
+import {
+  getInquiryPermissions,
+  getFunctionsPermissions,
+  canAccessFinancesModule,
+  getUserAccessRights,
+  getPhysicalLibraryPermissions,
+  getDigitalLibraryPermissions,
+} from "@/lib/inquiry-permissions"
 import { useGmailUnreadCount } from "@/lib/gmail-unread-client"
 
 interface SidebarProps {
@@ -79,7 +86,8 @@ const ALL_SIDEBAR_ITEMS: NavItemEntry[] = [
 
   { id: "research", label: "ISTRAŽIVANJA", icon: FileSearch, href: "/research", group: "strucni_rad" },
   { id: "projects", label: "PROJEKTI", icon: FolderKanban, href: "/projects", group: "strucni_rad" },
-  { id: "library", label: "KNJIŽNICA", icon: Library, href: "/library", group: "strucni_rad" },
+  { id: "library", label: "FIZIČKA KNJIŽNICA", icon: Library, href: "/library", group: "strucni_rad" },
+  { id: "digital_library", label: "DIGITALNA KNJIŽNICA", icon: Sparkles, href: "/digital-library", group: "strucni_rad" },
   { id: "archive", label: "ARHIV GRAĐE", icon: Archive, href: "/archive", group: "strucni_rad" },
   { id: "links", label: "LINKOVI", icon: LinkIcon, href: "/links", group: "strucni_rad" },
 
@@ -174,7 +182,7 @@ export function AppFooter() {
               title="Kliknite za pregled svih promjena u verzijama (Changelog)"
               className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 text-xs font-mono font-bold text-[#b58442] dark:text-[#CEA369] hover:bg-amber-500/20 hover:underline transition-colors"
             >
-              v14.12.2026
+              v15.12.2026
             </Link>
           </div>
           <span className="hidden sm:inline text-border">•</span>
@@ -253,6 +261,12 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
       }
       if (item.id === 'research') {
         return Boolean(inqPerms.canViewAny)
+      }
+      if (item.id === 'library') {
+        return getPhysicalLibraryPermissions(user).view
+      }
+      if (item.id === 'digital_library') {
+        return getDigitalLibraryPermissions(user).view
       }
       if (item.id === 'members') {
         const rights = ar.members

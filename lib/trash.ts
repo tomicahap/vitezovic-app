@@ -1,6 +1,8 @@
 import 'server-only'
 import type { NextRequest } from 'next/server'
 import { getAppDb, DatabaseService } from './database'
+import { getPhysicalLibraryDb } from './physical-library-db'
+import { getDigitalLibraryDb } from './digital-library-db'
 import { db as mailcrawlDb } from './mailcrawl/db'
 import { getGoogleWorkspaceClients } from './google-auth'
 import { untrashDriveItem } from './inquiry-drive'
@@ -23,6 +25,7 @@ export type TrashEntityType =
   | 'project'
   | 'research_inquiry'
   | 'library_book'
+  | 'digital_book'
   | 'library_journal'
   | 'external_library'
   | 'library_contact_log'
@@ -71,8 +74,9 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   poll: 'Glasovanje / anketa',
   project: 'Projekt',
   research_inquiry: 'Upit i istraživanje',
-  library_book: 'Knjiga (Knjižnica)',
-  library_journal: 'Časopis (Knjižnica)',
+  library_book: 'Knjiga (Fizička knjižnica)',
+  digital_book: 'Knjiga (Digitalna knjižnica)',
+  library_journal: 'Časopis (Fizička knjižnica)',
   external_library: 'Vanjska knjižnica / ustanova',
   library_contact_log: 'Kontakt s ustanovom',
   contact: 'Kontakt (Adresar)',
@@ -502,43 +506,98 @@ export class TrashService {
   }
 
   static trashLibraryBook(id: number, actor: TrashActor): { trashedId: number | null; notFound?: boolean } {
-    const db = getAppDb()
-    const row = db.prepare('SELECT * FROM library_books WHERE id = ?').get(id) as any
+    const physDb = getPhysicalLibraryDb()
+    const row = physDb.prepare('SELECT * FROM physical_books WHERE id = ?').get(id) as any
     if (!row) return { trashedId: null, notFound: true }
 
-    const tx = db.transaction(() => {
+    const tx = physDb.transaction(() => {
       const trashedId = insertTrashEntry({
         entityType: 'library_book',
-        entityTable: 'library_books',
+        entityTable: 'physical_books',
         originalId: id,
         title: row.naslov || `Knjiga #${id}`,
         subtitle: [row.autor, row.godina, row.signatura].filter(Boolean).join(' • '),
         data: row,
         actor,
       })
-      db.prepare('DELETE FROM library_books WHERE id = ?').run(id)
+      physDb.prepare('DELETE FROM physical_books WHERE id = ?').run(id)
       return trashedId
     })
 
-    return { trashedId: tx() }
+    const trashedId = tx()
+    if (row.digital_book_id) {
+      try {
+        const digDb = getDigitalLibraryDb()
+        digDb
+          .prepare('UPDATE digital_books SET physical_book_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ? OR physical_book_id = ?')
+          .run(Number(row.digital_book_id), id)
+      } catch {}
+    } else {
+      try {
+        const digDb = getDigitalLibraryDb()
+        digDb
+          .prepare('UPDATE digital_books SET physical_book_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE physical_book_id = ?')
+          .run(id)
+      } catch {}
+    }
+
+    return { trashedId }
+  }
+
+  static trashDigitalBook(id: number, actor: TrashActor): { trashedId: number | null; notFound?: boolean } {
+    const digDb = getDigitalLibraryDb()
+    const row = digDb.prepare('SELECT * FROM digital_books WHERE id = ?').get(id) as any
+    if (!row) return { trashedId: null, notFound: true }
+
+    const pages = digDb
+      .prepare('SELECT * FROM digital_book_pages WHERE book_id = ? ORDER BY pdf_page ASC')
+      .all(id) as any[]
+
+    const tx = digDb.transaction(() => {
+      const trashedId = insertTrashEntry({
+        entityType: 'digital_book',
+        entityTable: 'digital_books',
+        originalId: id,
+        title: row.naslov || `Digitalna knjiga #${id}`,
+        subtitle: [row.autor, row.godina, pages.length > 0 ? `${pages.length} str.` : null].filter(Boolean).join(' • '),
+        data: row,
+        related: pages.length > 0 ? { digital_book_pages: pages } : undefined,
+        actor,
+      })
+      try { digDb.prepare('DELETE FROM digital_book_pages WHERE book_id = ?').run(id) } catch {}
+      digDb.prepare('DELETE FROM digital_books WHERE id = ?').run(id)
+      return trashedId
+    })
+
+    const trashedId = tx()
+    try {
+      const physDb = getPhysicalLibraryDb()
+      physDb
+        .prepare(
+          'UPDATE physical_books SET in_digital_library = 0, digital_book_id = NULL, digital_synced_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE digital_book_id = ? OR id = ?'
+        )
+        .run(id, Number(row.physical_book_id || 0))
+    } catch {}
+
+    return { trashedId }
   }
 
   static trashLibraryJournal(id: number, actor: TrashActor): { trashedId: number | null; notFound?: boolean } {
-    const db = getAppDb()
-    const row = db.prepare('SELECT * FROM library_journals WHERE id = ?').get(id) as any
+    const physDb = getPhysicalLibraryDb()
+    const row = physDb.prepare('SELECT * FROM physical_journals WHERE id = ?').get(id) as any
     if (!row) return { trashedId: null, notFound: true }
 
-    const tx = db.transaction(() => {
+    const tx = physDb.transaction(() => {
       const trashedId = insertTrashEntry({
         entityType: 'library_journal',
-        entityTable: 'library_journals',
+        entityTable: 'physical_journals',
         originalId: id,
         title: row.naslov || `Časopis #${id}`,
         subtitle: [row.izdavac, row.issn, row.svesci].filter(Boolean).join(' • '),
         data: row,
         actor,
       })
-      db.prepare('DELETE FROM library_journals WHERE id = ?').run(id)
+      physDb.prepare('DELETE FROM physical_journals WHERE id = ?').run(id)
       return trashedId
     })
 
@@ -546,13 +605,13 @@ export class TrashService {
   }
 
   static trashExternalLibrary(id: number, actor: TrashActor): { trashedId: number | null; notFound?: boolean } {
-    const db = getAppDb()
-    const row = db.prepare('SELECT * FROM external_libraries WHERE id = ?').get(id) as any
+    const physDb = getPhysicalLibraryDb()
+    const row = physDb.prepare('SELECT * FROM external_libraries WHERE id = ?').get(id) as any
     if (!row) return { trashedId: null, notFound: true }
 
-    const tx = db.transaction(() => {
+    const tx = physDb.transaction(() => {
       const related = {
-        library_contact_logs: db.prepare('SELECT * FROM library_contact_logs WHERE library_id = ?').all(id),
+        library_contact_logs: physDb.prepare('SELECT * FROM library_contact_logs WHERE library_id = ?').all(id),
       }
       const trashedId = insertTrashEntry({
         entityType: 'external_library',
@@ -564,7 +623,7 @@ export class TrashService {
         related,
         actor,
       })
-      db.prepare('DELETE FROM external_libraries WHERE id = ?').run(id)
+      physDb.prepare('DELETE FROM external_libraries WHERE id = ?').run(id)
       return trashedId
     })
 
@@ -572,13 +631,13 @@ export class TrashService {
   }
 
   static trashLibraryContactLog(id: number, actor: TrashActor): { trashedId: number | null; notFound?: boolean } {
-    const db = getAppDb()
-    const row = db.prepare('SELECT * FROM library_contact_logs WHERE id = ?').get(id) as any
+    const physDb = getPhysicalLibraryDb()
+    const row = physDb.prepare('SELECT * FROM library_contact_logs WHERE id = ?').get(id) as any
     if (!row) return { trashedId: null, notFound: true }
 
-    const parentLib = db.prepare('SELECT naziv FROM external_libraries WHERE id = ?').get(row.library_id) as any
+    const parentLib = physDb.prepare('SELECT naziv FROM external_libraries WHERE id = ?').get(row.library_id) as any
 
-    const tx = db.transaction(() => {
+    const tx = physDb.transaction(() => {
       const trashedId = insertTrashEntry({
         entityType: 'library_contact_log',
         entityTable: 'library_contact_logs',
@@ -589,7 +648,7 @@ export class TrashService {
         data: row,
         actor,
       })
-      db.prepare('DELETE FROM library_contact_logs WHERE id = ?').run(id)
+      physDb.prepare('DELETE FROM library_contact_logs WHERE id = ?').run(id)
       return trashedId
     })
 
@@ -1018,7 +1077,7 @@ export class TrashService {
     actor: TrashActor
   ) {
     if (!oldRow) return
-    const parentTable = type === 'journals' ? 'library_journals' : 'library_books'
+    const parentTable = type === 'journals' ? 'physical_journals' : 'physical_books'
     const parentLabel = type === 'journals' ? 'Časopis' : 'Knjiga'
     const parentTitle = oldRow.naslov || `${parentLabel} #${itemId}`
 
@@ -1048,18 +1107,48 @@ export class TrashService {
       if (oldRights && (!newRights || String(newRights).trim() === '')) {
         this.trashSubItem({
           entityType: 'attachment',
-          parentTable: 'library_books',
+          parentTable: 'physical_books',
           parentId: itemId,
           originalId: `rights_${itemId}_${Date.now()}`,
           title: `Suglasnost za digitalizaciju`,
           subtitle: `Knjiga: ${parentTitle}`,
           data: {
             attachment: oldRights,
-            parentTable: 'library_books',
+            parentTable: 'physical_books',
             parentId: itemId,
             parentTitle,
             fieldName: 'rights_attachment',
           },
+          actor,
+        })
+      }
+    }
+  }
+
+  static checkAndTrashDigitalBookUpdates(
+    bookId: number,
+    oldRow: any,
+    updates: Record<string, any>,
+    actor: TrashActor
+  ) {
+    if (!oldRow) return
+    const parentTitle = oldRow.naslov || `Digitalna knjiga #${bookId}`
+
+    if (updates.attachments !== undefined) {
+      const removed = this.diffRemovedArrayItems<any>(
+        oldRow.attachments,
+        updates.attachments,
+        (a) => String(a.id || a.url || a.name)
+      )
+      for (const att of removed) {
+        this.trashSubItem({
+          entityType: 'attachment',
+          parentTable: 'digital_books',
+          parentId: bookId,
+          originalId: String(att.id || att.url || att.name),
+          title: `Prilog (Digitalna knjižnica): ${att.name || 'Datoteka'}`,
+          subtitle: `Digitalna knjiga: ${parentTitle}`,
+          data: { attachment: att, parentTable: 'digital_books', parentId: bookId, parentTitle, fieldName: 'attachments' },
           actor,
         })
       }
@@ -1272,31 +1361,79 @@ export class TrashService {
         }
 
         case 'library_book': {
+          const physDb = getPhysicalLibraryDb()
           const origId = Number(trashRow.original_id)
-          const existing = db.prepare('SELECT id FROM library_books WHERE id = ?').get(origId)
-          insertRowByColumns(db, 'library_books', existing ? { ...data, id: undefined } : data)
+          const existing = physDb.prepare('SELECT id FROM physical_books WHERE id = ?').get(origId)
+          insertRowByColumns(physDb, 'physical_books', existing ? { ...data, id: undefined } : data)
+          const restoredId = existing
+            ? Number((physDb.prepare('SELECT last_insert_rowid() as id').get() as any).id)
+            : origId
+          if (data.digital_book_id) {
+            try {
+              const digDb = getDigitalLibraryDb()
+              const digExists = digDb.prepare('SELECT id FROM digital_books WHERE id = ?').get(Number(data.digital_book_id))
+              if (digExists) {
+                digDb.prepare('UPDATE digital_books SET physical_book_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(restoredId, Number(data.digital_book_id))
+              }
+            } catch {}
+          }
+          break
+        }
+
+        case 'digital_book': {
+          const digDb = getDigitalLibraryDb()
+          const origId = Number(trashRow.original_id)
+          const existing = digDb.prepare('SELECT id FROM digital_books WHERE id = ?').get(origId)
+          const tx = digDb.transaction(() => {
+            insertRowByColumns(digDb, 'digital_books', existing ? { ...data, id: undefined } : data)
+            const restoredId = existing
+              ? Number((digDb.prepare('SELECT last_insert_rowid() as id').get() as any).id)
+              : origId
+            if (Array.isArray(related?.digital_book_pages)) {
+              for (const pg of related.digital_book_pages) {
+                try {
+                  insertRowByColumns(digDb, 'digital_book_pages', { ...pg, id: undefined, book_id: restoredId })
+                } catch {}
+              }
+            }
+            return restoredId
+          })
+          const restoredId = tx()
+          if (data.physical_book_id) {
+            try {
+              const physDb = getPhysicalLibraryDb()
+              const physExists = physDb.prepare('SELECT id FROM physical_books WHERE id = ?').get(Number(data.physical_book_id))
+              if (physExists) {
+                physDb
+                  .prepare('UPDATE physical_books SET in_digital_library = 1, digital_book_id = ?, digital_synced_at = CURRENT_TIMESTAMP WHERE id = ?')
+                  .run(restoredId, Number(data.physical_book_id))
+              }
+            } catch {}
+          }
           break
         }
 
         case 'library_journal': {
+          const physDb = getPhysicalLibraryDb()
           const origId = Number(trashRow.original_id)
-          const existing = db.prepare('SELECT id FROM library_journals WHERE id = ?').get(origId)
-          insertRowByColumns(db, 'library_journals', existing ? { ...data, id: undefined } : data)
+          const existing = physDb.prepare('SELECT id FROM physical_journals WHERE id = ?').get(origId)
+          insertRowByColumns(physDb, 'physical_journals', existing ? { ...data, id: undefined } : data)
           break
         }
 
         case 'external_library': {
+          const physDb = getPhysicalLibraryDb()
           const origId = Number(trashRow.original_id)
-          const existing = db.prepare('SELECT id FROM external_libraries WHERE id = ?').get(origId)
-          const tx = db.transaction(() => {
-            insertRowByColumns(db, 'external_libraries', existing ? { ...data, id: undefined } : data)
+          const existing = physDb.prepare('SELECT id FROM external_libraries WHERE id = ?').get(origId)
+          const tx = physDb.transaction(() => {
+            insertRowByColumns(physDb, 'external_libraries', existing ? { ...data, id: undefined } : data)
             const restoredId = existing
-              ? (db.prepare('SELECT last_insert_rowid() as id').get() as any).id
+              ? (physDb.prepare('SELECT last_insert_rowid() as id').get() as any).id
               : origId
             if (Array.isArray(related?.library_contact_logs)) {
               for (const log of related.library_contact_logs) {
                 try {
-                  insertRowByColumns(db, 'library_contact_logs', { ...log, library_id: restoredId })
+                  insertRowByColumns(physDb, 'library_contact_logs', { ...log, library_id: restoredId })
                 } catch {}
               }
             }
@@ -1306,7 +1443,8 @@ export class TrashService {
         }
 
         case 'library_contact_log': {
-          const parentExists = db
+          const physDb = getPhysicalLibraryDb()
+          const parentExists = physDb
             .prepare('SELECT id FROM external_libraries WHERE id = ?')
             .get(data.library_id)
           if (!parentExists) {
@@ -1316,8 +1454,8 @@ export class TrashService {
             }
           }
           const origId = Number(trashRow.original_id)
-          const existing = db.prepare('SELECT id FROM library_contact_logs WHERE id = ?').get(origId)
-          insertRowByColumns(db, 'library_contact_logs', existing ? { ...data, id: undefined } : data)
+          const existing = physDb.prepare('SELECT id FROM library_contact_logs WHERE id = ?').get(origId)
+          insertRowByColumns(physDb, 'library_contact_logs', existing ? { ...data, id: undefined } : data)
           break
         }
 
@@ -1497,22 +1635,38 @@ export class TrashService {
             'meetings',
             'projects',
             'research_inquiries',
+            'physical_books',
+            'physical_journals',
+            'digital_books',
             'library_books',
             'library_journals',
           ])
           if (!allowedTables.has(parentTable)) {
             return { success: false, error: `Nepodržana matična tablica priloga: ${parentTable}` }
           }
+          const resolvedTable =
+            parentTable === 'library_books'
+              ? 'physical_books'
+              : parentTable === 'library_journals'
+              ? 'physical_journals'
+              : parentTable
+          const targetDb =
+            resolvedTable === 'physical_books' || resolvedTable === 'physical_journals'
+              ? getPhysicalLibraryDb()
+              : resolvedTable === 'digital_books'
+              ? getDigitalLibraryDb()
+              : db
+
           const parentId = Number(data.parentId || trashRow.parent_id)
-          const parentRow = db.prepare(`SELECT * FROM ${parentTable} WHERE id = ?`).get(parentId) as any
+          const parentRow = targetDb.prepare(`SELECT * FROM ${resolvedTable} WHERE id = ?`).get(parentId) as any
           if (!parentRow) {
             return {
               success: false,
-              error: `Matični zapis (#${parentId} u ${parentTable}) nije pronađen. Najprije vratite matični zapis iz smeća.`,
+              error: `Matični zapis (#${parentId} u ${resolvedTable}) nije pronađen. Najprije vratite matični zapis iz smeća.`,
             }
           }
-          if (data.fieldName === 'rights_attachment' && parentTable === 'library_books') {
-            db.prepare('UPDATE library_books SET rights_attachment = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(
+          if (data.fieldName === 'rights_attachment' && resolvedTable === 'physical_books') {
+            targetDb.prepare('UPDATE physical_books SET rights_attachment = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(
               typeof data.attachment === 'string' ? data.attachment : JSON.stringify(data.attachment),
               parentId
             )
@@ -1522,14 +1676,14 @@ export class TrashService {
             if (!atts.some((a) => a.id && att.id && String(a.id) === String(att.id))) {
               atts.push(att)
             }
-            db.prepare(`UPDATE ${parentTable} SET attachments = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(
+            targetDb.prepare(`UPDATE ${resolvedTable} SET attachments = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).run(
               JSON.stringify(atts),
               parentId
             )
             if (
-              (parentTable === 'research_inquiries' ||
-                parentTable === 'meetings' ||
-                parentTable === 'lectures') &&
+              (resolvedTable === 'research_inquiries' ||
+                resolvedTable === 'meetings' ||
+                resolvedTable === 'lectures') &&
               att?.driveFileId
             ) {
               await untrashDriveItem(String(att.driveFileId))

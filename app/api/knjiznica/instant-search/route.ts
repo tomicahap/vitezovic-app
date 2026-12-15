@@ -1,42 +1,50 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { DigitalBookPagesDB, DigitalLibraryTelemetryDB, getAppDb } from '@/lib/database'
+import { getAppDb } from '@/lib/database'
+import {
+  DigitalBookPagesDB,
+  DigitalLibraryTelemetryDB,
+  getDigitalLibraryDb,
+} from '@/lib/digital-library-db'
+import { getDigitalLibraryPermissions } from '@/lib/inquiry-permissions'
 import { requireModuleAccess } from '@/lib/module-auth-server'
 import { isBoardMember } from '@/lib/utils'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-function authorizeLibraryOrAiLibrary(request: NextRequest) {
-  const libAuth = requireModuleAccess(request, 'library')
-  if (libAuth.ok) return libAuth
-  if (libAuth.status === 401) return libAuth
+function authorizeDigitalLibrary(request: NextRequest) {
+  const dlAuth = requireModuleAccess(request, 'digital_library')
+  if (dlAuth.ok) return dlAuth
+  if (dlAuth.status === 401) return dlAuth
   const aiAuth = requireModuleAccess(request, 'ai_library')
   if (aiAuth.ok) return aiAuth
-  return libAuth
+  return dlAuth
 }
 
-function resolveCanSeePdfPages(actor: { id: string; email?: string; role: string }): boolean {
+function resolveCanSeePdfPages(actor: { id: string; email?: string; role: string; member?: any }): boolean {
   const role = String(actor.role || '').trim().toLowerCase()
   if (role === 'admin' || role === 'moderator') return true
+  if (actor.member && getDigitalLibraryPermissions(actor.member).edit) return true
 
   try {
     const db = getAppDb()
     const numId = Number(actor.id)
-    let memberRow: any = null
-    if (Number.isFinite(numId) && numId > 0 && numId !== 2579) {
+    let memberRow: any = actor.member || null
+    if (!memberRow && Number.isFinite(numId) && numId > 0 && numId !== 2579) {
       memberRow = db
-        .prepare('SELECT id, functions, expelled, deceased FROM members WHERE id = ? LIMIT 1')
+        .prepare('SELECT id, functions, expelled, deceased, access_rights, accessRights FROM members WHERE id = ? LIMIT 1')
         .get(numId)
     }
     if (!memberRow && actor.email) {
       memberRow = db
         .prepare(
-          'SELECT id, functions, expelled, deceased FROM members WHERE lower(trim(email)) = ? LIMIT 1'
+          'SELECT id, functions, expelled, deceased, access_rights, accessRights FROM members WHERE lower(trim(email)) = ? LIMIT 1'
         )
         .get(actor.email.trim().toLowerCase())
     }
     if (!memberRow) return false
     if (memberRow.deceased === 1 || memberRow.expelled === 1) return false
+    if (getDigitalLibraryPermissions(memberRow).edit) return true
     return isBoardMember(memberRow)
   } catch {
     return false
@@ -152,7 +160,7 @@ function toStringArray(val: unknown): string[] {
 }
 
 export async function GET(request: NextRequest) {
-  const auth = authorizeLibraryOrAiLibrary(request)
+  const auth = authorizeDigitalLibrary(request)
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
@@ -190,7 +198,7 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    const db = getAppDb()
+    const db = getDigitalLibraryDb()
     const canSeePdfPages = resolveCanSeePdfPages(auth.actor)
     const ftsResult = DigitalBookPagesDB.searchPages(q, { limit: 150 })
 
@@ -235,13 +243,10 @@ export async function GET(request: NextRequest) {
     const rows = db
       .prepare(
         `SELECT
-           id, broj, naslov, autor, godina, izdavac, mjesto,
+           id, physical_book_id, broj, naslov, autor, godina, izdavac, mjesto,
            signatura, udk, napomena, stranice, digital_page_count,
            cover_url, google_file_search_doc_name, local_book_id, digital_metadata
-         FROM library_books
-         WHERE COALESCE(is_digital, 0) = 1
-            OR TRIM(COALESCE(google_file_search_doc_name, '')) != ''
-            OR id IN (SELECT DISTINCT book_id FROM digital_book_pages)`
+         FROM digital_books`
       )
       .all() as any[]
 
@@ -322,6 +327,7 @@ export async function GET(request: NextRequest) {
         matchedTokenCount: Math.max(matchedTokens.size, ftsBucket ? tokens.length : 0),
         item: {
           id: bookId,
+          physical_book_id: row.physical_book_id ? Number(row.physical_book_id) : null,
           broj: row.broj ?? null,
           naslov: String(row.naslov || ''),
           autor: row.autor || null,
@@ -340,7 +346,7 @@ export async function GET(request: NextRequest) {
           surnames: surnames.slice(0, 8),
           places: places.slice(0, 8),
           keywords: keywords.slice(0, 8),
-          catalogUrl: `/library?bookId=${bookId}`,
+          catalogUrl: `/digital-library?bookId=${bookId}`,
         },
       })
     }

@@ -12,11 +12,39 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v15.12.2026",
+    dateLabel: "15/12/2026",
+    title: "Potpuno odvojene baze Fizičke i Digitalne knjižnice, posebna prava pristupa i automatska sinkronizacija (shema v46)",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Potpuno odvojene SQLite baze za Fizičku i Digitalnu knjižnicu (lib/physical-library-db.ts, lib/digital-library-db.ts, lib/library-migration.ts, lib/database.ts shema v46, lib/db-path.ts): sve tablice knjižnica izdvojene su iz glavne baze app.db u physical_library.db (physical_books, physical_journals, external_libraries, library_contact_logs) i digital_library.db (digital_books, digital_book_pages, digital_book_pages_fts s punim FTS5 indeksom, digital_library_search_history, digital_library_presence, digital_library_settings). Automatska jednokratna migracija prenosi postojeće podatke bez gubitka."
+      },
+      {
+        type: "novo",
+        text: "Zasebna prava pristupa za Digitalnu knjižnicu po članu (lib/inquiry-permissions.ts, lib/module-auth-server.ts, components/access-rights-editor.tsx, components/settings-access-tab.tsx, app/members/[id]/page.tsx): dodan je samostalni modul „Digitalna knjižnica” (pregled/uređivanje) odvojen od modula „Fizička knjižnica”, dostupan kroz Postavke -> Prava pristupa i Karton člana kako bi bilo koji član (i izvan tijela društva) mogao pregledavati ili uređivati Digitalnu knjižnicu."
+      },
+      {
+        type: "novo",
+        text: "Novi modul i sučelje Digitalne knjižnice (/digital-library — app/digital-library/page.tsx, components/digital-library-content.tsx, app/api/digital-library/route.ts, app/api/digital-library/[id]/pages/route.ts): brza FTS5 pretraga sadržaja stranica, pregled i uređivanje metapodataka, naslovnica i OCR stranica digitalnih knjiga te sinkronizacija s Google File Search bazom."
+      },
+      {
+        type: "novo",
+        text: "Automatsko uvrštavanje fizičkih knjiga u Digitalnu knjižnicu (app/api/library/route.ts, components/library-content.tsx, contexts/library-context.tsx): označavanjem opcije „U Digitalnoj knjižnici (obrađeno za pretragu)” unutar kartona fizičke knjige ona se automatski stvara ili ažurira u odvojenoj bazi digital_library.db (uz dvosmjernu vezu physical_book_id / digital_book_id i čuvanje podataka ako postoje indeksirane OCR stranice)."
+      },
+      {
+        type: "poboljsanje",
+        text: "Potpuna podrška u Smeću, Backupu, Dry-Run simulaciji, Brojaču prostora i Izvješćima (lib/trash.ts, lib/backup.ts, lib/backup-exports.ts, components/backup-simulation-dialog.tsx, app/api/admin/backup/route.ts, lib/storage-stats.ts, app/api/reports/period-summary/route.ts, lib/chronicle-server.ts): svih 5 odvojenih SQLite baza (app.db, physical_library.db, digital_library.db, mailcrawl.db, company_scraper.db) uključeno je u ZIP sigurnosne kopije (manifest v1.5), Excel izvoz s posebnim listom za Digitalnu knjižnicu, Dry-Run provjeru odvojenosti baza i Storage Monitor."
+      }
+    ]
+  },
+  {
     version: "v14.12.2026",
     dateLabel: "14/12/2026",
     title: "Samostalni članski portal Digitalne knjižnice (/knjiznica), pristupnica i FTS5 pretraga stranica (shema v45)",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "poboljsanje",

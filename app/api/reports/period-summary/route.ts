@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs'
 import DatabaseConstructor from 'better-sqlite3'
 import { DatabaseService } from '@/lib/database'
+import { getPhysicalLibraryDb } from '@/lib/physical-library-db'
+import { getDigitalLibraryDb } from '@/lib/digital-library-db'
 import { getMailcrawlDbPath } from '@/lib/db-path'
 import { CHANGELOG_DATA } from '@/lib/changelog-data'
 import { computeMemberStates, type MemberPayment } from '@/lib/member-status'
@@ -1747,17 +1749,18 @@ export async function GET(request: NextRequest) {
       libraryContactsInPeriodCount: 0,
     }
     try {
-      if (tableExists(db, 'library_books')) {
-        periodBooks = db
+      const physDb = getPhysicalLibraryDb()
+      if (tableExists(physDb, 'physical_books')) {
+        periodBooks = physDb
           .prepare(
             `SELECT id, naslov as title, autor as author, izdavac as publisher, godina as year,
                     is_scanned, is_digitized, rights_contacted, rights_consent, created_at
-             FROM library_books
+             FROM physical_books
              WHERE substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?
              ORDER BY id DESC`
           )
           .all(startDate, endDate) as any[]
-        const aggBooks = db
+        const aggBooks = physDb
           .prepare(
             `SELECT
                COUNT(*) as totalBooks,
@@ -1766,7 +1769,7 @@ export async function GET(request: NextRequest) {
                SUM(CASE WHEN COALESCE(rights_contacted, 0) = 1 THEN 1 ELSE 0 END) as rightsContactedCount,
                SUM(CASE WHEN COALESCE(rights_consent, 0) = 1 THEN 1 ELSE 0 END) as rightsConsentCount,
                SUM(CASE WHEN loan_member_id IS NOT NULL AND TRIM(COALESCE(loan_date,'')) != '' AND TRIM(COALESCE(loan_return_date,'')) = '' THEN 1 ELSE 0 END) as activeLoansCount
-             FROM library_books`
+             FROM physical_books`
           )
           .get() as any
         if (aggBooks) {
@@ -1779,31 +1782,38 @@ export async function GET(request: NextRequest) {
         }
         libraryStats.booksAddedInPeriod = periodBooks.length
       }
-      if (tableExists(db, 'library_journals')) {
-        periodJournals = db
+      if (tableExists(physDb, 'physical_journals')) {
+        periodJournals = physDb
           .prepare(
             `SELECT id, naslov as title, izdavac as publisher, svesci as issue, podrucje as category, created_at
-             FROM library_journals
+             FROM physical_journals
              WHERE substr(created_at, 1, 10) >= ? AND substr(created_at, 1, 10) <= ?
              ORDER BY id DESC`
           )
           .all(startDate, endDate) as any[]
-        const aggJ = db.prepare('SELECT COUNT(*) as c FROM library_journals').get() as any
+        const aggJ = physDb.prepare('SELECT COUNT(*) as c FROM physical_journals').get() as any
         libraryStats.totalJournals = Number(aggJ?.c || 0)
         libraryStats.journalsAddedInPeriod = periodJournals.length
       }
-      if (tableExists(db, 'external_libraries')) {
-        const aggExt = db.prepare('SELECT COUNT(*) as c FROM external_libraries').get() as any
+      if (tableExists(physDb, 'external_libraries')) {
+        const aggExt = physDb.prepare('SELECT COUNT(*) as c FROM external_libraries').get() as any
         libraryStats.externalLibrariesCount = Number(aggExt?.c || 0)
       }
-      if (tableExists(db, 'library_contact_logs')) {
-        const aggLogs = db
+      if (tableExists(physDb, 'library_contact_logs')) {
+        const aggLogs = physDb
           .prepare(
             'SELECT COUNT(*) as c FROM library_contact_logs WHERE substr(contact_date, 1, 10) >= ? AND substr(contact_date, 1, 10) <= ?'
           )
           .get(startDate, endDate) as any
         libraryStats.libraryContactsInPeriodCount = Number(aggLogs?.c || 0)
       }
+      try {
+        const digDb = getDigitalLibraryDb()
+        if (tableExists(digDb, 'digital_books')) {
+          const aggDig = digDb.prepare('SELECT COUNT(*) as c FROM digital_books').get() as any
+          ;(libraryStats as any).totalDigitalBooks = Number(aggDig?.c || 0)
+        }
+      } catch {}
     } catch {}
 
     // 5f. GLASOVANJA I ANKETE (votes + polls)

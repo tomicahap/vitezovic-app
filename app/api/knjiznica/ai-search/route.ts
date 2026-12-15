@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { DatabaseService, DigitalLibraryTelemetryDB, getAppDb } from '@/lib/database'
+import { DatabaseService, getAppDb } from '@/lib/database'
+import { DigitalLibraryTelemetryDB } from '@/lib/digital-library-db'
+import { getDigitalLibraryPermissions } from '@/lib/inquiry-permissions'
 import { requireModuleAccess } from '@/lib/module-auth-server'
 import { isBoardMember } from '@/lib/utils'
 import {
@@ -10,37 +12,39 @@ import {
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-function authorizeLibraryOrAiLibrary(request: NextRequest) {
-  const libAuth = requireModuleAccess(request, 'library')
-  if (libAuth.ok) return libAuth
-  if (libAuth.status === 401) return libAuth
+function authorizeDigitalLibrary(request: NextRequest) {
+  const dlAuth = requireModuleAccess(request, 'digital_library')
+  if (dlAuth.ok) return dlAuth
+  if (dlAuth.status === 401) return dlAuth
   const aiAuth = requireModuleAccess(request, 'ai_library')
   if (aiAuth.ok) return aiAuth
-  return libAuth
+  return dlAuth
 }
 
-function resolveCanSeePdfPages(actor: { id: string; email?: string; role: string }): boolean {
+function resolveCanSeePdfPages(actor: { id: string; email?: string; role: string; member?: any }): boolean {
   const role = String(actor.role || '').trim().toLowerCase()
   if (role === 'admin' || role === 'moderator') return true
+  if (actor.member && getDigitalLibraryPermissions(actor.member).edit) return true
 
   try {
     const db = getAppDb()
     const numId = Number(actor.id)
-    let memberRow: any = null
-    if (Number.isFinite(numId) && numId > 0 && numId !== 2579) {
+    let memberRow: any = actor.member || null
+    if (!memberRow && Number.isFinite(numId) && numId > 0 && numId !== 2579) {
       memberRow = db
-        .prepare('SELECT id, functions, expelled, deceased FROM members WHERE id = ? LIMIT 1')
+        .prepare('SELECT id, functions, expelled, deceased, access_rights, accessRights FROM members WHERE id = ? LIMIT 1')
         .get(numId)
     }
     if (!memberRow && actor.email) {
       memberRow = db
         .prepare(
-          'SELECT id, functions, expelled, deceased FROM members WHERE lower(trim(email)) = ? LIMIT 1'
+          'SELECT id, functions, expelled, deceased, access_rights, accessRights FROM members WHERE lower(trim(email)) = ? LIMIT 1'
         )
         .get(actor.email.trim().toLowerCase())
     }
     if (!memberRow) return false
     if (memberRow.deceased === 1 || memberRow.expelled === 1) return false
+    if (getDigitalLibraryPermissions(memberRow).edit) return true
     return isBoardMember(memberRow)
   } catch {
     return false
@@ -48,7 +52,7 @@ function resolveCanSeePdfPages(actor: { id: string; email?: string; role: string
 }
 
 export async function GET(request: NextRequest) {
-  const auth = authorizeLibraryOrAiLibrary(request)
+  const auth = authorizeDigitalLibrary(request)
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
@@ -57,7 +61,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = authorizeLibraryOrAiLibrary(request)
+  const auth = authorizeDigitalLibrary(request)
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }

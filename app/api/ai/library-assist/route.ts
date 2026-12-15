@@ -463,7 +463,12 @@ async function verifyCoverCandidate(
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = requireModuleAccess(request, "library", { requireEdit: true });
+    const libAuth = requireModuleAccess(request, "library", { requireEdit: true });
+    const auth = libAuth.ok
+      ? libAuth
+      : libAuth.status === 401
+        ? libAuth
+        : requireModuleAccess(request, "digital_library", { requireEdit: true });
     if (!auth.ok) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }

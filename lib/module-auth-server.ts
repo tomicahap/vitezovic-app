@@ -3,8 +3,10 @@ import type { NextRequest } from 'next/server'
 import { getAppDb } from './database'
 import { getVerifiedSession } from './session-auth'
 import {
+  getDigitalLibraryPermissions,
   getEffectiveModuleRight,
   getMemberActionPermissions,
+  getPhysicalLibraryPermissions,
   getUserAccessRights,
   type AppModulePermissionKey,
   type MemberActionPermissions,
@@ -105,7 +107,12 @@ export function requireModuleAccess(
     }
   }
 
-  const right = getEffectiveModuleRight(getUserAccessRights(member), moduleKey)
+  const right =
+    moduleKey === 'digital_library'
+      ? getDigitalLibraryPermissions(member)
+      : moduleKey === 'library'
+        ? getPhysicalLibraryPermissions(member)
+        : getEffectiveModuleRight(getUserAccessRights(member), moduleKey)
   if (!right.view || (options?.requireEdit && !right.edit)) {
     return {
       ok: false,

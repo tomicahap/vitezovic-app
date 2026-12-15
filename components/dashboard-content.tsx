@@ -42,7 +42,14 @@ import { DesktopHeaderNav, HeaderUserLogout } from "@/components/desktop-header-
 import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
 import { PendingMembersIndicator } from "@/components/pending-members-indicator"
 import { DashboardHealthGuardian } from "@/components/dashboard-health-guardian"
-import { getUserAccessRights, getInquiryPermissions, getMemberActionPermissions, canAccessFinancesModule } from "@/lib/inquiry-permissions"
+import {
+  getUserAccessRights,
+  getInquiryPermissions,
+  getMemberActionPermissions,
+  canAccessFinancesModule,
+  getPhysicalLibraryPermissions,
+  getDigitalLibraryPermissions,
+} from "@/lib/inquiry-permissions"
 import { fetchPendingPollsForMember } from "@/lib/polls-client"
 import { confirmAction } from "@/components/ui/confirm-dialog"
 import { DashboardFeedbackWidget } from "@/components/inquiry-feedback-stats"
@@ -176,7 +183,8 @@ export function DashboardContent() {
   const canViewLectures = isAdmin || isMod || Boolean(ar.lectures?.view || ar.lectures?.edit)
   const canViewProjects = isAdmin || isMod || Boolean(ar.projects?.view || ar.projects?.edit)
   const canViewResearch = isAdmin || isMod || getInquiryPermissions(user).canViewAny
-  const canViewLibrary = isAdmin || isMod || Boolean(ar.library?.view || ar.library?.edit)
+  const canViewLibrary = getPhysicalLibraryPermissions(user).view
+  const canViewDigitalLibrary = getDigitalLibraryPermissions(user).view
   const canViewGmail = isAdmin || isMod || Boolean(ar.gmail?.view || ar.gmail?.edit)
   const canViewLogs = isAdmin || Boolean(ar.logs?.view || ar.logs?.edit)
   const canViewDonations = isAdmin
@@ -861,7 +869,7 @@ export function DashboardContent() {
           </div>
           )}
 
-          {!canViewMembers && !canViewFinances && !canViewMeetings && !canViewLectures && !canViewResearch && !canViewProjects && !canViewLibrary && (
+          {!canViewMembers && !canViewFinances && !canViewMeetings && !canViewLectures && !canViewResearch && !canViewProjects && !canViewLibrary && !canViewDigitalLibrary && (
             <div className="rounded-3xl border border-[#CEA369]/50 bg-[#FBF9F6] p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h3 className="font-serif text-lg font-bold text-[#1B2B36]">Dobrodošli u sustav „Rodoslovac”</h3>
@@ -1909,9 +1917,9 @@ export function DashboardContent() {
               )}
 
               {/* Books & Videos */}
-              {canViewLibrary && (summaryData.newBooks > 0 || summaryData.updatedBooks > 0 || summaryData.newVideos > 0) && (
+              {(canViewLibrary || canViewDigitalLibrary) && (summaryData.newBooks > 0 || summaryData.updatedBooks > 0 || summaryData.newVideos > 0) && (
                 <Link
-                  href="/library"
+                  href={canViewLibrary ? "/library" : "/digital-library"}
                   onClick={handleAcknowledgeSummary}
                   className="p-3.5 rounded-2xl border border-slate-100 bg-slate-50/50 hover:bg-slate-100/70 transition-colors flex items-start justify-between gap-3"
                 >

@@ -2,14 +2,14 @@ import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
+import { DatabaseService } from '@/lib/database'
 import {
-  DatabaseService,
   DigitalBookPagesDB,
   type DigitalBookPageInput,
+  DigitalLibraryDB,
   DigitalLibraryTelemetryDB,
-  LibraryDB,
-  getAppDb,
-} from '@/lib/database'
+} from '@/lib/digital-library-db'
+import { linkDigitalBookToMatchingPhysicalBook } from '@/lib/library-migration'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -287,41 +287,16 @@ export async function POST(request: NextRequest) {
     ].filter((n): n is number => n !== null && n > 0)
     const pageCount = allPageCandidates.length > 0 ? Math.max(...allPageCandidates) : null
 
-    const db = getAppDb()
-
-    // 1. Idempotentno traženje postojećeg zapisa
-    let existingRow: any = null
-    let matchedBy: string | null = null
-
-    if (localBookId) {
-      existingRow = db
-        .prepare('SELECT * FROM library_books WHERE local_book_id = ? LIMIT 1')
-        .get(localBookId)
-      if (existingRow) matchedBy = 'local_book_id'
-    }
-
-    if (!existingRow && googleDocName) {
-      existingRow = db
-        .prepare('SELECT * FROM library_books WHERE google_file_search_doc_name = ? LIMIT 1')
-        .get(googleDocName)
-      if (existingRow) matchedBy = 'google_file_search_doc_name'
-    }
-
-    if (!existingRow && signature) {
-      existingRow = db
-        .prepare(
-          "SELECT * FROM library_books WHERE LOWER(TRIM(COALESCE(signatura, ''))) = LOWER(TRIM(?)) AND TRIM(COALESCE(signatura, '')) != '' LIMIT 1"
-        )
-        .get(signature)
-      if (existingRow) matchedBy = 'signature'
-    }
-
-    if (!existingRow && inventoryBroj !== null) {
-      existingRow = db
-        .prepare('SELECT * FROM library_books WHERE broj = ? LIMIT 1')
-        .get(inventoryBroj)
-      if (existingRow) matchedBy = 'inventory_number'
-    }
+    // 1. Idempotentno traženje postojećeg zapisa u digital_library.db
+    const matched = DigitalLibraryDB.findBookBySyncKeys({
+      localBookId,
+      googleDocName,
+      signature: signature || null,
+      inventoryBroj,
+      title: title || null,
+    })
+    const existingParsed = matched.book
+    const matchedBy = matched.matchedBy
 
     // 2. Spremanje naslovnice ako je poslana
     let savedCoverUrl: string | null = null
@@ -338,7 +313,6 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const existingParsed = existingRow ? LibraryDB.getBook(Number(existingRow.id)) : null
     const prevDigitalMeta =
       existingParsed?.digital_metadata && typeof existingParsed.digital_metadata === 'object'
         ? existingParsed.digital_metadata
@@ -366,11 +340,10 @@ export async function POST(request: NextRequest) {
     }
 
     if (existingParsed) {
-      const isDigitalOnlyRecord = Number(existingParsed.is_digital_only || 0) === 1
       const hasExistingCover = Boolean(normalizeText(existingParsed.cover_url))
 
       const updates: Record<string, any> = {
-        is_digital: 1,
+        is_scanned: 1,
         is_digitized: 1,
         in_ai_index: 1,
         digital_metadata: mergedDigitalMetadata,
@@ -380,12 +353,11 @@ export async function POST(request: NextRequest) {
       if (googleDocName) updates.google_file_search_doc_name = googleDocName
       if (pageCount !== null) updates.digital_page_count = pageCount
 
-      if (savedCoverUrl && (!hasExistingCover || isDigitalOnlyRecord)) {
+      if (savedCoverUrl && (!hasExistingCover || !existingParsed.physical_book_id)) {
         updates.cover_url = savedCoverUrl
       }
 
-      if (isDigitalOnlyRecord) {
-        // Digitalni zapis: ažuriraj poslana neprazna bibliografska polja
+      if (!existingParsed.physical_book_id) {
         if (title) updates.naslov = title
         if (authors) updates.autor = authors
         if (publishYear) updates.godina = publishYear
@@ -397,7 +369,6 @@ export async function POST(request: NextRequest) {
         if (pageCount !== null) updates.stranice = pageCount
         if (summary) updates.napomena = summary
       } else {
-        // Postojeća fizička knjiga: NIKADA ne briše niti gazi postojeće podatke — popunjava samo prazna polja
         if (authors && !normalizeText(existingParsed.autor)) updates.autor = authors
         if (publishYear && !normalizeText(existingParsed.godina)) updates.godina = publishYear
         if (publisher && !normalizeText(existingParsed.izdavac)) updates.izdavac = publisher
@@ -408,7 +379,7 @@ export async function POST(request: NextRequest) {
         if (summary && !normalizeText(existingParsed.napomena)) updates.napomena = summary
       }
 
-      LibraryDB.updateBook(Number(existingParsed.id), updates)
+      DigitalLibraryDB.updateBook(Number(existingParsed.id), updates)
 
       let pagesIndexed = 0
       if (incomingPages !== null && (incomingPages.length > 0 || body.clear_pages === true)) {
@@ -420,7 +391,7 @@ export async function POST(request: NextRequest) {
       }
       const totalIndexedPages = DigitalBookPagesDB.countPagesForBook(Number(existingParsed.id))
       if (pagesIndexed > 0 || (incomingPages !== null && body.clear_pages === true)) {
-        LibraryDB.updateBook(Number(existingParsed.id), {
+        DigitalLibraryDB.updateBook(Number(existingParsed.id), {
           digital_metadata: {
             ...mergedDigitalMetadata,
             indexed_pages_count: totalIndexedPages,
@@ -428,7 +399,11 @@ export async function POST(request: NextRequest) {
         })
       }
 
-      const updatedBook = LibraryDB.getBook(Number(existingParsed.id))
+      let updatedBook = DigitalLibraryDB.getBook(Number(existingParsed.id))
+      try {
+        linkDigitalBookToMatchingPhysicalBook(updatedBook)
+        updatedBook = DigitalLibraryDB.getBook(Number(existingParsed.id))
+      } catch {}
 
       try {
         DatabaseService.insertLog({
@@ -445,13 +420,15 @@ export async function POST(request: NextRequest) {
         action: 'updated',
         matched_by: matchedBy,
         library_book_id: updatedBook.id,
+        digital_book_id: updatedBook.id,
+        physical_book_id: updatedBook.physical_book_id || null,
         cover_url: updatedBook.cover_url || null,
         pages_indexed: pagesIndexed,
         total_indexed_pages: totalIndexedPages,
       })
     }
 
-    // 3. Kreiranje novog zapisa ako knjiga još ne postoji u bazi knjižnice
+    // 3. Kreiranje novog zapisa ako knjiga još ne postoji u bazi Digitalne knjižnice
     if (!title) {
       return NextResponse.json(
         { error: 'Polje "title" je obavezno za dodavanje nove knjige.' },
@@ -459,7 +436,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const newBookId = LibraryDB.insertBook({
+    const newBookId = DigitalLibraryDB.insertBook({
       broj: inventoryBroj,
       naslov: title,
       autor: authors || null,
@@ -472,9 +449,8 @@ export async function POST(request: NextRequest) {
       udk: udk || null,
       napomena: summary || null,
       cover_url: savedCoverUrl,
-      is_digital: 1,
+      is_scanned: 1,
       is_digitized: 1,
-      is_digital_only: 1,
       in_ai_index: 1,
       local_book_id: localBookId,
       google_file_search_doc_name: googleDocName,
@@ -489,7 +465,7 @@ export async function POST(request: NextRequest) {
     }
     const totalIndexedPages = DigitalBookPagesDB.countPagesForBook(newBookId)
     if (pagesIndexed > 0) {
-      LibraryDB.updateBook(newBookId, {
+      DigitalLibraryDB.updateBook(newBookId, {
         digital_metadata: {
           ...mergedDigitalMetadata,
           indexed_pages_count: totalIndexedPages,
@@ -497,7 +473,11 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    const createdBook = LibraryDB.getBook(newBookId)
+    let createdBook = DigitalLibraryDB.getBook(newBookId)
+    try {
+      linkDigitalBookToMatchingPhysicalBook(createdBook)
+      createdBook = DigitalLibraryDB.getBook(newBookId)
+    } catch {}
 
     try {
       DatabaseService.insertLog({
@@ -514,6 +494,8 @@ export async function POST(request: NextRequest) {
       action: 'created',
       matched_by: null,
       library_book_id: createdBook.id,
+      digital_book_id: createdBook.id,
+      physical_book_id: createdBook.physical_book_id || null,
       cover_url: createdBook.cover_url || null,
       pages_indexed: pagesIndexed,
       total_indexed_pages: totalIndexedPages,

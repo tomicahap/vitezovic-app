@@ -1,6 +1,6 @@
 import 'server-only'
 import * as XLSX from 'xlsx'
-import { DatabaseService, LibraryDB, getAppDb } from './database'
+import { DatabaseService, LibraryDB, DigitalLibraryDB, getAppDb } from './database'
 import { computeMemberStates } from './member-status'
 import { buildLibraryBooksExportRows } from './library-export'
 import { formatDateDMY, formatDateTimeDMY } from './utils'
@@ -290,9 +290,11 @@ export function generateLibraryBackupExcel(): {
   buffer: Buffer
   booksCount: number
   journalsCount: number
+  digitalBooksCount: number
 } {
   const books = LibraryDB.getAllBooks()
   const journals = LibraryDB.getAllJournals()
+  const digitalBooks = DigitalLibraryDB.getAllBooks()
 
   const baseBookRows = buildLibraryBooksExportRows(books)
   const bookByKey = new Map<string, any>()
@@ -345,6 +347,32 @@ export function generateLibraryBackupExcel(): {
       }
     })
 
+  const digitalRows = digitalBooks.map((dbk: any) => {
+    const atts = Array.isArray(dbk.attachments) ? dbk.attachments : []
+    return {
+      'ID': Number(dbk.id),
+      'ID fizičke knjige': dbk.physical_book_id ?? '',
+      'Br.': dbk.broj ?? '',
+      'Naslov': dbk.naslov || '',
+      'Podnaslov': dbk.podnaslov || '',
+      'Autor(i)': dbk.autor || '',
+      'Izdavač': dbk.izdavac || '',
+      'Mjesto': dbk.mjesto || '',
+      'Godina': dbk.godina || '',
+      'ISBN': dbk.isbn || '',
+      'UDK': dbk.udk || '',
+      'Jezik': dbk.jezik || '',
+      'Stranice': dbk.stranice ?? '',
+      'Indeksiranih stranica (OCR)': dbk.indexed_pages_count ?? dbk.digital_page_count ?? 0,
+      'Local Book ID': dbk.local_book_id || '',
+      'Google File Search Doc': dbk.google_file_search_doc_name || '',
+      'U AI indeksu': dbk.in_ai_index === 1 ? 'Da' : 'Ne',
+      'Web izvor (URL)': dbk.source_url || '',
+      'Prilozi (nazivi)': atts.map((a: any) => a?.name || a?.url || '').filter(Boolean).join('; '),
+      'Napomena': dbk.napomena || '',
+    }
+  })
+
   const workbook = XLSX.utils.book_new()
 
   const booksSheet =
@@ -359,11 +387,18 @@ export function generateLibraryBackupExcel(): {
       : XLSX.utils.aoa_to_sheet([['ID', 'Br.', 'Naslov', 'Svesci', 'Područje', 'Izdavač', 'ISSN']])
   XLSX.utils.book_append_sheet(workbook, journalsSheet, 'Časopisi')
 
+  const digitalSheet =
+    digitalRows.length > 0
+      ? XLSX.utils.json_to_sheet(digitalRows)
+      : XLSX.utils.aoa_to_sheet([['ID', 'ID fizičke knjige', 'Naslov', 'Autor(i)', 'Godina', 'Indeksiranih stranica (OCR)']])
+  XLSX.utils.book_append_sheet(workbook, digitalSheet, 'Digitalna knjižnica')
+
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
 
   return {
     buffer,
     booksCount: bookRows.length,
     journalsCount: journalRows.length,
+    digitalBooksCount: digitalRows.length,
   }
 }

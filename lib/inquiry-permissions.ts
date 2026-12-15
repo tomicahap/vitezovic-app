@@ -425,6 +425,7 @@ export type AppModulePermissionKey =
   | 'research_inquiries_zavrseno'
   | 'lectures'
   | 'library'
+  | 'digital_library'
   | 'ai_library'
   | 'gmail'
   | 'contacts'
@@ -522,8 +523,14 @@ export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
   },
   {
     key: 'library',
-    label: 'Knjižnica',
-    description: 'Katalog knjiga, Digitalna knjižnica (Google File Search), časopisi, status digitalizacije i autorska prava',
+    label: 'Fizička knjižnica',
+    description: 'Katalog fizičkih knjiga, posudbe, autorska prava, časopisi, ustanove i označavanje knjiga za Digitalnu knjižnicu',
+    group: 'strucni_rad',
+  },
+  {
+    key: 'digital_library',
+    label: 'Digitalna knjižnica',
+    description: 'Odvojena baza digitalnih knjiga: FTS5 pretraga sadržaja, uređivanje digitalnih knjiga, metapodataka i OCR stranica (neovisno o članstvu u tijelima društva)',
     group: 'strucni_rad',
   },
   {
@@ -638,12 +645,13 @@ export const ROLE_PERMISSION_PRESETS: RolePermissionPreset[] = [
   {
     id: 'istrazivac',
     label: 'Istraživač / Voditelj istraživanja',
-    description: 'Sve faze istraživanja (Zaprimljeno, U radu, Završeno), knjižnica, linkovi, arhiv i Drive (pregled)',
+    description: 'Sve faze istraživanja (Zaprimljeno, U radu, Završeno), fizička i digitalna knjižnica, linkovi, arhiv i Drive (pregled)',
     modules: {
       research_inquiries_zaprimljeno: { view: true, edit: true },
       research_inquiries_uradu: { view: true, edit: true },
       research_inquiries_zavrseno: { view: true, edit: true },
       library: { view: true, edit: false },
+      digital_library: { view: true, edit: false },
       links: { view: true, edit: true },
       archive: { view: true, edit: false },
       drive: { view: true, edit: false },
@@ -654,9 +662,10 @@ export const ROLE_PERMISSION_PRESETS: RolePermissionPreset[] = [
   {
     id: 'knjiznicar',
     label: 'Knjižničar / Arhivist',
-    description: 'Uređivanje knjižnice, arhiva građe i korisnih linkova te pregled adresara i Drivea',
+    description: 'Uređivanje fizičke i digitalne knjižnice, arhiva građe i korisnih linkova te pregled adresara i Drivea',
     modules: {
       library: { view: true, edit: true },
+      digital_library: { view: true, edit: true },
       archive: { view: true, edit: true },
       links: { view: true, edit: true },
       contacts: { view: true, edit: false },
@@ -666,9 +675,19 @@ export const ROLE_PERMISSION_PRESETS: RolePermissionPreset[] = [
     actions: [],
   },
   {
+    id: 'urednik_digitalne_knjiznice',
+    label: 'Urednik digitalne knjižnice',
+    description: 'Posebna ovlast za pregled i uređivanje isključivo Digitalne knjižnice (digitalne knjige, OCR stranice, metapodaci i pretraga), bez potrebe članstva u tijelima društva',
+    modules: {
+      digital_library: { view: true, edit: true },
+      functions: { view: true, edit: false },
+    },
+    actions: [],
+  },
+  {
     id: 'odbor',
     label: 'Član odbora (NO / UO)',
-    description: 'Široki uvid bez izmjena: članovi, financije, sjednice, projekti, izvješća i ljetopis (samo pogled)',
+    description: 'Široki uvid bez izmjena: članovi, financije, sjednice, projekti, knjižnice, izvješća i ljetopis (samo pogled)',
     modules: {
       members: { view: true, edit: false },
       functions: { view: true, edit: false },
@@ -677,6 +696,8 @@ export const ROLE_PERMISSION_PRESETS: RolePermissionPreset[] = [
       polls: { view: true, edit: false },
       lectures: { view: true, edit: false },
       projects: { view: true, edit: false },
+      library: { view: true, edit: false },
+      digital_library: { view: true, edit: false },
       reports: { view: true, edit: false },
       chronicle: { view: true, edit: false },
     },
@@ -737,11 +758,60 @@ export function getEffectiveModuleRight(
   return key === 'functions' ? { view: true, edit: false } : { view: false, edit: false };
 }
 
+export function getPhysicalLibraryPermissions(user?: any): { view: boolean; edit: boolean } {
+  if (!user) return { view: false, edit: false };
+  const roleLower = String(user.role || '').trim().toLowerCase();
+  if (roleLower === 'external') return { view: false, edit: false };
+  if (roleLower === 'admin' || roleLower === 'moderator') return { view: true, edit: true };
+
+  const ar = getUserAccessRights(user);
+  // Članovi kojima je izdan isključivo portalni pristup Digitalnoj knjižnici nemaju uvid u Fizičku knjižnicu
+  if (ar.library_only === true && ar.library?.edit !== true && !ar.digital_library) {
+    return { view: false, edit: false };
+  }
+  const lib = ar.library;
+  if (lib && typeof lib === 'object') {
+    const edit = lib.edit === true;
+    const view = lib.view === true || edit;
+    return { view, edit };
+  }
+  return { view: false, edit: false };
+}
+
+export function getDigitalLibraryPermissions(user?: any): { view: boolean; edit: boolean } {
+  if (!user) return { view: false, edit: false };
+  const roleLower = String(user.role || '').trim().toLowerCase();
+  if (roleLower === 'external') return { view: false, edit: false };
+  if (roleLower === 'admin' || roleLower === 'moderator') return { view: true, edit: true };
+
+  const ar = getUserAccessRights(user);
+  const dl = ar.digital_library;
+  if (dl && typeof dl === 'object') {
+    const edit = dl.edit === true;
+    const view = dl.view === true || edit;
+    return { view, edit };
+  }
+
+  // Fallback isključivo za starije zapise dok digital_library nije eksplicitno postavljen
+  const legacyEdit = ar.ai_library?.edit === true;
+  const legacyView = Boolean(
+    ar.library_only === true ||
+      user.libraryOnly === true ||
+      ar.ai_library?.view === true ||
+      ar.ai_library?.edit === true ||
+      ar.library?.view === true ||
+      ar.library?.edit === true
+  );
+  return { view: legacyView || legacyEdit, edit: legacyEdit };
+}
+
 export function isLibraryOnlyUser(user?: any): boolean {
   if (!user) return false;
   const roleLower = String(user.role || '').trim().toLowerCase();
   if (roleLower === 'admin' || roleLower === 'moderator' || roleLower === 'external') return false;
-  if (user.libraryOnly === true) return true;
   const ar = getUserAccessRights(user);
+  // Urednik Digitalne knjižnice ili korisnik s pravom uređivanja ne smije biti zatvoren na /knjiznica
+  if (ar.digital_library?.edit === true || ar.library?.edit === true) return false;
+  if (user.libraryOnly === true) return true;
   return ar.library_only === true;
 }

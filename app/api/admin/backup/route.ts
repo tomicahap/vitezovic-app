@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { DatabaseService } from '@/lib/database'
-import { getMailcrawlDbPath, getCompanyScraperDbPath } from '@/lib/db-path'
+import {
+  getMailcrawlDbPath,
+  getCompanyScraperDbPath,
+  getPhysicalLibraryDbPath,
+  getDigitalLibraryDbPath,
+} from '@/lib/db-path'
 import { CHANGELOG_DATA } from '@/lib/changelog-data'
 import { extractActor } from '@/lib/trash'
 import Database from 'better-sqlite3'
@@ -62,9 +67,44 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    let physicalLibraryData: any = {}
+    const physPath = getPhysicalLibraryDbPath()
+    if (fs.existsSync(physPath)) {
+      try {
+        const physDb = new Database(physPath, { readonly: true })
+        physicalLibraryData = {
+          physical_books: safeAll('physical_books', physDb),
+          physical_journals: safeAll('physical_journals', physDb),
+          external_libraries: safeAll('external_libraries', physDb),
+          library_contact_logs: safeAll('library_contact_logs', physDb),
+        }
+        physDb.close()
+      } catch (e) {
+        console.warn('Physical library export warning:', e)
+      }
+    }
+
+    let digitalLibraryData: any = {}
+    const digPath = getDigitalLibraryDbPath()
+    if (fs.existsSync(digPath)) {
+      try {
+        const digDb = new Database(digPath, { readonly: true })
+        digitalLibraryData = {
+          digital_books: safeAll('digital_books', digDb),
+          digital_book_pages: safeAll('digital_book_pages', digDb),
+          digital_library_search_history: safeAll('digital_library_search_history', digDb),
+          digital_library_presence: safeAll('digital_library_presence', digDb),
+          digital_library_settings: safeAll('digital_library_settings', digDb),
+        }
+        digDb.close()
+      } catch (e) {
+        console.warn('Digital library export warning:', e)
+      }
+    }
+
     const data = {
       exportedAt: new Date().toISOString(),
-      appVersion: CHANGELOG_DATA[0]?.version || "v20.11.2026",
+      appVersion: CHANGELOG_DATA[0]?.version || "v15.12.2026",
       appName: "Rodoslovac",
       members: safeAll('members'),
       payments: safeAll('payments'),
@@ -76,10 +116,6 @@ export async function GET(request: NextRequest) {
       vote_results: safeAll('vote_results'),
       polls: safeAll('polls'),
       poll_votes: safeAll('poll_votes'),
-      library_books: safeAll('library_books'),
-      library_journals: safeAll('library_journals'),
-      external_libraries: safeAll('external_libraries'),
-      library_contact_logs: safeAll('library_contact_logs'),
       projects: safeAll('projects'),
       research_inquiries: safeAll('research_inquiries'),
       inquiry_feedback: safeAll('inquiry_feedback'),
@@ -97,11 +133,10 @@ export async function GET(request: NextRequest) {
       ai_cache: safeAll('ai_cache'),
       book_index_settings: safeAll('book_index_settings'),
       book_index_search_usage: safeAll('book_index_search_usage'),
-      digital_library_search_history: safeAll('digital_library_search_history'),
-      digital_library_presence: safeAll('digital_library_presence'),
-      digital_book_pages: safeAll('digital_book_pages'),
       settings: DatabaseService.getSettings(),
       activity_logs: DatabaseService.getLogs(10000),
+      physicalLibrary: physicalLibraryData,
+      digitalLibrary: digitalLibraryData,
       donations: donationsData,
       companyScraper: scraperData,
     }

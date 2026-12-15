@@ -6,7 +6,14 @@ import { useAuth } from "@/contexts/auth-context"
 import { useSettings } from "@/contexts/settings-context"
 import { LoginForm } from "@/components/login-form"
 import { BootSplash } from "@/components/boot-splash"
-import { getInquiryPermissions, canAccessFinancesModule, getUserAccessRights, isLibraryOnlyUser } from "@/lib/inquiry-permissions"
+import {
+  getInquiryPermissions,
+  canAccessFinancesModule,
+  getUserAccessRights,
+  isLibraryOnlyUser,
+  getPhysicalLibraryPermissions,
+  getDigitalLibraryPermissions,
+} from "@/lib/inquiry-permissions"
 import type { AccessCategory } from "@/contexts/members-context"
 
 interface ProtectedRouteProps {
@@ -101,6 +108,10 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
       hasAccess = getInquiryPermissions(user).canViewAny
     } else if (permission === 'finances') {
       hasAccess = canAccessFinancesModule(user)
+    } else if (permission === 'library') {
+      hasAccess = getPhysicalLibraryPermissions(user).view
+    } else if (permission === 'digital_library') {
+      hasAccess = getDigitalLibraryPermissions(user).view
     } else if (permission === 'meetings') {
       hasAccess = Boolean(
         user?.role === 'moderator' ||
@@ -136,6 +147,10 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
         ? 'FINANCIJE I ČLANARINE'
         : permission === 'projects'
         ? 'PROJEKTI'
+        : permission === 'library'
+        ? 'FIZIČKA KNJIŽNICA'
+        : permission === 'digital_library'
+        ? 'DIGITALNA KNJIŽNICA'
         : permission === 'ai_library'
         ? 'AI KNJIŽNICA'
         : permission

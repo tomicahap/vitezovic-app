@@ -7,7 +7,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
-  const auth = requireModuleAccess(request, 'library', { requireEdit: true })
+  const auth = requireModuleAccess(request, 'digital_library', { requireEdit: true })
   if (!auth.ok) {
     return NextResponse.json(
       { error: auth.error || 'Nemate ovlast za sinkronizaciju Digitalne knjižnice.' },

@@ -6,7 +6,9 @@ import {
   getAppDbPath,
   getCompanyScraperDbPath,
   getDatabaseDir,
+  getDigitalLibraryDbPath,
   getMailcrawlDbPath,
+  getPhysicalLibraryDbPath,
 } from './db-path'
 
 const Database = (DatabaseConstructor as any).default || DatabaseConstructor
@@ -20,7 +22,7 @@ export interface TableStorageStat {
 }
 
 export interface DatabaseStorageInfo {
-  key: 'app' | 'mailcrawl' | 'company_scraper'
+  key: 'app' | 'physical_library' | 'digital_library' | 'mailcrawl' | 'company_scraper'
   label: string
   fileName: string
   path: string
@@ -142,8 +144,13 @@ const MODULE_SPECS: Record<string, ModuleSpec> = {
   },
   library: {
     key: 'library',
-    label: 'Knjižnica i izvori',
-    description: 'Knjige, časopisi, vanjske knjižnice, kontakti, korisni linkovi i skenovi',
+    label: 'Fizička knjižnica i izvori',
+    description: 'Fizičke knjige, časopisi, vanjske knjižnice, kontakti, korisni linkovi i skenovi',
+  },
+  digital_library: {
+    key: 'digital_library',
+    label: 'Digitalna knjižnica (pretraga)',
+    description: 'Odvojena baza digital_library.db (digitalne knjige, OCR stranice, FTS5 indeks, povijest pretraga)',
   },
   archive_contacts: {
     key: 'archive_contacts',
@@ -205,10 +212,6 @@ const APP_TABLE_TO_MODULE: Record<string, string> = {
   lectures: 'lectures',
   projects: 'projects',
   research_inquiries: 'research',
-  library_books: 'library',
-  library_journals: 'library',
-  external_libraries: 'library',
-  library_contact_logs: 'library',
   useful_links: 'library',
   contacts: 'archive_contacts',
   archive_member_contacts: 'archive_contacts',
@@ -276,7 +279,7 @@ function quoteIdent(ident: string): string {
 }
 
 function inspectSqliteDatabase(
-  key: 'app' | 'mailcrawl' | 'company_scraper',
+  key: DatabaseStorageInfo['key'],
   label: string,
   dbPath: string
 ): DatabaseStorageInfo {
@@ -533,12 +536,54 @@ function collectEmbeddedImages(appDbPath: string): {
   return { totalBytes, totalCount, breakdown }
 }
 
-function collectUploadModuleRefs(appDbPath: string): {
+function collectUploadModuleRefs(
+  appDbPath: string,
+  physDbPath: string,
+  digDbPath: string
+): {
   activeRefs: Map<string, string>
   trashRefs: Set<string>
 } {
   const activeRefs = new Map<string, string>()
   const trashRefs = new Set<string>()
+
+  const scanDbRefs = (dbPath: string, refQueries: Array<{ sql: string; moduleKey: string }>) => {
+    if (!fs.existsSync(dbPath)) return
+    let dbConn: any = null
+    try {
+      dbConn = new Database(dbPath, { readonly: true })
+      for (const q of refQueries) {
+        try {
+          const rows = dbConn.prepare(q.sql).all() as Array<{ raw: string }>
+          for (const r of rows) {
+            for (const fname of extractUploadNamesFromText(r.raw)) {
+              if (!activeRefs.has(fname)) {
+                activeRefs.set(fname, q.moduleKey)
+              }
+            }
+          }
+        } catch {}
+      }
+    } catch {} finally {
+      if (dbConn) {
+        try { dbConn.close() } catch {}
+      }
+    }
+  }
+
+  scanDbRefs(physDbPath, [
+    { sql: 'SELECT attachments AS raw FROM physical_books WHERE attachments IS NOT NULL', moduleKey: 'library' },
+    { sql: 'SELECT rights_attachment AS raw FROM physical_books WHERE rights_attachment IS NOT NULL', moduleKey: 'library' },
+    { sql: 'SELECT cover_url AS raw FROM physical_books WHERE cover_url IS NOT NULL', moduleKey: 'library' },
+    { sql: 'SELECT attachments AS raw FROM physical_journals WHERE attachments IS NOT NULL', moduleKey: 'library' },
+    { sql: 'SELECT cover_url AS raw FROM physical_journals WHERE cover_url IS NOT NULL', moduleKey: 'library' },
+  ])
+
+  scanDbRefs(digDbPath, [
+    { sql: 'SELECT attachments AS raw FROM digital_books WHERE attachments IS NOT NULL', moduleKey: 'digital_library' },
+    { sql: 'SELECT cover_url AS raw FROM digital_books WHERE cover_url IS NOT NULL', moduleKey: 'digital_library' },
+  ])
+
   if (!fs.existsSync(appDbPath)) return { activeRefs, trashRefs }
 
   let conn: any = null
@@ -551,9 +596,6 @@ function collectUploadModuleRefs(appDbPath: string): {
       { sql: 'SELECT attachments AS raw FROM projects WHERE attachments IS NOT NULL', moduleKey: 'projects' },
       { sql: 'SELECT records AS raw FROM projects WHERE records IS NOT NULL', moduleKey: 'projects' },
       { sql: 'SELECT attachments AS raw FROM research_inquiries WHERE attachments IS NOT NULL', moduleKey: 'research' },
-      { sql: 'SELECT attachments AS raw FROM library_books WHERE attachments IS NOT NULL', moduleKey: 'library' },
-      { sql: 'SELECT rights_attachment AS raw FROM library_books WHERE rights_attachment IS NOT NULL', moduleKey: 'library' },
-      { sql: 'SELECT attachments AS raw FROM library_journals WHERE attachments IS NOT NULL', moduleKey: 'library' },
       { sql: 'SELECT attachments AS raw FROM board_announcements WHERE attachments IS NOT NULL', moduleKey: 'communications' },
     ]
 
@@ -639,11 +681,15 @@ export function collectStorageStats(): StorageStatsReport {
   const uploadDir = process.env.UPLOAD_FOLDER || path.join(process.cwd(), 'data', 'uploads')
 
   const appDbPath = getAppDbPath()
+  const physDbPath = getPhysicalLibraryDbPath()
+  const digDbPath = getDigitalLibraryDbPath()
   const mailcrawlDbPath = process.env.MAILCRAWL_DATABASE_PATH || getMailcrawlDbPath()
   const scraperDbPath = getCompanyScraperDbPath()
 
   const databases: DatabaseStorageInfo[] = [
     inspectSqliteDatabase('app', 'Glavna CMS baza (app.db)', appDbPath),
+    inspectSqliteDatabase('physical_library', 'Fizička knjižnica (physical_library.db)', physDbPath),
+    inspectSqliteDatabase('digital_library', 'Digitalna knjižnica (digital_library.db)', digDbPath),
     inspectSqliteDatabase('mailcrawl', 'Donacije i kampanje (mailcrawl.db)', mailcrawlDbPath),
     inspectSqliteDatabase('company_scraper', 'Scraper registra tvrtki (company_scraper.db)', scraperDbPath),
   ]
@@ -655,7 +701,7 @@ export function collectStorageStats(): StorageStatsReport {
   )
 
   const embedded = collectEmbeddedImages(appDbPath)
-  const { activeRefs, trashRefs } = collectUploadModuleRefs(appDbPath)
+  const { activeRefs, trashRefs } = collectUploadModuleRefs(appDbPath, physDbPath, digDbPath)
   const uploadFiles = scanUploadDirectory(uploadDir)
 
   // Inicijaliziraj module
@@ -705,6 +751,10 @@ export function collectStorageStats(): StorageStatsReport {
         modKey = 'sqlite_other'
       } else if (dbInfo.key === 'app') {
         modKey = APP_TABLE_TO_MODULE[tbl.name] || 'sqlite_other'
+      } else if (dbInfo.key === 'physical_library') {
+        modKey = 'library'
+      } else if (dbInfo.key === 'digital_library') {
+        modKey = 'digital_library'
       } else if (dbInfo.key === 'mailcrawl') {
         modKey = 'donations'
       } else if (dbInfo.key === 'company_scraper') {

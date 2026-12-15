@@ -1,6 +1,12 @@
 import 'server-only'
 import { GoogleGenAI, ThinkingLevel, type GroundingChunk } from '@google/genai'
-import { DigitalLibraryTelemetryDB, getAppDb, LibraryDB } from './database'
+import { DatabaseService } from './database'
+import {
+  DigitalLibraryDB,
+  DigitalLibraryTelemetryDB,
+  getDigitalLibraryDb,
+} from './digital-library-db'
+import { linkDigitalBookToMatchingPhysicalBook } from './library-migration'
 import { getCampaignSettings } from './mailcrawl/db'
 import {
   classifyGeminiThrownError,
@@ -163,13 +169,13 @@ export function getDigitalLibraryStatusSummary() {
   let syncedWithGoogleDocCount = 0
 
   try {
-    const db = getAppDb()
+    const db = getDigitalLibraryDb()
     const counts = db
       .prepare(
         `SELECT
-           SUM(CASE WHEN COALESCE(is_digital, 0) = 1 THEN 1 ELSE 0 END) AS digital_count,
+           COUNT(*) AS digital_count,
            SUM(CASE WHEN TRIM(COALESCE(google_file_search_doc_name, '')) != '' THEN 1 ELSE 0 END) AS gfs_count
-         FROM library_books`
+         FROM digital_books`
       )
       .get() as { digital_count?: number; gfs_count?: number } | undefined
     digitalBooksCount = Number(counts?.digital_count || 0)
@@ -218,8 +224,8 @@ function toBookSummary(book: any): DigitalLibraryBookSummary {
       ? String(book.google_file_search_doc_name)
       : null,
     local_book_id: book.local_book_id ? String(book.local_book_id) : null,
-    is_digital: Number(book.is_digital || 0),
-    catalogUrl: `/library?bookId=${Number(book.id)}`,
+    is_digital: 1,
+    catalogUrl: `/digital-library?bookId=${Number(book.id)}`,
   }
 }
 
@@ -485,7 +491,7 @@ export async function searchDigitalLibraryWithGemini(params: {
     throw err
   }
 
-  const allBooks = LibraryDB.getAllBooks()
+  const allBooks = DigitalLibraryDB.getAllBooks()
   const ai = new GoogleGenAI({ apiKey: cfg.apiKey })
   const startedAt = Date.now()
   const systemInstruction = buildDigitalLibrarySystemInstruction(canSeePdfPages)
@@ -706,8 +712,8 @@ export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncRe
     config: { pageSize: 20 },
   })
 
-  const db = getAppDb()
-  let allBooks = LibraryDB.getAllBooks()
+  const db = getDigitalLibraryDb()
+  let allBooks = DigitalLibraryDB.getAllBooks()
 
   let totalInGoogleStore = 0
   let createdCount = 0
@@ -845,8 +851,8 @@ export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncRe
           ? existingBook.digital_metadata
           : {}
       const updates: Record<string, any> = {
-        is_digital: 1,
         is_digitized: 1,
+        in_ai_index: 1,
         google_file_search_doc_name: docName,
         digital_metadata: {
           ...prevMeta,
@@ -860,7 +866,6 @@ export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncRe
       if (pageCount !== null && pageCount > 0 && pageCount !== Number(existingBook.digital_page_count || 0)) {
         updates.digital_page_count = pageCount
       }
-      // Nikada ne briše niti gazi postojeće fizičke podatke — popunjava samo prazna polja
       if (authors && !String(existingBook.autor || '').trim()) updates.autor = authors
       if (publishYear && !String(existingBook.godina || '').trim()) updates.godina = publishYear
       if (publisher && !String(existingBook.izdavac || '').trim()) updates.izdavac = publisher
@@ -869,17 +874,18 @@ export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncRe
       if (udk && !String(existingBook.udk || '').trim()) updates.udk = udk
       if (pageCount !== null && !existingBook.stranice) updates.stranice = pageCount
 
-      LibraryDB.updateBook(Number(existingBook.id), updates)
+      DigitalLibraryDB.updateBook(Number(existingBook.id), updates)
 
       if (hadSameGoogleDoc) {
         alreadySyncedCount += 1
       } else {
         linkedExistingCount += 1
       }
-      const updated = LibraryDB.getBook(Number(existingBook.id))
+      const updated = DigitalLibraryDB.getBook(Number(existingBook.id))
+      try { linkDigitalBookToMatchingPhysicalBook(updated) } catch {}
       allBooks = allBooks.map((b) => (b.id === updated.id ? updated : b))
     } else {
-      const newId = LibraryDB.insertBook({
+      const newId = DigitalLibraryDB.insertBook({
         broj: inventoryBroj && inventoryBroj > 0 ? inventoryBroj : null,
         naslov: resolvedTitle,
         autor: authors || null,
@@ -890,18 +896,19 @@ export async function syncBooksFromGoogleFileSearch(): Promise<GoogleStoreSyncRe
         jezik: 'Hrvatski',
         signatura: signature || null,
         udk: udk || null,
-        is_digital: 1,
+        is_scanned: 1,
         is_digitized: 1,
-        is_digital_only: 1,
+        in_ai_index: 1,
         local_book_id: localBookId,
         google_file_search_doc_name: docName,
         digital_page_count: pageCount,
         digital_metadata: googleMetaPatch,
       })
       createdCount += 1
-      const inserted = db.prepare('SELECT * FROM library_books WHERE id = ?').get(newId)
+      const inserted = DigitalLibraryDB.getBook(newId)
       if (inserted) {
-        allBooks.push(LibraryDB.getBook(newId))
+        try { linkDigitalBookToMatchingPhysicalBook(inserted) } catch {}
+        allBooks.push(DigitalLibraryDB.getBook(newId))
       }
     }
   }

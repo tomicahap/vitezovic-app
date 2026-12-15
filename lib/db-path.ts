@@ -74,7 +74,7 @@ function ensureDirExists(dirPath: string) {
 function migrateExistingDatabasesIfNeeded(sourceDir: string, targetDir: string) {
   if (!fs.existsSync(sourceDir) || sourceDir === targetDir) return
 
-  const dbFiles = ['app.db', 'mailcrawl.db', 'company_scraper.db']
+  const dbFiles = ['app.db', 'mailcrawl.db', 'company_scraper.db', 'physical_library.db', 'digital_library.db']
   for (const file of dbFiles) {
     const srcFile = path.join(sourceDir, file)
     const destFile = path.join(targetDir, file)
@@ -109,4 +109,20 @@ export function getMailcrawlDbPath(): string {
 
 export function getCompanyScraperDbPath(): string {
   return path.join(getDatabaseDir(), 'company_scraper.db')
+}
+
+export function getPhysicalLibraryDbPath(): string {
+  if (process.env.PHYSICAL_LIBRARY_DATABASE_PATH) {
+    ensureDirExists(path.dirname(process.env.PHYSICAL_LIBRARY_DATABASE_PATH))
+    return process.env.PHYSICAL_LIBRARY_DATABASE_PATH
+  }
+  return path.join(getDatabaseDir(), 'physical_library.db')
+}
+
+export function getDigitalLibraryDbPath(): string {
+  if (process.env.DIGITAL_LIBRARY_DATABASE_PATH) {
+    ensureDirExists(path.dirname(process.env.DIGITAL_LIBRARY_DATABASE_PATH))
+    return process.env.DIGITAL_LIBRARY_DATABASE_PATH
+  }
+  return path.join(getDatabaseDir(), 'digital_library.db')
 }

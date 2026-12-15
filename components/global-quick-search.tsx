@@ -41,7 +41,14 @@ import { useMeetings } from "@/contexts/meetings-context"
 import { useLectures } from "@/contexts/lectures-context"
 import { useLibrary } from "@/contexts/library-context"
 import { useProjects } from "@/contexts/projects-context"
-import { getInquiryPermissions, getFunctionsPermissions, canAccessFinancesModule, getUserAccessRights } from "@/lib/inquiry-permissions"
+import {
+  getInquiryPermissions,
+  getFunctionsPermissions,
+  canAccessFinancesModule,
+  getUserAccessRights,
+  getPhysicalLibraryPermissions,
+  getDigitalLibraryPermissions,
+} from "@/lib/inquiry-permissions"
 import { formatDateDMY, cn } from "@/lib/utils"
 import { formatLectureDateDisplay, formatLectureDateShort, isLectureAnnouncement } from "@/lib/lecture-schedule"
 
@@ -71,7 +78,8 @@ const MODULE_ITEMS: Array<{
   { id: "contacts", label: "Adresar", href: "/contacts", keywords: "kontakti ustanove partneri telefoni", icon: Contact },
   { id: "meetings", label: "Sjednice i glasovanje", href: "/meetings", keywords: "zapisnici dnevni red ankete", icon: Calendar },
   { id: "lectures", label: "Predavanja i druženja", href: "/lectures", keywords: "događaji gosti radionice", icon: Mic },
-  { id: "library", label: "Knjižnica", href: "/library", keywords: "knjige časopisi posudba katalog digitalna knjižnica ai pretraga google file search", icon: Library },
+  { id: "library", label: "Fizička knjižnica", href: "/library", keywords: "knjige časopisi posudba katalog fizička knjižnica", icon: Library },
+  { id: "digital_library", label: "Digitalna knjižnica", href: "/digital-library", keywords: "digitalna knjižnica pretraga ocr stranice google file search", icon: Sparkles },
   { id: "projects", label: "Projekti", href: "/projects", keywords: "projekti ciljevi tim doprinositelji", icon: FolderKanban },
   { id: "research", label: "Istraživanja", href: "/research", keywords: "upiti istraživanja rodoslovni građani", icon: FileSearch },
   { id: "archive", label: "Arhiv građe", href: "/archive", keywords: "dokumenti arhiva građa kontakti članovi preuzimanje", icon: Archive },
@@ -203,7 +211,8 @@ function GlobalQuickSearchDialog({
     const canViewFunctionsExplicit = Boolean(ar.functions?.view === true || ar.functions?.edit === true)
     const canViewFinances = canAccessFinancesModule(user)
     const canViewMeetings = isAdmin || isMod || ar.meetings?.view === true || ar.meetings?.edit === true || ar.polls?.view === true || ar.polls?.edit === true
-    const canViewLibrary = isAdmin || isMod || ar.library?.view === true || ar.library?.edit === true
+    const canViewLibrary = getPhysicalLibraryPermissions(user).view
+    const canViewDigitalLibrary = getDigitalLibraryPermissions(user).view
     const canViewLectures = isAdmin || isMod || ar.lectures?.view === true || ar.lectures?.edit === true
     const canViewProjects = isAdmin || isMod || ar.projects?.view === true || ar.projects?.edit === true
     const canViewResearch = isAdmin || inq.canViewAny
@@ -218,6 +227,8 @@ function GlobalQuickSearchDialog({
       if (item.id === "members") return Boolean(canViewMembers || canViewFunctionsExplicit)
       if (item.id === "projects") return canViewProjects
       if (item.id === "research") return canViewResearch
+      if (item.id === "library") return canViewLibrary
+      if (item.id === "digital_library") return canViewDigitalLibrary
       if (item.id === "reports" || item.id === "logs" || item.id === "chronicle") {
         const right = ar[item.id]
         return right?.view === true || right?.edit === true

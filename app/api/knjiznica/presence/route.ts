@@ -1,21 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { DigitalLibraryTelemetryDB } from '@/lib/database'
+import { DigitalLibraryTelemetryDB } from '@/lib/digital-library-db'
 import { requireModuleAccess } from '@/lib/module-auth-server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-function authorizeLibraryOrAiLibrary(request: NextRequest) {
-  const libAuth = requireModuleAccess(request, 'library')
-  if (libAuth.ok) return libAuth
-  if (libAuth.status === 401) return libAuth
+function authorizeDigitalLibrary(request: NextRequest) {
+  const dlAuth = requireModuleAccess(request, 'digital_library')
+  if (dlAuth.ok) return dlAuth
+  if (dlAuth.status === 401) return dlAuth
   const aiAuth = requireModuleAccess(request, 'ai_library')
   if (aiAuth.ok) return aiAuth
-  return libAuth
+  return dlAuth
 }
 
 export async function POST(request: NextRequest) {
-  const auth = authorizeLibraryOrAiLibrary(request)
+  const auth = authorizeDigitalLibrary(request)
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }
@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const auth = authorizeLibraryOrAiLibrary(request)
+  const auth = authorizeDigitalLibrary(request)
   if (!auth.ok) {
     return NextResponse.json({ error: auth.error }, { status: auth.status })
   }

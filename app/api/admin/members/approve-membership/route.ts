@@ -20,6 +20,7 @@ const CMS_OTHER_MODULE_KEYS = [
   'meetings',
   'projects',
   'finances',
+  'library',
   'archive',
   'drive',
   'logs',
@@ -172,12 +173,17 @@ export async function POST(request: NextRequest) {
       )
       const nextRights: Record<string, any> = {
         ...existingRights,
-        library: {
+        digital_library: {
           view: true,
-          edit: Boolean(existingRights.library?.edit),
+          edit: Boolean(existingRights.digital_library?.edit),
         },
       }
-      if (!hasOtherCmsRights && member.role !== 'admin' && member.role !== 'moderator') {
+      if (
+        !hasOtherCmsRights &&
+        existingRights.digital_library?.edit !== true &&
+        member.role !== 'admin' &&
+        member.role !== 'moderator'
+      ) {
         nextRights.library_only = true
       } else {
         delete nextRights.library_only

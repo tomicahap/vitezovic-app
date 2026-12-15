@@ -39,6 +39,9 @@ export interface Book {
   rights_attachment?: string
   is_scanned?: number
   is_digitized?: number
+  in_digital_library?: number
+  digital_book_id?: number | null
+  digital_synced_at?: string | null
   is_digital?: number
   is_digital_only?: number
   in_ai_index?: number
@@ -79,7 +82,7 @@ interface LibraryContextType {
   isLoadingBooks: boolean
   isLoadingJournals: boolean
   addBook: (data: Omit<Book, 'id'>) => Promise<Book | null>
-  updateBook: (id: number, data: Partial<Book>) => Promise<boolean>
+  updateBook: (id: number, data: Partial<Book>) => Promise<{ ok: boolean; book?: Book; digitalSync?: any }>
   deleteBook: (id: number) => Promise<void>
   addJournal: (data: Omit<Journal, 'id'>) => Promise<Journal | null>
   updateJournal: (id: number, data: Partial<Journal>) => Promise<void>
@@ -169,7 +172,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     return null
   }
 
-  const updateBook = async (id: number, data: Partial<Book>): Promise<boolean> => {
+  const updateBook = async (
+    id: number,
+    data: Partial<Book>
+  ): Promise<{ ok: boolean; book?: Book; digitalSync?: any }> => {
     setBooks(prev => prev.map(b => b.id === id ? { ...b, ...data } : b))
     try {
       const res = await fetch('/api/library', {
@@ -179,7 +185,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       })
       if (!res.ok) {
         await fetchBooks()
-        return false
+        return { ok: false }
+      }
+      const resJson = await res.json().catch(() => ({}))
+      const serverBook: Book | undefined = resJson?.book
+      if (serverBook && serverBook.id) {
+        setBooks(prev => prev.map(b => b.id === id ? serverBook : b))
       }
       if (user) {
         const book = books.find(b => b.id === id)
@@ -191,11 +202,11 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
           details: `Ažurirana knjiga: ${data.naslov || book?.naslov || id}`,
         })
       }
-      return true
+      return { ok: true, book: serverBook, digitalSync: resJson?.digitalSync }
     } catch (e) {
       console.error(e)
       await fetchBooks()
-      return false
+      return { ok: false }
     }
   }
 

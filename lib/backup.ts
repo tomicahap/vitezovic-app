@@ -6,7 +6,14 @@ import os from 'os';
 // @ts-ignore
 import AdmZip from 'adm-zip';
 import { DatabaseService } from './database';
-import { getMailcrawlDbPath, getCompanyScraperDbPath } from './db-path';
+import {
+  getMailcrawlDbPath,
+  getCompanyScraperDbPath,
+  getPhysicalLibraryDbPath,
+  getDigitalLibraryDbPath,
+} from './db-path';
+import { getPhysicalLibraryDb } from './physical-library-db';
+import { getDigitalLibraryDb } from './digital-library-db';
 import { CHANGELOG_DATA } from './changelog-data';
 import { generateLibraryBackupExcel, generateMembersBackupExcel } from './backup-exports';
 
@@ -56,9 +63,37 @@ export async function createBackupZip(): Promise<string> {
     }
   }
 
+  // Ensure separated library DBs are initialized & migrated, then run WAL checkpoint
+  try { getPhysicalLibraryDb(); } catch {}
+  try { getDigitalLibraryDb(); } catch {}
+
+  const physicalLibraryDbPath = getPhysicalLibraryDbPath();
+  if (fs.existsSync(physicalLibraryDbPath)) {
+    try {
+      const plSqlite = new Database(physicalLibraryDbPath);
+      plSqlite.pragma('wal_checkpoint(TRUNCATE)');
+      plSqlite.close();
+      console.log('[Backup] Physical Library WAL checkpoint completed successfully.');
+    } catch (e) {
+      console.error('[Backup] Error running WAL checkpoint on physical_library.db:', e);
+    }
+  }
+
+  const digitalLibraryDbPath = getDigitalLibraryDbPath();
+  if (fs.existsSync(digitalLibraryDbPath)) {
+    try {
+      const dlSqlite = new Database(digitalLibraryDbPath);
+      dlSqlite.pragma('wal_checkpoint(TRUNCATE)');
+      dlSqlite.close();
+      console.log('[Backup] Digital Library WAL checkpoint completed successfully.');
+    } catch (e) {
+      console.error('[Backup] Error running WAL checkpoint on digital_library.db:', e);
+    }
+  }
+
   // 3. Generate full Members & Library Excel exports for embedding inside ZIP
   let membersExport: { buffer: Buffer; memberCount: number; paymentsCount: number; functionsCount: number } | null = null;
-  let libraryExport: { buffer: Buffer; booksCount: number; journalsCount: number } | null = null;
+  let libraryExport: { buffer: Buffer; booksCount: number; journalsCount: number; digitalBooksCount?: number } | null = null;
   try {
     membersExport = generateMembersBackupExcel();
     libraryExport = generateLibraryBackupExcel();
@@ -67,17 +102,23 @@ export async function createBackupZip(): Promise<string> {
   }
 
   // 4. Create manifest.json
+  const hasPhysicalLibrary = fs.existsSync(physicalLibraryDbPath);
+  const hasDigitalLibrary = fs.existsSync(digitalLibraryDbPath);
   const hasMailcrawl = fs.existsSync(mailcrawlDbPath);
   const hasCompanyScraper = fs.existsSync(companyScraperDbPath);
   const manifest = {
-    version: "1.4",
-    appVersion: CHANGELOG_DATA[0]?.version || "v01.12.2026",
+    version: "1.5",
+    appVersion: CHANGELOG_DATA[0]?.version || "v15.12.2026",
     timestamp: new Date().toISOString(),
     database: "database/app.db",
+    physicalLibraryDatabase: hasPhysicalLibrary ? "database/physical_library.db" : undefined,
+    digitalLibraryDatabase: hasDigitalLibrary ? "database/digital_library.db" : undefined,
     mailcrawlDatabase: hasMailcrawl ? "database/mailcrawl.db" : undefined,
     companyScraperDatabase: hasCompanyScraper ? "database/company_scraper.db" : undefined,
     separatedDatabases: {
       app: "database/app.db",
+      physicalLibrary: hasPhysicalLibrary ? "database/physical_library.db" : null,
+      digitalLibrary: hasDigitalLibrary ? "database/digital_library.db" : null,
       mailcrawl: hasMailcrawl ? "database/mailcrawl.db" : null,
       companyScraper: hasCompanyScraper ? "database/company_scraper.db" : null,
     },
@@ -88,6 +129,7 @@ export async function createBackupZip(): Promise<string> {
       membersCount: membersExport?.memberCount ?? 0,
       booksCount: libraryExport?.booksCount ?? 0,
       journalsCount: libraryExport?.journalsCount ?? 0,
+      digitalBooksCount: libraryExport?.digitalBooksCount ?? 0,
     }
   };
   zip.addFile("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf8"));
@@ -105,6 +147,14 @@ export async function createBackupZip(): Promise<string> {
     zip.addFile("database/app.db", dbContent);
   } else {
     throw new Error('Database file does not exist at ' + dbPath);
+  }
+
+  // 4a-phys & 4a-dig. Add separated physical & digital library database files if present
+  if (fs.existsSync(physicalLibraryDbPath)) {
+    zip.addFile("database/physical_library.db", fs.readFileSync(physicalLibraryDbPath));
+  }
+  if (fs.existsSync(digitalLibraryDbPath)) {
+    zip.addFile("database/digital_library.db", fs.readFileSync(digitalLibraryDbPath));
   }
 
   // 4b. Add mailcrawl database file if present
@@ -386,6 +436,8 @@ export interface BackupSimulationReport {
   missingColumns?: string[]
   databases?: {
     app: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
+    physicalLibrary: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
+    digitalLibrary: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
     mailcrawl: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
     companyScraper: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
   }
@@ -498,8 +550,6 @@ export async function simulateBackupRestore(
       { name: "vote_results", label: "Evidencija glasačkih listića" },
       { name: "polls", label: "Ankete članstva" },
       { name: "poll_votes", label: "Odgovori na ankete" },
-      { name: "library_books", label: "Knjižnica (Knjige)" },
-      { name: "library_journals", label: "Knjižnica (Časopisi)" },
       { name: "projects", label: "Projekti društva" },
       { name: "research_inquiries", label: "Upiti i istraživanja" },
       { name: "inquiry_feedback", label: "Ocjene zadovoljstva istraživanja" },
@@ -509,8 +559,6 @@ export async function simulateBackupRestore(
       { name: "attendance", label: "Prisutnost na sjednicama" },
       { name: "vault", label: "Trezor (Sigurni zapisi)" },
       { name: "google_drive_assets", label: "Google Drive datoteke" },
-      { name: "external_libraries", label: "Vanjske knjižnice" },
-      { name: "library_contact_logs", label: "Dnevnik kontakata knjižnice" },
       { name: "mail_senders", label: "Evidencija pošiljatelja e-mailova" },
       { name: "mail_reads", label: "Evidencija pročitanih mailova (bez odgovora)" },
       { name: "user_login_tracking", label: "Evidencija prijava i potvrda novosti" },
@@ -521,10 +569,6 @@ export async function simulateBackupRestore(
       { name: "ai_cache", label: "AI predmemorija (trijaža i sažeci)" },
       { name: "book_index_settings", label: "Postavke AI Knjižnice (Book Index)" },
       { name: "book_index_search_usage", label: "Evidencija pretraga i tokena AI Knjižnice" },
-      { name: "digital_library_search_history", label: "Povijest pretraga Digitalne knjižnice" },
-      { name: "digital_library_presence", label: "Aktivne sesije Digitalne knjižnice" },
-      { name: "digital_book_pages", label: "Indeksirane stranice digitalnih knjiga (OCR)" },
-      { name: "digital_book_pages_fts", label: "FTS5 indeks punog teksta digitalnih knjiga" },
       { name: "settings", label: "Postavke sustava (uklj. Ime Administratora)" }
     ]
 
@@ -586,6 +630,18 @@ export async function simulateBackupRestore(
 
     // 4a-bis. Provjera odvojenosti glavne baze (app.db) i kritičnih stupaca sheme
     const forbiddenInApp = [
+      "library_books",
+      "library_journals",
+      "physical_books",
+      "physical_journals",
+      "external_libraries",
+      "library_contact_logs",
+      "digital_books",
+      "digital_book_pages",
+      "digital_book_pages_fts",
+      "digital_library_search_history",
+      "digital_library_presence",
+      "digital_library_settings",
       "leads",
       "sent_registry",
       "search_query_history",
@@ -663,24 +719,6 @@ export async function simulateBackupRestore(
       projects: ["contributors", "contributor_template_id"],
       meetings: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url"],
       lectures: ["attendee_ids", "external_attendees", "drive_folder_id", "drive_folder_url", "date_tbd", "planned_month"],
-      library_books: [
-        "cover_url",
-        "ai_enriched_fields",
-        "ai_enriched_at",
-        "ai_enriched_source",
-        "missing_from_collection",
-        "missing_location_note",
-        "source_url",
-        "is_digital",
-        "is_digital_only",
-        "in_ai_index",
-        "ai_book_code",
-        "local_book_id",
-        "google_file_search_doc_name",
-        "digital_page_count",
-        "udk",
-        "digital_metadata",
-      ],
       book_index_settings: [
         "enabled",
         "api_url",
@@ -689,7 +727,6 @@ export async function simulateBackupRestore(
         "daily_user_query_limit",
         "daily_token_warning_threshold",
       ],
-      digital_book_pages: ["book_id", "pdf_page", "printed_page_label", "content"],
     }
     const missingColumns: string[] = []
     for (const [tbl, cols] of Object.entries(criticalColumnsSpec)) {
@@ -946,8 +983,8 @@ export async function simulateBackupRestore(
       }
     }
 
-    // Check attachments in all modules (meetings, lectures, projects, library_books, library_journals, research_inquiries, board_announcements)
-    const tablesWithAttachments = ['meetings', 'lectures', 'projects', 'library_books', 'library_journals', 'research_inquiries', 'board_announcements']
+    // Check attachments in all modules on app.db (meetings, lectures, projects, research_inquiries, board_announcements)
+    const tablesWithAttachments = ['meetings', 'lectures', 'projects', 'research_inquiries', 'board_announcements']
     for (const tbl of tablesWithAttachments) {
       if (!tablesFound.includes(tbl)) continue
       try {
@@ -960,19 +997,213 @@ export async function simulateBackupRestore(
       } catch (e) {}
     }
 
-    if (tablesFound.includes('library_books')) {
+    testDb.close()
+
+    // 4d. Audit Physical Library database (physical_library.db)
+    const physEntry = zipEntries.find(
+      (e: any) => e.entryName === "database/physical_library.db" || e.entryName === "physical_library.db"
+    )
+    let physIntegrityCheck = "not_present"
+    let physTableCount = 0
+    let physSeparatedOk = true
+    if (physEntry) {
       try {
-        const rightsRows = testDb.prepare(`SELECT rights_attachment, cover_url FROM library_books WHERE rights_attachment IS NOT NULL OR cover_url IS NOT NULL`).all() as any[]
-        for (const r of rightsRows) {
-          try {
-            if (r.rights_attachment) checkAttachmentRaw(r.rights_attachment)
-            if (r.cover_url) checkAttachmentRaw(r.cover_url)
-          } catch {}
+        const simPhysDbPath = path.join(simDir, "sim_physical_library.db")
+        fs.writeFileSync(simPhysDbPath, physEntry.getData())
+        const testPhysDb = new Database(simPhysDbPath, { readonly: true })
+        const physIntegrityRows = testPhysDb.pragma("integrity_check") as any[]
+        physIntegrityCheck = physIntegrityRows?.[0]?.integrity_check || "unknown"
+
+        const physExpectedTables = [
+          { name: "physical_books", label: "Fizička knjižnica (Knjige)" },
+          { name: "physical_journals", label: "Fizička knjižnica (Časopisi)" },
+          { name: "external_libraries", label: "Fizička knjižnica (Vanjske knjižnice i ustanove)" },
+          { name: "library_contact_logs", label: "Fizička knjižnica (Dnevnik kontakata)" },
+        ]
+        const allPhysTables = (testPhysDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as any[]).map(
+          (r: any) => r.name
+        )
+        physTableCount = allPhysTables.length
+
+        const forbiddenInPhys = ["members", "payments", "digital_books", "digital_book_pages", "leads", "company_scraper_raw"]
+        const mixedInPhys = forbiddenInPhys.filter((t) => allPhysTables.includes(t))
+        if (mixedInPhys.length > 0) {
+          physSeparatedOk = false
+          warnings.push(
+            `Narušena odvojenost baza: baza Fizičke knjižnice (physical_library.db) sadrži tuđe tablice (${mixedInPhys.join(", ")}).`
+          )
         }
-      } catch {}
+
+        const livePhysDbPath = getPhysicalLibraryDbPath()
+        let livePhysDb: any = null
+        if (fs.existsSync(livePhysDbPath)) {
+          try { livePhysDb = new Database(livePhysDbPath, { readonly: true }) } catch {}
+        }
+
+        for (const t of physExpectedTables) {
+          if (allPhysTables.includes(t.name)) {
+            tablesFound.push(`phys_${t.name}`)
+            let bCount = 0
+            let lCount = 0
+            try { bCount = (testPhysDb.prepare(`SELECT COUNT(*) as c FROM ${t.name}`).get() as any)?.c || 0 } catch {}
+            if (livePhysDb) {
+              try { lCount = (livePhysDb.prepare(`SELECT COUNT(*) as c FROM ${t.name}`).get() as any)?.c || 0 } catch {}
+            }
+            audit[`phys_${t.name}`] = {
+              backupCount: bCount,
+              liveCount: lCount,
+              diff: bCount - lCount,
+              label: t.label,
+            }
+          } else {
+            missingTables.push(`phys_${t.name}`)
+          }
+        }
+
+        // Critical columns & upload refs in physical_library.db
+        try {
+          const physBookCols = (testPhysDb.pragma("table_info(physical_books)") as any[]).map((c: any) => c.name)
+          for (const col of ["naslov", "in_digital_library", "digital_book_id", "rights_attachment", "cover_url", "attachments"]) {
+            if (allPhysTables.includes("physical_books") && !physBookCols.includes(col)) {
+              missingColumns.push(`physical_books.${col}`)
+            }
+          }
+          if (allPhysTables.includes("physical_books")) {
+            const pRows = testPhysDb
+              .prepare("SELECT attachments, rights_attachment, cover_url FROM physical_books WHERE attachments IS NOT NULL OR rights_attachment IS NOT NULL OR cover_url IS NOT NULL")
+              .all() as any[]
+            for (const r of pRows) {
+              try {
+                if (r.attachments) checkAttachmentRaw(r.attachments)
+                if (r.rights_attachment) checkAttachmentRaw(r.rights_attachment)
+                if (r.cover_url) checkAttachmentRaw(r.cover_url)
+              } catch {}
+            }
+          }
+          if (allPhysTables.includes("physical_journals")) {
+            const jRows = testPhysDb
+              .prepare("SELECT attachments, cover_url FROM physical_journals WHERE attachments IS NOT NULL OR cover_url IS NOT NULL")
+              .all() as any[]
+            for (const r of jRows) {
+              try {
+                if (r.attachments) checkAttachmentRaw(r.attachments)
+                if (r.cover_url) checkAttachmentRaw(r.cover_url)
+              } catch {}
+            }
+          }
+        } catch {}
+
+        if (livePhysDb) {
+          try { livePhysDb.close() } catch {}
+        }
+        testPhysDb.close()
+
+        if (physIntegrityCheck !== "ok") {
+          warnings.push(`Integritet baze Fizičke knjižnice (physical_library.db): ${physIntegrityCheck}`)
+        }
+      } catch (physErr: any) {
+        physIntegrityCheck = "failed"
+        warnings.push(`Provjera baze Fizičke knjižnice: ${physErr.message}`)
+      }
     }
 
-    testDb.close()
+    // 4e. Audit Digital Library database (digital_library.db)
+    const digEntry = zipEntries.find(
+      (e: any) => e.entryName === "database/digital_library.db" || e.entryName === "digital_library.db"
+    )
+    let digIntegrityCheck = "not_present"
+    let digTableCount = 0
+    let digSeparatedOk = true
+    if (digEntry) {
+      try {
+        const simDigDbPath = path.join(simDir, "sim_digital_library.db")
+        fs.writeFileSync(simDigDbPath, digEntry.getData())
+        const testDigDb = new Database(simDigDbPath, { readonly: true })
+        const digIntegrityRows = testDigDb.pragma("integrity_check") as any[]
+        digIntegrityCheck = digIntegrityRows?.[0]?.integrity_check || "unknown"
+
+        const digExpectedTables = [
+          { name: "digital_books", label: "Digitalna knjižnica (Knjige)" },
+          { name: "digital_book_pages", label: "Digitalna knjižnica (OCR stranice)" },
+          { name: "digital_book_pages_fts", label: "Digitalna knjižnica (FTS5 indeks)" },
+          { name: "digital_library_search_history", label: "Digitalna knjižnica (Povijest pretraga)" },
+          { name: "digital_library_presence", label: "Digitalna knjižnica (Aktivne sesije)" },
+          { name: "digital_library_settings", label: "Digitalna knjižnica (Postavke/Statistika)" },
+        ]
+        const allDigTables = (testDigDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as any[]).map(
+          (r: any) => r.name
+        )
+        digTableCount = allDigTables.length
+
+        const forbiddenInDig = ["members", "payments", "physical_books", "physical_journals", "leads", "company_scraper_raw"]
+        const mixedInDig = forbiddenInDig.filter((t) => allDigTables.includes(t))
+        if (mixedInDig.length > 0) {
+          digSeparatedOk = false
+          warnings.push(
+            `Narušena odvojenost baza: baza Digitalne knjižnice (digital_library.db) sadrži tuđe tablice (${mixedInDig.join(", ")}).`
+          )
+        }
+
+        const liveDigDbPath = getDigitalLibraryDbPath()
+        let liveDigDb: any = null
+        if (fs.existsSync(liveDigDbPath)) {
+          try { liveDigDb = new Database(liveDigDbPath, { readonly: true }) } catch {}
+        }
+
+        for (const t of digExpectedTables) {
+          if (allDigTables.includes(t.name)) {
+            tablesFound.push(`dig_${t.name}`)
+            let bCount = 0
+            let lCount = 0
+            try { bCount = (testDigDb.prepare(`SELECT COUNT(*) as c FROM ${t.name}`).get() as any)?.c || 0 } catch {}
+            if (liveDigDb) {
+              try { lCount = (liveDigDb.prepare(`SELECT COUNT(*) as c FROM ${t.name}`).get() as any)?.c || 0 } catch {}
+            }
+            audit[`dig_${t.name}`] = {
+              backupCount: bCount,
+              liveCount: lCount,
+              diff: bCount - lCount,
+              label: t.label,
+            }
+          } else {
+            missingTables.push(`dig_${t.name}`)
+          }
+        }
+
+        // Critical columns & upload refs in digital_library.db
+        try {
+          const digBookCols = (testDigDb.pragma("table_info(digital_books)") as any[]).map((c: any) => c.name)
+          for (const col of ["naslov", "physical_book_id", "local_book_id", "google_file_search_doc_name", "digital_metadata", "cover_url", "attachments"]) {
+            if (allDigTables.includes("digital_books") && !digBookCols.includes(col)) {
+              missingColumns.push(`digital_books.${col}`)
+            }
+          }
+          if (allDigTables.includes("digital_books")) {
+            const dRows = testDigDb
+              .prepare("SELECT attachments, cover_url FROM digital_books WHERE attachments IS NOT NULL OR cover_url IS NOT NULL")
+              .all() as any[]
+            for (const r of dRows) {
+              try {
+                if (r.attachments) checkAttachmentRaw(r.attachments)
+                if (r.cover_url) checkAttachmentRaw(r.cover_url)
+              } catch {}
+            }
+          }
+        } catch {}
+
+        if (liveDigDb) {
+          try { liveDigDb.close() } catch {}
+        }
+        testDigDb.close()
+
+        if (digIntegrityCheck !== "ok") {
+          warnings.push(`Integritet baze Digitalne knjižnice (digital_library.db): ${digIntegrityCheck}`)
+        }
+      } catch (digErr: any) {
+        digIntegrityCheck = "failed"
+        warnings.push(`Provjera baze Digitalne knjižnice: ${digErr.message}`)
+      }
+    }
 
     if (foreignKeyErrors > 0) {
       warnings.push(`Pronađeno ${foreignKeyErrors} narušavanja vanjskih ključeva u bazi.`)
@@ -986,10 +1217,14 @@ export async function simulateBackupRestore(
 
     const isReadyForRestore =
       integrityCheck === "ok" &&
+      (physIntegrityCheck === "ok" || physIntegrityCheck === "not_present") &&
+      (digIntegrityCheck === "ok" || digIntegrityCheck === "not_present") &&
       (mcIntegrityCheck === "ok" || mcIntegrityCheck === "not_present") &&
       (csIntegrityCheck === "ok" || csIntegrityCheck === "not_present") &&
       missingTables.length === 0 &&
       appSeparatedOk &&
+      physSeparatedOk &&
+      digSeparatedOk &&
       mcSeparatedOk &&
       csSeparatedOk
 
@@ -1009,6 +1244,18 @@ export async function simulateBackupRestore(
           integrity: integrityCheck,
           tableCount: allTablesInTest.length,
           separatedOk: appSeparatedOk,
+        },
+        physicalLibrary: {
+          present: Boolean(physEntry),
+          integrity: physIntegrityCheck,
+          tableCount: physTableCount,
+          separatedOk: physSeparatedOk,
+        },
+        digitalLibrary: {
+          present: Boolean(digEntry),
+          integrity: digIntegrityCheck,
+          tableCount: digTableCount,
+          separatedOk: digSeparatedOk,
         },
         mailcrawl: {
           present: Boolean(mcEntry),

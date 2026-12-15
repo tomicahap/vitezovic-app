@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 45
+const DRIZZLE_SCHEMA_VERSION = 46
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -150,24 +150,6 @@ try {
   ensureColumn('votes', 'updated_at', 'DATETIME');
   ensureColumn('votes', 'target_member_ids', 'TEXT');
   ensureColumn('votes', 'created_by', 'TEXT');
-
-  // Library Books
-  ensureColumn('library_books', 'attachments', 'TEXT');
-  ensureColumn('library_books', 'is_scanned', 'INTEGER DEFAULT 0');
-  ensureColumn('library_books', 'is_digitized', 'INTEGER DEFAULT 0');
-  ensureColumn('library_books', 'rights_contacted', 'INTEGER DEFAULT 0');
-  ensureColumn('library_books', 'rights_contact_date', 'TEXT');
-  ensureColumn('library_books', 'rights_responded', 'INTEGER DEFAULT 0');
-  ensureColumn('library_books', 'rights_response_date', 'TEXT');
-  ensureColumn('library_books', 'rights_consent', 'INTEGER DEFAULT 0');
-  ensureColumn('library_books', 'rights_attachment', 'TEXT');
-  ensureColumn('library_books', 'cover_url', 'TEXT');
-  ensureColumn('library_books', 'ai_enriched_fields', 'TEXT');
-  ensureColumn('library_books', 'ai_enriched_at', 'TEXT');
-  ensureColumn('library_books', 'ai_enriched_source', 'TEXT');
-  ensureColumn('library_books', 'missing_from_collection', 'INTEGER DEFAULT 0');
-  ensureColumn('library_books', 'missing_location_note', 'TEXT');
-  ensureColumn('library_books', 'source_url', 'TEXT');
 
   // Projects
   ensureColumn('projects', 'contributors', 'TEXT');
@@ -425,84 +407,11 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
-    CREATE TABLE IF NOT EXISTS digital_library_search_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id TEXT NOT NULL,
-      user_name TEXT NOT NULL,
-      user_email TEXT,
-      user_role TEXT DEFAULT 'member',
-      query TEXT NOT NULL,
-      google_doc_name TEXT,
-      filtered_book_title TEXT,
-      sources_count INTEGER DEFAULT 0,
-      took_ms INTEGER DEFAULT 0,
-      model_used TEXT,
-      answer_preview TEXT,
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_dl_search_history_created ON digital_library_search_history(created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_dl_search_history_user ON digital_library_search_history(user_id);
-    CREATE TABLE IF NOT EXISTS digital_library_presence (
-      session_key TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      user_name TEXT NOT NULL,
-      user_email TEXT,
-      user_role TEXT DEFAULT 'member',
-      status TEXT DEFAULT 'browsing',
-      current_query TEXT,
-      last_query TEXT,
-      connected_at TEXT NOT NULL,
-      last_seen_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_dl_presence_last_seen ON digital_library_presence(last_seen_at DESC);
-    CREATE TABLE IF NOT EXISTS digital_book_pages (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      book_id INTEGER NOT NULL,
-      pdf_page INTEGER NOT NULL,
-      printed_page_label TEXT DEFAULT '',
-      content TEXT NOT NULL DEFAULT '',
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (book_id) REFERENCES library_books(id) ON DELETE CASCADE,
-      UNIQUE(book_id, pdf_page)
-    );
-    CREATE INDEX IF NOT EXISTS idx_digital_book_pages_book_id ON digital_book_pages(book_id);
-    CREATE INDEX IF NOT EXISTS idx_digital_book_pages_book_pdf ON digital_book_pages(book_id, pdf_page);
-    CREATE VIRTUAL TABLE IF NOT EXISTS digital_book_pages_fts USING fts5(
-      content,
-      printed_page_label,
-      content='digital_book_pages',
-      content_rowid='id',
-      tokenize='unicode61 remove_diacritics 2'
-    );
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ai AFTER INSERT ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
-      VALUES (new.id, new.content, new.printed_page_label);
-    END;
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_ad AFTER DELETE ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
-      VALUES ('delete', old.id, old.content, old.printed_page_label);
-    END;
-    CREATE TRIGGER IF NOT EXISTS digital_book_pages_au AFTER UPDATE ON digital_book_pages BEGIN
-      INSERT INTO digital_book_pages_fts(digital_book_pages_fts, rowid, content, printed_page_label)
-      VALUES ('delete', old.id, old.content, old.printed_page_label);
-      INSERT INTO digital_book_pages_fts(rowid, content, printed_page_label)
-      VALUES (new.id, new.content, new.printed_page_label);
-    END;
     CREATE INDEX IF NOT EXISTS idx_members_app_status ON members(membership_application_status);
   `);
     ensureColumn('board_announcements', 'attachments', "TEXT NOT NULL DEFAULT '[]'");
     ensureColumn('inquiry_feedback', 'payment_info_sent_at', 'TEXT');
     ensureColumn('inquiry_feedback', 'payment_info_sent_to', 'TEXT');
-    ensureColumn('library_books', 'is_digital', 'INTEGER DEFAULT 0');
-    ensureColumn('library_books', 'is_digital_only', 'INTEGER DEFAULT 0');
-    ensureColumn('library_books', 'in_ai_index', 'INTEGER DEFAULT 0');
-    ensureColumn('library_books', 'ai_book_code', "TEXT DEFAULT ''");
-    ensureColumn('library_books', 'local_book_id', 'TEXT');
-    ensureColumn('library_books', 'google_file_search_doc_name', 'TEXT');
-    ensureColumn('library_books', 'digital_page_count', 'INTEGER');
-    ensureColumn('library_books', 'udk', 'TEXT');
-    ensureColumn('library_books', 'digital_metadata', 'TEXT');
     ensureColumn('book_index_settings', 'daily_user_query_limit', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('book_index_settings', 'daily_token_warning_threshold', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('settings', 'digital_library_stats', 'TEXT');
