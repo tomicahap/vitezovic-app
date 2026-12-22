@@ -11,6 +11,7 @@ import {
   getUserAccessRights,
   getPhysicalLibraryPermissions,
   getDigitalLibraryPermissions,
+  canManageKarta,
 } from "@/lib/inquiry-permissions"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
 import { BirthdayIndicatorButton } from "@/components/birthday-indicator-button"
@@ -52,6 +53,7 @@ import {
   HelpCircle,
   History,
   Euro,
+  Map as MapIcon,
 } from "lucide-react"
 
 interface DesktopHeaderNavProps {
@@ -92,6 +94,7 @@ const ALL_DESKTOP_ITEMS: NavItemConfig[] = [
   { id: "donations", label: "Donacije & Kampanje", shortLabel: "Donacije", icon: Sparkles, href: "/admin/donations", group: "financije", adminOnly: true },
 
   { id: "research", label: "Istraživanja", shortLabel: "Istraživanja", icon: FileSearch, href: "/research", group: "strucni_rad" },
+  { id: "karta", label: "Karta istraživanja", shortLabel: "Karta", icon: MapIcon, href: "/admin/karta", group: "strucni_rad" },
   { id: "projects", label: "Projekti", shortLabel: "Projekti", icon: FolderKanban, href: "/projects", group: "strucni_rad" },
   { id: "library", label: "Fizička knjižnica", shortLabel: "Fizička knj.", icon: Library, href: "/library", group: "strucni_rad" },
   { id: "digital_library", label: "Digitalna knjižnica", shortLabel: "Digitalna knj.", icon: Sparkles, href: "/digital-library", group: "strucni_rad" },
@@ -199,6 +202,10 @@ export function DesktopHeaderNav({ activeItem, className, showBar = false }: Des
 
       if (item.id === "digital_library") {
         return getDigitalLibraryPermissions(user).view
+      }
+
+      if (item.id === "karta") {
+        return canManageKarta(user)
       }
 
       if (item.id === "members") {

@@ -5,6 +5,7 @@ import {
   getCompanyScraperDbPath,
   getPhysicalLibraryDbPath,
   getDigitalLibraryDbPath,
+  getKartaDbPath,
 } from '@/lib/db-path'
 import { CHANGELOG_DATA } from '@/lib/changelog-data'
 import { extractActor } from '@/lib/trash'
@@ -102,9 +103,33 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    let kartaData: any = {}
+    const kPath = getKartaDbPath()
+    if (fs.existsSync(kPath)) {
+      try {
+        const kDb = new Database(kPath, { readonly: true })
+        kartaData = {
+          map_counters: safeAll('map_counters', kDb),
+          map_researchers: safeAll('map_researchers', kDb),
+          map_research_entries: safeAll('map_research_entries', kDb),
+          map_entry_surnames: safeAll('map_entry_surnames', kDb),
+          map_submissions: safeAll('map_submissions', kDb),
+          map_contact_requests: safeAll('map_contact_requests', kDb),
+          map_action_tokens: safeAll('map_action_tokens', kDb),
+          map_layers: safeAll('map_layers', kDb),
+          map_import_batches: safeAll('map_import_batches', kDb),
+          map_import_errors: safeAll('map_import_errors', kDb),
+          map_geocode_cache: safeAll('map_geocode_cache', kDb),
+        }
+        kDb.close()
+      } catch (e) {
+        console.warn('Karta export warning:', e)
+      }
+    }
+
     const data = {
       exportedAt: new Date().toISOString(),
-      appVersion: CHANGELOG_DATA[0]?.version || "v15.12.2026",
+      appVersion: CHANGELOG_DATA[0]?.version || "v23.12.2026",
       appName: "Rodoslovac",
       members: safeAll('members'),
       payments: safeAll('payments'),
@@ -137,6 +162,7 @@ export async function GET(request: NextRequest) {
       activity_logs: DatabaseService.getLogs(10000),
       physicalLibrary: physicalLibraryData,
       digitalLibrary: digitalLibraryData,
+      karta: kartaData,
       donations: donationsData,
       companyScraper: scraperData,
     }

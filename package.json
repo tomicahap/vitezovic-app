@@ -1,6 +1,6 @@
 {
   "name": "rodoslovac",
-  "version": "2026.12.15",
+  "version": "2026.12.23",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -10,7 +10,10 @@
     "db:generate": "drizzle-kit generate",
     "db:push": "drizzle-kit push",
     "db:migrate": "drizzle-kit migrate",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "karta:migrate": "node scripts/migrate-karta.mjs",
+    "karta:seed": "node scripts/seed-karta.mjs",
+    "karta:geocode": "node scripts/geocode-karta.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
@@ -43,6 +46,7 @@
     "@radix-ui/react-toggle-group": "1.1.11",
     "@radix-ui/react-tooltip": "1.2.8",
     "@types/adm-zip": "^0.5.8",
+    "@types/leaflet.markercluster": "^1.5.6",
     "@types/nodemailer": "^8.0.0",
     "@vercel/analytics": "1.6.1",
     "adm-zip": "^0.5.17",
@@ -60,6 +64,7 @@
     "input-otp": "1.4.2",
     "leaflet": "^1.9.4",
     "leaflet-defaulticon-compatibility": "^0.1.2",
+    "leaflet.markercluster": "^2.0.0",
     "lucide-react": "^0.564.0",
     "next": "16.2.0",
     "next-themes": "^0.4.6",

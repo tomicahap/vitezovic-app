@@ -56,6 +56,7 @@ export type AccessCategory =
   | 'library'
   | 'digital_library'
   | 'ai_library'
+  | 'karta'
   | 'lectures'
   | 'links'
   | 'gmail'

@@ -24,7 +24,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const isStandaloneLibrary = Boolean(
     pathname?.startsWith("/knjiznica") ||
       pathname?.startsWith("/pristupnica") ||
-      pathname?.startsWith("/registracija")
+      pathname?.startsWith("/registracija") ||
+      pathname?.startsWith("/karta")
   )
 
   // Lagana periodička sinkronizacija statusa sustava (/api/system/status ~150 B)

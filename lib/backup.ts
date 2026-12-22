@@ -11,9 +11,12 @@ import {
   getCompanyScraperDbPath,
   getPhysicalLibraryDbPath,
   getDigitalLibraryDbPath,
+  getKartaDbPath,
+  getKartaDataDir,
 } from './db-path';
 import { getPhysicalLibraryDb } from './physical-library-db';
 import { getDigitalLibraryDb } from './digital-library-db';
+import { getKartaDb, KARTA_CRITICAL_TABLES } from './karta/db';
 import { CHANGELOG_DATA } from './changelog-data';
 import { generateLibraryBackupExcel, generateMembersBackupExcel } from './backup-exports';
 
@@ -91,6 +94,20 @@ export async function createBackupZip(): Promise<string> {
     }
   }
 
+  // Ensure Karta DB is initialized & WAL flushed
+  try { getKartaDb(); } catch {}
+  const kartaDbPath = getKartaDbPath();
+  if (fs.existsSync(kartaDbPath)) {
+    try {
+      const kSqlite = new Database(kartaDbPath);
+      kSqlite.pragma('wal_checkpoint(TRUNCATE)');
+      kSqlite.close();
+      console.log('[Backup] Karta WAL checkpoint completed successfully.');
+    } catch (e) {
+      console.error('[Backup] Error running WAL checkpoint on karta.db:', e);
+    }
+  }
+
   // 3. Generate full Members & Library Excel exports for embedding inside ZIP
   let membersExport: { buffer: Buffer; memberCount: number; paymentsCount: number; functionsCount: number } | null = null;
   let libraryExport: { buffer: Buffer; booksCount: number; journalsCount: number; digitalBooksCount?: number } | null = null;
@@ -104,21 +121,24 @@ export async function createBackupZip(): Promise<string> {
   // 4. Create manifest.json
   const hasPhysicalLibrary = fs.existsSync(physicalLibraryDbPath);
   const hasDigitalLibrary = fs.existsSync(digitalLibraryDbPath);
+  const hasKarta = fs.existsSync(kartaDbPath);
   const hasMailcrawl = fs.existsSync(mailcrawlDbPath);
   const hasCompanyScraper = fs.existsSync(companyScraperDbPath);
   const manifest = {
-    version: "1.5",
-    appVersion: CHANGELOG_DATA[0]?.version || "v15.12.2026",
+    version: "1.6",
+    appVersion: CHANGELOG_DATA[0]?.version || "v23.12.2026",
     timestamp: new Date().toISOString(),
     database: "database/app.db",
     physicalLibraryDatabase: hasPhysicalLibrary ? "database/physical_library.db" : undefined,
     digitalLibraryDatabase: hasDigitalLibrary ? "database/digital_library.db" : undefined,
+    kartaDatabase: hasKarta ? "database/karta.db" : undefined,
     mailcrawlDatabase: hasMailcrawl ? "database/mailcrawl.db" : undefined,
     companyScraperDatabase: hasCompanyScraper ? "database/company_scraper.db" : undefined,
     separatedDatabases: {
       app: "database/app.db",
       physicalLibrary: hasPhysicalLibrary ? "database/physical_library.db" : null,
       digitalLibrary: hasDigitalLibrary ? "database/digital_library.db" : null,
+      karta: hasKarta ? "database/karta.db" : null,
       mailcrawl: hasMailcrawl ? "database/mailcrawl.db" : null,
       companyScraper: hasCompanyScraper ? "database/company_scraper.db" : null,
     },
@@ -155,6 +175,18 @@ export async function createBackupZip(): Promise<string> {
   }
   if (fs.existsSync(digitalLibraryDbPath)) {
     zip.addFile("database/digital_library.db", fs.readFileSync(digitalLibraryDbPath));
+  }
+  if (fs.existsSync(kartaDbPath)) {
+    zip.addFile("database/karta.db", fs.readFileSync(kartaDbPath));
+  }
+  const kartaDataDir = getKartaDataDir();
+  const kartaLayersDir = path.join(kartaDataDir, 'layers');
+  if (fs.existsSync(kartaLayersDir) && fs.readdirSync(kartaLayersDir).length > 0) {
+    zip.addLocalFolder(kartaLayersDir, 'karta_assets/layers');
+  }
+  const kartaIconsDir = path.join(kartaDataDir, 'icons');
+  if (fs.existsSync(kartaIconsDir) && fs.readdirSync(kartaIconsDir).length > 0) {
+    zip.addLocalFolder(kartaIconsDir, 'karta_assets/icons');
   }
 
   // 4b. Add mailcrawl database file if present
@@ -438,6 +470,7 @@ export interface BackupSimulationReport {
     app: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
     physicalLibrary: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
     digitalLibrary: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
+    karta?: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
     mailcrawl: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
     companyScraper: { present: boolean; integrity: string; tableCount: number; separatedOk: boolean }
   }
@@ -650,6 +683,10 @@ export async function simulateBackupRestore(
       "company_scraper_raw",
       "company_scraper_enriched",
       "company_scraper_checkpoints",
+      "map_researchers",
+      "map_research_entries",
+      "map_submissions",
+      "map_contact_requests",
     ]
     const mixedInApp = forbiddenInApp.filter((t) => allTablesInTest.includes(t))
     const appSeparatedOk = mixedInApp.length === 0
@@ -1205,6 +1242,65 @@ export async function simulateBackupRestore(
       }
     }
 
+    // 4f. Audit Karta database (karta.db)
+    const kartaEntry = zipEntries.find(
+      (e: any) => e.entryName === "database/karta.db" || e.entryName === "karta.db"
+    )
+    let kartaIntegrityCheck = "not_present"
+    let kartaTableCount = 0
+    let kartaSeparatedOk = true
+    if (kartaEntry) {
+      try {
+        const simKartaDbPath = path.join(simDir, "sim_karta.db")
+        fs.writeFileSync(simKartaDbPath, kartaEntry.getData())
+        const testKartaDb = new Database(simKartaDbPath, { readonly: true })
+        const kIntegrityRows = testKartaDb.pragma("integrity_check") as any[]
+        kartaIntegrityCheck = kIntegrityRows?.[0]?.integrity_check || "unknown"
+        const allKartaTables = (testKartaDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as any[]).map(
+          (r: any) => r.name
+        )
+        kartaTableCount = allKartaTables.length
+        const forbiddenInKarta = ["members", "payments", "physical_books", "digital_books", "leads", "company_scraper_raw"]
+        const mixedInKarta = forbiddenInKarta.filter((t) => allKartaTables.includes(t))
+        if (mixedInKarta.length > 0) {
+          kartaSeparatedOk = false
+          warnings.push(`Narušena odvojenost baza: karta.db sadrži tuđe tablice (${mixedInKarta.join(", ")}).`)
+        }
+        const liveKartaPath = getKartaDbPath()
+        let liveKartaDb: any = null
+        if (fs.existsSync(liveKartaPath)) {
+          try { liveKartaDb = new Database(liveKartaPath, { readonly: true }) } catch {}
+        }
+        for (const tName of KARTA_CRITICAL_TABLES) {
+          if (allKartaTables.includes(tName)) {
+            tablesFound.push(`karta_${tName}`)
+            let bCount = 0
+            let lCount = 0
+            try { bCount = (testKartaDb.prepare(`SELECT COUNT(*) as c FROM ${tName}`).get() as any)?.c || 0 } catch {}
+            if (liveKartaDb) {
+              try { lCount = (liveKartaDb.prepare(`SELECT COUNT(*) as c FROM ${tName}`).get() as any)?.c || 0 } catch {}
+            }
+            audit[`karta_${tName}`] = {
+              backupCount: bCount,
+              liveCount: lCount,
+              diff: bCount - lCount,
+              label: `Karta (${tName})`,
+            }
+          } else {
+            missingTables.push(`karta_${tName}`)
+          }
+        }
+        if (liveKartaDb) try { liveKartaDb.close() } catch {}
+        testKartaDb.close()
+        if (kartaIntegrityCheck !== "ok") {
+          warnings.push(`Integritet baze Karte (karta.db): ${kartaIntegrityCheck}`)
+        }
+      } catch (kErr: any) {
+        kartaIntegrityCheck = "failed"
+        warnings.push(`Provjera baze Karte: ${kErr.message}`)
+      }
+    }
+
     if (foreignKeyErrors > 0) {
       warnings.push(`Pronađeno ${foreignKeyErrors} narušavanja vanjskih ključeva u bazi.`)
     }
@@ -1219,12 +1315,14 @@ export async function simulateBackupRestore(
       integrityCheck === "ok" &&
       (physIntegrityCheck === "ok" || physIntegrityCheck === "not_present") &&
       (digIntegrityCheck === "ok" || digIntegrityCheck === "not_present") &&
+      (kartaIntegrityCheck === "ok" || kartaIntegrityCheck === "not_present") &&
       (mcIntegrityCheck === "ok" || mcIntegrityCheck === "not_present") &&
       (csIntegrityCheck === "ok" || csIntegrityCheck === "not_present") &&
       missingTables.length === 0 &&
       appSeparatedOk &&
       physSeparatedOk &&
       digSeparatedOk &&
+      kartaSeparatedOk &&
       mcSeparatedOk &&
       csSeparatedOk
 
@@ -1256,6 +1354,12 @@ export async function simulateBackupRestore(
           integrity: digIntegrityCheck,
           tableCount: digTableCount,
           separatedOk: digSeparatedOk,
+        },
+        karta: {
+          present: Boolean(kartaEntry),
+          integrity: kartaIntegrityCheck,
+          tableCount: kartaTableCount,
+          separatedOk: kartaSeparatedOk,
         },
         mailcrawl: {
           present: Boolean(mcEntry),

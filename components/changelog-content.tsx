@@ -41,7 +41,7 @@ export function ChangelogContent() {
         </div>
         <div className="flex items-center gap-2">
           <Badge className="bg-[#1B2B36] text-[#CEA369] border border-[#CEA369] text-xs px-3 py-1 font-mono">
-            Aktualna verzija: v15.12.2026
+            Aktualna verzija: v23.12.2026
           </Badge>
         </div>
       </div>
@@ -56,7 +56,7 @@ export function ChangelogContent() {
               <code className="px-1.5 py-0.5 rounded bg-white border font-mono text-[11px]">
                 /var/data/prv_data/db/
               </code>{" "}
-              (app.db, physical_library.db, digital_library.db, mailcrawl.db, company_scraper.db)
+              (app.db, physical_library.db, digital_library.db, karta.db, mailcrawl.db, company_scraper.db)
             </span>
           </div>
           <div className="flex items-center gap-1.5 text-emerald-700 font-semibold">

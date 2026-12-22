@@ -12,11 +12,39 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v23.12.2026",
+    dateLabel: "23/12/2026",
+    title: "Novi modul „Karta rodoslovnih istraživanja” (odvojena baza karta.db, javna karta, samoupis, dvostupanjski kontakt i skupni uvoz)",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Potpuno odvojena SQLite baza karta.db (lib/karta/db.ts, lib/db-path.ts, scripts/migrate-karta.mjs, scripts/seed-karta.mjs, scripts/geocode-karta.mjs): 11 tablica modula (map_counters, map_researchers, map_research_entries, map_entry_surnames, map_submissions, map_contact_requests, map_action_tokens, map_layers, map_import_batches, map_import_errors, map_geocode_cache), WAL mod i trajna Docker pohrana pod /var/data/prv_data/karta/. Idempotentni seed uvozi 141 istraživača (IR-0001–IR-0141), 450 upisa, 111 s KMZ koordinatama, 2.764 prezimenska tokena, 8 FamilySearch GeoJSON slojeva (1.337 poveznica) i 9 PNG ikona uz ir_sequence = 141."
+      },
+      {
+        type: "novo",
+        text: "Javna interaktivna karta (/karta, podržava ?ir=IR-xxxx — components/karta/public-karta-client.tsx, components/karta/leaflet-map-canvas.tsx, lib/karta/public-dto.ts): Leaflet + OpenStreetMap (prekidač na CartoDB Positron), marker clustering, 9 slojeva (zadano uključen glavni sloj + 8 FamilySearch slojeva s generičkim stavkama bez pina), fokus i zatamnjivanje ostalih markera za odabrani IR-, filteri bez hrvatskih dijakritika (sikic -> Šikić), prekidač Karta/Tablica i javna statistika bez izlaganja osobnih podataka."
+      },
+      {
+        type: "novo",
+        text: "Javni samoupis (/karta/prijava), samoposlužna izmjena (/karta/izmjena i /karta/izmjena/[token] uz anti-enumeration) i dvostupanjski zahtjev za kontakt (/karta/zahtjev/[token]): GET nikad ne mijenja status (otpornost na e-mail skenere), tokeni se pohranjuju isključivo kao SHA-256 hash, ugrađen honeypot, rate-limit, opcionalna Cloudflare Turnstile provjera i 11 službenih HRD e-mail predložaka (lib/karta/emails.ts)."
+      },
+      {
+        type: "novo",
+        text: "Administracijsko sučelje (/admin/karta, /admin/karta/unos, /admin/karta/uvoz) zaštićeno ovlašću can_manage_karta (lib/inquiry-permissions.ts, lib/module-auth-server.ts, components/protected-route.tsx): obrada novih prijava (atomska dodjela IR-0142+), diff izmjene (prije -> poslije), evidencija i ručni unos zahtjeva za kontakt, filter NEEDS_REVIEW, ručno pomicanje pina, skupni uvoz (.xlsx/.xls/.csv do 10 MB) s dry-run pretpregledom, strategijama SKIP/UPDATE/IMPORT_REVIEW, rollbackom batcha, osvježavanjem KMZ/KML/GeoJSON slojeva, pozadinskim Nominatim geokodiranjem i izvozom."
+      },
+      {
+        type: "poboljsanje",
+        text: "Potpuna integracija s ostatkom Rodoslovca (lib/backup.ts, components/backup-simulation-dialog.tsx, lib/database.ts, app/api/admin/backup/route.ts, lib/storage-stats.ts, lib/trash.ts, lib/mail.ts): backup i Dry-Run simulacija sada obuhvaćaju svih 6 odvojenih baza (manifest v1.6) uključujući karta.db i karta_assets/, dodana je podrška u Smeću i Brojaču prostora te SMTP fallback preko .env varijabli i sigurni dev konzolni log."
+      }
+    ]
+  },
+  {
     version: "v15.12.2026",
     dateLabel: "15/12/2026",
     title: "Potpuno odvojene baze Fizičke i Digitalne knjižnice, posebna prava pristupa i automatska sinkronizacija (shema v46)",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",

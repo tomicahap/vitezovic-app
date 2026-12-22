@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server'
 import { getAppDb, DatabaseService } from './database'
 import { getPhysicalLibraryDb } from './physical-library-db'
 import { getDigitalLibraryDb } from './digital-library-db'
+import { getKartaDb } from './karta/db'
 import { db as mailcrawlDb } from './mailcrawl/db'
 import { getGoogleWorkspaceClients } from './google-auth'
 import { untrashDriveItem } from './inquiry-drive'
@@ -26,6 +27,8 @@ export type TrashEntityType =
   | 'research_inquiry'
   | 'library_book'
   | 'digital_book'
+  | 'map_researcher'
+  | 'map_research_entry'
   | 'library_journal'
   | 'external_library'
   | 'library_contact_log'
@@ -76,6 +79,8 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   research_inquiry: 'Upit i istraživanje',
   library_book: 'Knjiga (Fizička knjižnica)',
   digital_book: 'Knjiga (Digitalna knjižnica)',
+  map_researcher: 'Istraživač (Karta istraživanja)',
+  map_research_entry: 'Upis mjesta (Karta istraživanja)',
   library_journal: 'Časopis (Fizička knjižnica)',
   external_library: 'Vanjska knjižnica / ustanova',
   library_contact_log: 'Kontakt s ustanovom',
@@ -813,6 +818,27 @@ export class TrashService {
     })
   }
 
+  static trashKartaItem(params: {
+    entityType: 'map_researcher' | 'map_research_entry'
+    originalId: number
+    title: string
+    subtitle?: string | null
+    data: any
+    related?: any
+    actor: TrashActor
+  }): number {
+    return insertTrashEntry({
+      entityType: params.entityType,
+      entityTable: params.entityType === 'map_researcher' ? 'map_researchers' : 'map_research_entries',
+      originalId: String(params.originalId),
+      title: params.title,
+      subtitle: params.subtitle || null,
+      data: params.data,
+      related: params.related || null,
+      actor: params.actor,
+    })
+  }
+
   static diffRemovedArrayItems<T extends Record<string, any>>(
     oldRaw: any,
     newRaw: any,
@@ -1410,6 +1436,48 @@ export class TrashService {
               }
             } catch {}
           }
+          break
+        }
+
+        case 'map_researcher': {
+          const kDb = getKartaDb()
+          const origId = Number(trashRow.original_id)
+          const existing = kDb.prepare('SELECT id FROM map_researchers WHERE id = ?').get(origId)
+          kDb.transaction(() => {
+            insertRowByColumns(kDb, 'map_researchers', existing ? { ...data, id: undefined } : data)
+            const restoredId = existing
+              ? Number((kDb.prepare('SELECT last_insert_rowid() as id').get() as any).id)
+              : origId
+            if (Array.isArray(related?.entries)) {
+              for (const ent of related.entries) {
+                try {
+                  insertRowByColumns(kDb, 'map_research_entries', { ...ent, id: undefined, researcher_id: restoredId })
+                } catch {}
+              }
+            }
+          })()
+          break
+        }
+
+        case 'map_research_entry': {
+          const kDb = getKartaDb()
+          const origId = Number(trashRow.original_id)
+          const existing = kDb.prepare('SELECT id FROM map_research_entries WHERE id = ?').get(origId)
+          kDb.transaction(() => {
+            insertRowByColumns(kDb, 'map_research_entries', existing ? { ...data, id: undefined } : data)
+            const restoredId = existing
+              ? Number((kDb.prepare('SELECT last_insert_rowid() as id').get() as any).id)
+              : origId
+            if (Array.isArray(related?.tokens)) {
+              for (const tk of related.tokens) {
+                try {
+                  kDb
+                    .prepare('INSERT OR IGNORE INTO map_entry_surnames (entry_id, surname_display, surname_norm) VALUES (?, ?, ?)')
+                    .run(restoredId, tk.surname_display, tk.surname_norm)
+                } catch {}
+              }
+            }
+          })()
           break
         }
 

@@ -74,7 +74,7 @@ function ensureDirExists(dirPath: string) {
 function migrateExistingDatabasesIfNeeded(sourceDir: string, targetDir: string) {
   if (!fs.existsSync(sourceDir) || sourceDir === targetDir) return
 
-  const dbFiles = ['app.db', 'mailcrawl.db', 'company_scraper.db', 'physical_library.db', 'digital_library.db']
+  const dbFiles = ['app.db', 'mailcrawl.db', 'company_scraper.db', 'physical_library.db', 'digital_library.db', 'karta.db']
   for (const file of dbFiles) {
     const srcFile = path.join(sourceDir, file)
     const destFile = path.join(targetDir, file)
@@ -125,4 +125,69 @@ export function getDigitalLibraryDbPath(): string {
     return process.env.DIGITAL_LIBRARY_DATABASE_PATH
   }
   return path.join(getDatabaseDir(), 'digital_library.db')
+}
+
+export const PRODUCTION_KARTA_DATA_DIR = '/var/data/prv_data/karta'
+
+export function getKartaDbPath(): string {
+  if (process.env.KARTA_DATABASE_PATH) {
+    ensureDirExists(path.dirname(process.env.KARTA_DATABASE_PATH))
+    return process.env.KARTA_DATABASE_PATH
+  }
+  return path.join(getDatabaseDir(), 'karta.db')
+}
+
+let resolvedKartaDataDir: string | null = null
+
+export function getKartaDataDir(): string {
+  if (resolvedKartaDataDir) return resolvedKartaDataDir
+
+  if (process.env.KARTA_DATA_DIR) {
+    resolvedKartaDataDir = process.env.KARTA_DATA_DIR
+    ensureDirExists(resolvedKartaDataDir)
+    return resolvedKartaDataDir
+  }
+
+  const localKartaDir = path.join(process.cwd(), 'data', 'karta')
+
+  if (process.platform === 'win32') {
+    if (fs.existsSync(PRODUCTION_KARTA_DATA_DIR)) {
+      resolvedKartaDataDir = PRODUCTION_KARTA_DATA_DIR
+      return resolvedKartaDataDir
+    }
+    ensureDirExists(localKartaDir)
+    resolvedKartaDataDir = localKartaDir
+    return resolvedKartaDataDir
+  }
+
+  try {
+    ensureDirExists(PRODUCTION_KARTA_DATA_DIR)
+    const testFile = path.join(PRODUCTION_KARTA_DATA_DIR, '.write_test')
+    fs.writeFileSync(testFile, 'ok')
+    fs.unlinkSync(testFile)
+    resolvedKartaDataDir = PRODUCTION_KARTA_DATA_DIR
+    return resolvedKartaDataDir
+  } catch {
+    ensureDirExists(localKartaDir)
+    resolvedKartaDataDir = localKartaDir
+    return resolvedKartaDataDir
+  }
+}
+
+export function getKartaLayersDir(): string {
+  const dir = path.join(getKartaDataDir(), 'layers')
+  ensureDirExists(dir)
+  return dir
+}
+
+export function getKartaIconsDir(): string {
+  const dir = path.join(getKartaDataDir(), 'icons')
+  ensureDirExists(dir)
+  return dir
+}
+
+export function getKartaImportsDir(): string {
+  const dir = path.join(getKartaDataDir(), 'imports')
+  ensureDirExists(dir)
+  return dir
 }

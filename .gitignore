@@ -33,5 +33,6 @@ build_output.txt
 # Baza podataka i uploadane datoteke (Jako važno!)
 data/
 public/uploads/
+_karta_paket/
 *.db
 *.sqlite

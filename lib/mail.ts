@@ -55,8 +55,8 @@ export function isGoogleWorkspaceMailConfigured(settingsOverride?: any): boolean
 export function hasConfiguredEmailTransport(settingsOverride?: any): boolean {
   if (isGoogleWorkspaceMailConfigured(settingsOverride)) return true
   const dbSettings: any = DatabaseService.getSettings()
-  const smtpHost = String(settingsOverride?.smtpHost || dbSettings?.smtpHost || '').trim()
-  const smtpFrom = String(settingsOverride?.smtpFrom || dbSettings?.smtpFrom || '').trim()
+  const smtpHost = String(settingsOverride?.smtpHost || dbSettings?.smtpHost || process.env.SMTP_HOST || '').trim()
+  const smtpFrom = String(settingsOverride?.smtpFrom || dbSettings?.smtpFrom || process.env.SMTP_FROM || process.env.SMTP_USER || '').trim()
   return Boolean(smtpHost && smtpFrom)
 }
 
@@ -297,22 +297,40 @@ export async function sendEmail({
     )
   }
 
-  // 2. Rezervni kanal: SMTP (samo ako Google Workspace nije konfiguriran ili je zatražen forceSmtp)
-  const host = (config?.smtpHost || settingsFromDb?.smtpHost || dbRawSettings?.smtpHost || '').trim()
-  const port = Number(config?.smtpPort || settingsFromDb?.smtpPort || dbRawSettings?.smtpPort) || 587
-  const user = (config?.smtpUser || settingsFromDb?.smtpUser || dbRawSettings?.smtpUser || '').trim()
-  const rawPass = config?.smtpPass || settingsFromDb?.smtpPass || dbRawSettings?.smtpPass || ''
+  // 2. Rezervni kanal: SMTP (postavke iz baze ili env varijable SMTP_*)
+  const host = (config?.smtpHost || settingsFromDb?.smtpHost || dbRawSettings?.smtpHost || process.env.SMTP_HOST || '').trim()
+  const port = Number(config?.smtpPort || settingsFromDb?.smtpPort || dbRawSettings?.smtpPort || process.env.SMTP_PORT) || 587
+  const user = (config?.smtpUser || settingsFromDb?.smtpUser || dbRawSettings?.smtpUser || process.env.SMTP_USER || '').trim()
+  const rawPass = config?.smtpPass || settingsFromDb?.smtpPass || dbRawSettings?.smtpPass || process.env.SMTP_PASS || ''
   let pass = typeof rawPass === 'string' ? rawPass.trim() : String(rawPass || '')
   if (host.includes('gmail') && pass.includes(' ')) {
     pass = pass.replace(/\s+/g, '')
   }
+  const envSecure = process.env.SMTP_SECURE === 'true' || process.env.SMTP_SECURE === '1'
   const secure =
     config?.smtpSecure !== undefined
       ? Boolean(config.smtpSecure)
-      : Boolean(settingsFromDb?.smtpSecure ?? dbRawSettings?.smtpSecure)
-  const from = (config?.smtpFrom || settingsFromDb?.smtpFrom || dbRawSettings?.smtpFrom || '').trim()
+      : settingsFromDb?.smtpSecure !== undefined || dbRawSettings?.smtpSecure !== undefined
+        ? Boolean(settingsFromDb?.smtpSecure ?? dbRawSettings?.smtpSecure)
+        : envSecure
+  const from = (config?.smtpFrom || settingsFromDb?.smtpFrom || dbRawSettings?.smtpFrom || process.env.SMTP_FROM || '').trim()
 
   if (!host) {
+    if (process.env.NODE_ENV !== 'production' || process.env.KARTA_MAIL_LOG_ONLY === '1') {
+      const devFrom = from || user || 'rodoslovlje@rodoslovlje.hr'
+      console.log('=== [DEV MAIL LOG — nije podešen Google Workspace ni SMTP] ===')
+      console.log('FROM:', devFrom)
+      console.log('TO:', to, cc ? `CC: ${cc}` : '', bcc ? `BCC: ${bcc}` : '')
+      console.log('SUBJECT:', subject)
+      console.log('BODY:', (body || '').slice(0, 1500))
+      console.log('=============================================================')
+      return {
+        success: true,
+        messageId: `dev-log-${Date.now()}`,
+        channel: 'dev_console' as const,
+        fromEmail: devFrom,
+      }
+    }
     console.error('Mail Transport Error: neither Google Workspace nor SMTP host is configured')
     throw new Error(
       'Slanje e-pošte nije konfigurirano. Povežite Google Workspace (Gmail API) ili podesite rezervni SMTP poslužitelj u Postavkama.'

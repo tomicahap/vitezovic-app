@@ -8,7 +8,10 @@ import {
   getDigitalLibraryDbPath,
   getMailcrawlDbPath,
   getPhysicalLibraryDbPath,
+  getKartaDbPath,
+  getKartaDataDir,
 } from './db-path'
+import { closeKartaDb, reopenKartaDb } from './karta/db'
 import { inferCityFromLocationOrTitle } from './croatia-cities'
 import {
   closePhysicalLibraryDb,
@@ -2384,6 +2387,41 @@ export class DatabaseService {
             }
           } else {
             removeDbAndSidecars(digDestPath)
+          }
+
+          // Restore karta.db i karta_assets/ ako su prisutni u backupu
+          const kartaPathInZip = manifest.kartaDatabase || 'database/karta.db'
+          const kartaEntry = zipEntries.find(
+            (e: any) => e.entryName === kartaPathInZip || e.entryName === 'karta.db'
+          )
+          if (kartaEntry) {
+            try {
+              closeKartaDb()
+              const kartaDestPath = getKartaDbPath()
+              const kartaDir = path.dirname(kartaDestPath)
+              if (!fs.existsSync(kartaDir)) fs.mkdirSync(kartaDir, { recursive: true })
+              removeDbAndSidecars(kartaDestPath)
+              fs.writeFileSync(kartaDestPath, kartaEntry.getData())
+              reopenKartaDb()
+              console.log('[DB] ZIP Restore: Baza Karte istraživanja (karta.db) uspješno vraćena.')
+            } catch (kErr) {
+              console.warn('[DB] Upozorenje pri vraćanju karta.db:', kErr)
+            }
+          }
+          const kartaAssetsEntries = zipEntries.filter((e: any) =>
+            !e.isDirectory && e.entryName.startsWith('karta_assets/')
+          )
+          if (kartaAssetsEntries.length > 0) {
+            const kDataDir = getKartaDataDir()
+            for (const ae of kartaAssetsEntries) {
+              try {
+                const rel = ae.entryName.slice('karta_assets/'.length)
+                if (!rel || rel.includes('..')) continue
+                const target = path.join(kDataDir, rel)
+                fs.mkdirSync(path.dirname(target), { recursive: true })
+                fs.writeFileSync(target, ae.getData())
+              } catch {}
+            }
           }
 
           // Restore mailcrawl.db ako je prisutna u backupu

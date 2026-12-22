@@ -26,6 +26,7 @@ import {
   ArrowRight,
   X,
   Euro,
+  Map as MapIcon,
 } from "lucide-react"
 import {
   Dialog,
@@ -48,6 +49,7 @@ import {
   getUserAccessRights,
   getPhysicalLibraryPermissions,
   getDigitalLibraryPermissions,
+  canManageKarta,
 } from "@/lib/inquiry-permissions"
 import { formatDateDMY, cn } from "@/lib/utils"
 import { formatLectureDateDisplay, formatLectureDateShort, isLectureAnnouncement } from "@/lib/lecture-schedule"
@@ -82,6 +84,8 @@ const MODULE_ITEMS: Array<{
   { id: "digital_library", label: "Digitalna knjižnica", href: "/digital-library", keywords: "digitalna knjižnica pretraga ocr stranice google file search", icon: Sparkles },
   { id: "projects", label: "Projekti", href: "/projects", keywords: "projekti ciljevi tim doprinositelji", icon: FolderKanban },
   { id: "research", label: "Istraživanja", href: "/research", keywords: "upiti istraživanja rodoslovni građani", icon: FileSearch },
+  { id: "karta", label: "Karta istraživanja (admin)", href: "/admin/karta", keywords: "karta rodoslovnih istraživanja uvoz prijave slojevi ir", icon: MapIcon },
+  { id: "karta_javna", label: "Javna karta istraživanja", href: "/karta", keywords: "javna karta prezimena mjesta familysearch", icon: MapIcon },
   { id: "archive", label: "Arhiv građe", href: "/archive", keywords: "dokumenti arhiva građa kontakti članovi preuzimanje", icon: Archive },
   { id: "gmail", label: "E-pošta (Inbox)", href: "/gmail", keywords: "gmail email pošta poruke inbox", icon: Mail },
   { id: "links", label: "Korisni linkovi", href: "/links", keywords: "poveznice linkovi web", icon: LinkIcon },
@@ -229,6 +233,8 @@ function GlobalQuickSearchDialog({
       if (item.id === "research") return canViewResearch
       if (item.id === "library") return canViewLibrary
       if (item.id === "digital_library") return canViewDigitalLibrary
+      if (item.id === "karta") return canManageKarta(user)
+      if (item.id === "karta_javna") return true
       if (item.id === "reports" || item.id === "logs" || item.id === "chronicle") {
         const right = ar[item.id]
         return right?.view === true || right?.edit === true

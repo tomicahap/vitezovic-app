@@ -427,6 +427,7 @@ export type AppModulePermissionKey =
   | 'library'
   | 'digital_library'
   | 'ai_library'
+  | 'karta'
   | 'gmail'
   | 'contacts'
   | 'archive'
@@ -537,6 +538,12 @@ export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
     key: 'archive',
     label: 'Arhiv građe',
     description: 'Popis svih članova (uklj. preminule) s kontaktima i evidencijom prikupljanja arhivske građe',
+    group: 'strucni_rad',
+  },
+  {
+    key: 'karta',
+    label: 'Karta rodoslovnih istraživanja',
+    description: 'Upravljanje javnom kartom istraživanja, prijavama, izmjenama, zahtjevima za kontakt, uvozom i slojevima (can_manage_karta)',
     group: 'strucni_rad',
   },
   {
@@ -814,4 +821,34 @@ export function isLibraryOnlyUser(user?: any): boolean {
   if (ar.digital_library?.edit === true || ar.library?.edit === true) return false;
   if (user.libraryOnly === true) return true;
   return ar.library_only === true;
+}
+
+/**
+ * Posebna ovlast za upravljanje modulom "Karta rodoslovnih istraživanja" (can_manage_karta).
+ * Dopušteno isključivo administratoru ili članu kojem je u pravima pristupa izričito odobren modul `karta`
+ * (ili zastavica `can_manage_karta`). Ne dodjeljuje se automatski moderatoru bez eksplicitne ovlasti.
+ */
+export function getKartaPermissions(user?: any): { view: boolean; edit: boolean } {
+  if (!user) return { view: false, edit: false };
+  const roleLower = String(user.role || '').trim().toLowerCase();
+  if (roleLower === 'external') return { view: false, edit: false };
+  if (roleLower === 'admin') return { view: true, edit: true };
+
+  const ar = getUserAccessRights(user);
+  if (ar.can_manage_karta === true || ar.can_manage_karta?.edit === true || ar.can_manage_karta?.view === true) {
+    return { view: true, edit: true };
+  }
+  const k = ar.karta;
+  if (k === true) return { view: true, edit: true };
+  if (k && typeof k === 'object') {
+    const edit = k.edit === true;
+    const view = k.view === true || edit;
+    return { view, edit };
+  }
+  return { view: false, edit: false };
+}
+
+export function canManageKarta(user?: any): boolean {
+  const perms = getKartaPermissions(user);
+  return Boolean(perms.view || perms.edit);
 }

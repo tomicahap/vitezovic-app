@@ -13,6 +13,7 @@ import {
   isLibraryOnlyUser,
   getPhysicalLibraryPermissions,
   getDigitalLibraryPermissions,
+  canManageKarta,
 } from "@/lib/inquiry-permissions"
 import type { AccessCategory } from "@/contexts/members-context"
 
@@ -112,6 +113,8 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
       hasAccess = getPhysicalLibraryPermissions(user).view
     } else if (permission === 'digital_library') {
       hasAccess = getDigitalLibraryPermissions(user).view
+    } else if (permission === 'karta') {
+      hasAccess = canManageKarta(user)
     } else if (permission === 'meetings') {
       hasAccess = Boolean(
         user?.role === 'moderator' ||
@@ -151,6 +154,8 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
         ? 'FIZIČKA KNJIŽNICA'
         : permission === 'digital_library'
         ? 'DIGITALNA KNJIŽNICA'
+        : permission === 'karta'
+        ? 'KARTA RODOSLOVNIH ISTRAŽIVANJA'
         : permission === 'ai_library'
         ? 'AI KNJIŽNICA'
         : permission

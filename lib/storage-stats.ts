@@ -9,6 +9,7 @@ import {
   getDigitalLibraryDbPath,
   getMailcrawlDbPath,
   getPhysicalLibraryDbPath,
+  getKartaDbPath,
 } from './db-path'
 
 const Database = (DatabaseConstructor as any).default || DatabaseConstructor
@@ -22,7 +23,7 @@ export interface TableStorageStat {
 }
 
 export interface DatabaseStorageInfo {
-  key: 'app' | 'physical_library' | 'digital_library' | 'mailcrawl' | 'company_scraper'
+  key: 'app' | 'physical_library' | 'digital_library' | 'karta' | 'mailcrawl' | 'company_scraper'
   label: string
   fileName: string
   path: string
@@ -151,6 +152,11 @@ const MODULE_SPECS: Record<string, ModuleSpec> = {
     key: 'digital_library',
     label: 'Digitalna knjižnica (pretraga)',
     description: 'Odvojena baza digital_library.db (digitalne knjige, OCR stranice, FTS5 indeks, povijest pretraga)',
+  },
+  karta: {
+    key: 'karta',
+    label: 'Karta rodoslovnih istraživanja',
+    description: 'Odvojena baza karta.db (istraživači, upisi, prezimena, prijave, zahtjevi za kontakt, slojevi i geocode cache)',
   },
   archive_contacts: {
     key: 'archive_contacts',
@@ -683,6 +689,7 @@ export function collectStorageStats(): StorageStatsReport {
   const appDbPath = getAppDbPath()
   const physDbPath = getPhysicalLibraryDbPath()
   const digDbPath = getDigitalLibraryDbPath()
+  const kartaDbPath = getKartaDbPath()
   const mailcrawlDbPath = process.env.MAILCRAWL_DATABASE_PATH || getMailcrawlDbPath()
   const scraperDbPath = getCompanyScraperDbPath()
 
@@ -690,6 +697,7 @@ export function collectStorageStats(): StorageStatsReport {
     inspectSqliteDatabase('app', 'Glavna CMS baza (app.db)', appDbPath),
     inspectSqliteDatabase('physical_library', 'Fizička knjižnica (physical_library.db)', physDbPath),
     inspectSqliteDatabase('digital_library', 'Digitalna knjižnica (digital_library.db)', digDbPath),
+    inspectSqliteDatabase('karta', 'Karta istraživanja (karta.db)', kartaDbPath),
     inspectSqliteDatabase('mailcrawl', 'Donacije i kampanje (mailcrawl.db)', mailcrawlDbPath),
     inspectSqliteDatabase('company_scraper', 'Scraper registra tvrtki (company_scraper.db)', scraperDbPath),
   ]
@@ -755,6 +763,8 @@ export function collectStorageStats(): StorageStatsReport {
         modKey = 'library'
       } else if (dbInfo.key === 'digital_library') {
         modKey = 'digital_library'
+      } else if (dbInfo.key === 'karta') {
+        modKey = 'karta'
       } else if (dbInfo.key === 'mailcrawl') {
         modKey = 'donations'
       } else if (dbInfo.key === 'company_scraper') {
