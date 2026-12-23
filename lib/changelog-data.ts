@@ -44,7 +44,7 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       },
       {
         type: "novo",
-        text: "Dodana javna međustranica /treelab (app/treelab/page.tsx, components/treelab/copy-link-button.tsx, components/auth-gate.tsx) za pristup vanjskom alatu TreeLab (https://treelab.jernealogy.com/) u novoj kartici preglednika, uz SEO/Open Graph metapodatke, gumb za kopiranje poveznice i jasno navođenje izvora."
+        text: "Dodana i proširena javna međustranica /treelab (app/treelab/page.tsx, components/treelab/copy-link-button.tsx, components/treelab/screenshot-gallery.tsx, public/treelab/*.png, components/auth-gate.tsx) s detaljnim hrvatskim objašnjenjem vanjskog alata TreeLab (https://treelab.jernealogy.com/), prikazom 4 glavne skupine značajki, uputom u 3 koraka, galerijom od 4 stvarne snimke zaslona s uvećanjem (lightbox), SEO/Open Graph metapodacima (uklj. og:image) i gumbom za kopiranje poveznice."
       },
       {
         type: "novo",
