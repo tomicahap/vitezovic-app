@@ -33,7 +33,7 @@ export async function GET(
   const row = db
     .prepare(
       `SELECT cr.id, cr.requester_name, cr.message, cr.status, cr.expires_at, cr.created_at,
-              r.ir_code, r.phone, r.share_phone_allowed,
+              r.ir_code, r.phone, r.share_phone_allowed, r.is_deceased,
               e.place_name
        FROM map_contact_requests cr
        INNER JOIN map_researchers r ON r.id = cr.researcher_id
@@ -45,6 +45,12 @@ export async function GET(
 
   if (!row) {
     return NextResponse.json({ error: 'Zahtjev nije pronađen.' }, { status: 404 })
+  }
+  if (Boolean(row.is_deceased)) {
+    return NextResponse.json(
+      { error: 'Ovaj istraživač je označen kao preminuo i kontaktiranje više nije moguće.' },
+      { status: 400 }
+    )
   }
 
   // Namjerno NE vraća requester_email ni requester_phone prije odobrenja!
@@ -88,7 +94,7 @@ export async function POST(
     const row = db
       .prepare(
         `SELECT cr.*, r.ir_code, r.first_name, r.last_name, r.email AS researcher_email,
-                r.phone AS researcher_phone, r.share_phone_allowed,
+                r.phone AS researcher_phone, r.share_phone_allowed, r.is_deceased,
                 e.place_name
          FROM map_contact_requests cr
          INNER JOIN map_researchers r ON r.id = cr.researcher_id
@@ -100,6 +106,12 @@ export async function POST(
 
     if (!row) {
       return NextResponse.json({ error: 'Zahtjev nije pronađen.' }, { status: 404 })
+    }
+    if (Boolean(row.is_deceased)) {
+      return NextResponse.json(
+        { error: 'Ovaj istraživač je označen kao preminuo i kontaktiranje više nije moguće.' },
+        { status: 400 }
+      )
     }
 
     const researcherNote = cleanWs(body?.researcher_note || '').slice(0, 1000) || null

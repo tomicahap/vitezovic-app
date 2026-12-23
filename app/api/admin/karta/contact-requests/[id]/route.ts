@@ -24,7 +24,7 @@ export async function PATCH(
   const db = getKartaDb()
   const row = db
     .prepare(
-      `SELECT cr.*, r.ir_code, r.first_name, r.last_name, r.email AS researcher_email, e.place_name
+      `SELECT cr.*, r.ir_code, r.first_name, r.last_name, r.email AS researcher_email, r.is_deceased, e.place_name
        FROM map_contact_requests cr
        INNER JOIN map_researchers r ON r.id = cr.researcher_id
        LEFT JOIN map_research_entries e ON e.id = cr.entry_id
@@ -35,6 +35,12 @@ export async function PATCH(
   if (!row) return NextResponse.json({ error: 'Zahtjev nije pronađen.' }, { status: 404 })
 
   if (action === 'REMIND') {
+    if (Boolean(row.is_deceased)) {
+      return NextResponse.json(
+        { error: 'Istraživač je označen kao preminuo — slanje podsjetnika nije dopušteno.' },
+        { status: 400 }
+      )
+    }
     const newExp = row.expires_at || new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString()
     const { rawToken } = generateActionToken('CONTACT_APPROVAL', reqId, 7 * 24, db)
     const approvalUrl = `${getPublicBaseUrl(request)}/karta/zahtjev/${rawToken}`

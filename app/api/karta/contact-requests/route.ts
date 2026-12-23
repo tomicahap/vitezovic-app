@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
     const db = getKartaDb()
     const researcher = db
       .prepare(
-        `SELECT id, ir_code, first_name, last_name, email
+        `SELECT id, ir_code, first_name, last_name, email, is_deceased
          FROM map_researchers
          WHERE upper(ir_code) = upper(?) AND status != 'ARCHIVED'
          LIMIT 1`
@@ -83,6 +83,12 @@ export async function POST(request: NextRequest) {
 
     if (!researcher) {
       return NextResponse.json({ error: 'Istraživač nije pronađen.' }, { status: 404 })
+    }
+    if (Boolean(researcher.is_deceased)) {
+      return NextResponse.json(
+        { error: 'Ovaj istraživač je označen kao preminuo i više ga nije moguće kontaktirati.' },
+        { status: 400 }
+      )
     }
 
     let placeName = 'Sva istraživanja'

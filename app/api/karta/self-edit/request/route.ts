@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
       .prepare(
         `SELECT id, ir_code, first_name, last_name, email
          FROM map_researchers
-         WHERE lower(email) = lower(?) AND status != 'ARCHIVED'
+         WHERE lower(email) = lower(?) AND status != 'ARCHIVED' AND COALESCE(is_deceased, 0) = 0
          ORDER BY ir_code ASC`
       )
       .all(email) as Array<{ id: number; ir_code: string; first_name: string; last_name: string; email: string }>

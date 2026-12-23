@@ -42,6 +42,7 @@ import {
 import { formatDateDMY } from "@/lib/utils"
 import { formatIsoDateToDMY } from "@/lib/karta/normalize"
 import type { PublicLayerDto } from "@/lib/karta/public-dto"
+import { AdminKartaLayersPanel } from "./admin-karta-layers-panel"
 
 const MiniPinPickerMap = dynamic(() => import("./mini-pin-picker-map"), { ssr: false })
 
@@ -111,7 +112,8 @@ export function AdminKartaDashboard() {
       } else if (activeTab === "podaci") {
         if (dataSubView === "researchers") {
           const sp = new URLSearchParams()
-          if (researchersStatus) sp.set("status", researchersStatus)
+          if (researchersStatus === "DECEASED") sp.set("deceased", "1")
+          else if (researchersStatus) sp.set("status", researchersStatus)
           if (researchersQuery.trim()) sp.set("q", researchersQuery.trim())
           const res = await fetch(`/api/admin/karta/researchers?${sp}`, { cache: "no-store" })
           if (res.ok) setResearchers((await res.json()).researchers || [])
@@ -130,7 +132,11 @@ export function AdminKartaDashboard() {
   }, [loadOverview, dataSubView, researchersStatus, researchersQuery, entriesFilterReview, entriesFilterMissing, entriesQuery])
 
   const openResearcherDetail = async (r: any) => {
-    setEditResearcher({ ...r, share_phone_allowed: Boolean(r.share_phone_allowed) })
+    setEditResearcher({
+      ...r,
+      share_phone_allowed: Boolean(r.share_phone_allowed),
+      is_deceased: Boolean(r.is_deceased),
+    })
     setResDetailEntries([])
     setResDetailContacts([])
     setLoadingResDetail(true)
@@ -139,7 +145,11 @@ export function AdminKartaDashboard() {
       if (res.ok) {
         const d = await res.json()
         if (d.researcher) {
-          setEditResearcher({ ...d.researcher, share_phone_allowed: Boolean(d.researcher.share_phone_allowed) })
+          setEditResearcher({
+            ...d.researcher,
+            share_phone_allowed: Boolean(d.researcher.share_phone_allowed),
+            is_deceased: Boolean(d.researcher.is_deceased),
+          })
         }
         setResDetailEntries(d.entries || [])
         setResDetailContacts(d.contactRequests || [])
@@ -164,6 +174,8 @@ export function AdminKartaDashboard() {
           phone: editResearcher.phone,
           start_year: Number(editResearcher.start_year),
           share_phone_allowed: Boolean(editResearcher.share_phone_allowed),
+          is_deceased: Boolean(editResearcher.is_deceased),
+          deceased_note: editResearcher.deceased_note || "",
           status: editResearcher.status,
           admin_note: editResearcher.admin_note,
         }),
@@ -710,6 +722,7 @@ export function AdminKartaDashboard() {
                   <option value="ACTIVE">ACTIVE</option>
                   <option value="NEEDS_REVIEW">NEEDS_REVIEW</option>
                   <option value="ARCHIVED">ARCHIVED</option>
+                  <option value="DECEASED">† Preminuli istraživači</option>
                 </select>
                 <span className="text-xs text-muted-foreground ml-auto">
                   Prikazano: <strong className="text-foreground">{researchers.length}</strong> istraživača
@@ -743,8 +756,10 @@ export function AdminKartaDashboard() {
                           </td>
                         </tr>
                       ) : (
-                        researchers.map((r) => (
-                          <tr key={r.id} className="hover:bg-[#FBF9F6]">
+                        researchers.map((r) => {
+                          const isDec = Boolean(r.is_deceased)
+                          return (
+                          <tr key={r.id} className={isDec ? "bg-slate-100/90 text-slate-600 hover:bg-slate-200/60" : "hover:bg-[#FBF9F6]"}>
                             <td className="px-3 py-2 font-mono font-bold text-[#1E3A5F] whitespace-nowrap">
                               <a
                                 href={`/karta?ir=${encodeURIComponent(r.ir_code)}`}
@@ -758,7 +773,15 @@ export function AdminKartaDashboard() {
                               </a>
                             </td>
                             <td className="px-3 py-2 font-semibold text-[#1B2B36] whitespace-nowrap">
-                              {r.first_name} {r.last_name}
+                              <span className="inline-flex items-center gap-1.5">
+                                {isDec && <span title="Preminuo/la" className="text-slate-900 font-bold">†</span>}
+                                <span>{r.first_name} {r.last_name}</span>
+                              </span>
+                              {isDec && (
+                                <div className="text-[10px] font-bold text-slate-700">
+                                  Kontakt onemogućen
+                                </div>
+                              )}
                             </td>
                             <td className="px-3 py-2">
                               <div>{r.email}</div>
@@ -818,7 +841,8 @@ export function AdminKartaDashboard() {
                               </Button>
                             </td>
                           </tr>
-                        ))
+                          )
+                        })
                       )}
                     </tbody>
                   </table>
@@ -909,29 +933,12 @@ export function AdminKartaDashboard() {
         </div>
       )}
 
-      {/* TAB 5: Slojevi */}
+      {/* TAB 5: Slojevi (geokodiranje i ručni pin) */}
       {!loading && tab === "slojevi" && (
-        <div className="grid md:grid-cols-2 gap-4">
-          {(overview?.layers || []).map((l: PublicLayerDto) => (
-            <Card key={l.slug} className="bg-white">
-              <CardContent className="p-4 flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <span className="h-4 w-4 rounded-full mt-1 shrink-0 border" style={{ backgroundColor: l.color_hex }} />
-                  <div>
-                    <div className="font-bold text-sm text-[#1B2B36]">{l.label_hr}</div>
-                    <div className="text-xs text-muted-foreground font-mono">{l.slug}</div>
-                    <div className="text-xs mt-1">
-                      Ukupno: <strong>{l.feature_count}</strong> • S koordinatama: <strong>{l.coords_count}</strong> • Za geokodiranje: <strong>{l.needs_geocoding}</strong>
-                    </div>
-                  </div>
-                </div>
-                <Link href="/admin/karta/uvoz">
-                  <Button size="sm" variant="outline" className="rounded-full text-xs">Osvježi</Button>
-                </Link>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        <AdminKartaLayersPanel
+          layers={(overview?.layers || []) as PublicLayerDto[]}
+          onLayersChanged={loadOverview}
+        />
       )}
 
       {/* TAB 6: Izvoz / Backup */}
@@ -1121,6 +1128,35 @@ export function AdminKartaDashboard() {
                   />
                   Dopušta dijeljenje telefona pri odobrenju kontakta (inače samo e-mail)
                 </label>
+
+                <div className="rounded-xl border-2 border-slate-300 bg-slate-50/90 p-3.5 space-y-2">
+                  <label className="flex items-start gap-2.5 text-xs font-bold text-slate-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={Boolean(editResearcher.is_deceased)}
+                      onChange={(e) => setEditResearcher({ ...editResearcher, is_deceased: e.target.checked })}
+                    />
+                    <span>
+                      † Istraživač je preminuo/la (onemogući kontaktiranje)
+                      <span className="block font-normal text-[11px] text-slate-600 mt-0.5">
+                        Istraživanja ostaju trajno prikazana na karti, ali se gumb „Zatraži kontakt” skriva i
+                        sustav trajno blokira sve zahtjeve za kontakt, podsjetnike i linkove za samoposlužnu izmjenu.
+                      </span>
+                    </span>
+                  </label>
+                  {Boolean(editResearcher.is_deceased) && (
+                    <div className="space-y-1 pt-1">
+                      <Label className="text-[11px] text-slate-700">Napomena o smrti (privatno, npr. godina / izvor)</Label>
+                      <Input
+                        value={editResearcher.deceased_note || ""}
+                        onChange={(e) => setEditResearcher({ ...editResearcher, deceased_note: e.target.value })}
+                        placeholder="npr. preminuo 2024. — obavijest obitelji"
+                        className="bg-white text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
 
                 <div className="space-y-1">
                   <Label className="text-xs">Interna napomena administratora (privatno)</Label>

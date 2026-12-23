@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
       db
         .prepare(
           `SELECT r.ir_code, e.entry_date, r.first_name, r.last_name, r.email, r.phone,
-                  r.start_year, e.country, e.place_name, e.geocode_query, e.parish,
+                  r.start_year, r.is_deceased, e.country, e.place_name, e.geocode_query, e.parish,
                   e.religions_json, e.surnames_raw, e.sources_json,
                   e.latitude, e.longitude, e.coord_source, e.geocode_precision,
                   e.status, e.review_note
@@ -72,6 +72,7 @@ export async function GET(request: NextRequest) {
       'e-mail': e.email,
       'Broj telefona': e.phone || '',
       'Od kada se bavite rodoslovljem?': e.start_year,
+      Preminuo: e.is_deceased ? 'DA' : 'NE',
       Država: e.country,
       Mjesto: e.place_name,
       'Geocode upit': e.geocode_query || '',

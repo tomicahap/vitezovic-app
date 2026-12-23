@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireKartaAdminAccess } from '@/lib/module-auth-server'
 import { getKartaDb } from '@/lib/karta/db'
+import { DatabaseService } from '@/lib/database'
 import { cleanEmailInput, cleanWs } from '@/lib/karta/normalize'
 import { TrashService } from '@/lib/trash'
 
@@ -65,10 +66,13 @@ export async function GET(request: NextRequest) {
 
   const q = cleanWs(request.nextUrl.searchParams.get('q') || '').toLowerCase()
   const status = request.nextUrl.searchParams.get('status') || ''
+  const deceasedParam = request.nextUrl.searchParams.get('deceased') || ''
 
   const where: string[] = []
   const params: any[] = []
-  if (status) {
+  if (deceasedParam === '1' || deceasedParam === 'true') {
+    where.push('COALESCE(r.is_deceased, 0) = 1')
+  } else if (status) {
     where.push('r.status = ?')
     params.push(status)
   }
@@ -113,10 +117,18 @@ export async function PATCH(request: NextRequest) {
   if (!existing) return NextResponse.json({ error: 'Istraživač nije pronađen.' }, { status: 404 })
 
   const status = ['ACTIVE', 'ARCHIVED', 'NEEDS_REVIEW'].includes(body.status) ? body.status : existing.status
+  const prevDeceased = Boolean(existing.is_deceased)
+  const nextDeceased = body.is_deceased !== undefined ? (body.is_deceased ? 1 : 0) : (existing.is_deceased ? 1 : 0)
+  const nextDeceasedNote =
+    body.deceased_note !== undefined
+      ? (cleanWs(body.deceased_note) || null)
+      : (existing.deceased_note || null)
+
   db.prepare(
     `UPDATE map_researchers
      SET first_name = ?, last_name = ?, email = ?, phone = ?, start_year = ?,
-         share_phone_allowed = ?, status = ?, admin_note = ?, updated_at = datetime('now')
+         share_phone_allowed = ?, status = ?, is_deceased = ?, deceased_note = ?,
+         admin_note = ?, updated_at = datetime('now')
      WHERE id = ?`
   ).run(
     cleanWs(body.first_name ?? existing.first_name),
@@ -126,9 +138,24 @@ export async function PATCH(request: NextRequest) {
     Number(body.start_year ?? existing.start_year),
     body.share_phone_allowed !== undefined ? (body.share_phone_allowed ? 1 : 0) : existing.share_phone_allowed,
     status,
+    nextDeceased,
+    nextDeceasedNote,
     body.admin_note !== undefined ? (cleanWs(body.admin_note) || null) : existing.admin_note,
     id
   )
+
+  if (prevDeceased !== Boolean(nextDeceased)) {
+    try {
+      DatabaseService.insertLog({
+        action: nextDeceased ? 'Karta: Istraživač označen kao preminuo' : 'Karta: Uklonjena oznaka preminulog istraživača',
+        user: auth.actor.name,
+        userId: auth.actor.id,
+        role: auth.actor.role,
+        details: `${existing.ir_code} (${existing.first_name} ${existing.last_name})${nextDeceasedNote ? ` — napomena: ${nextDeceasedNote}` : ''}`,
+        timestamp: new Date().toISOString(),
+      })
+    } catch {}
+  }
 
   return NextResponse.json({ ok: true })
 }

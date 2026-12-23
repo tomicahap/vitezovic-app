@@ -44,6 +44,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       },
       {
         type: "novo",
+        text: "Karta rodoslovnih istraživanja — oznaka preminulih istraživača i geokodiranje / ručni pin slojeva (lib/karta/db.ts shema v2, lib/karta/layer-features.ts, lib/karta/layer-geocode-job.ts, app/api/admin/karta/layers/[slug]/features/route.ts, app/api/admin/karta/layers/geocode-job/route.ts, components/karta/admin-karta-layers-panel.tsx): u administraciji je moguće označiti istraživača kao preminulog (†) uz privatnu napomenu i filter, čime se na javnoj karti skriva gumb „Zatraži kontakt” te se trajno blokiraju zahtjevi za kontakt, podsjetnici i slanje linkova za samoposlužnu izmjenu. Referentni slojevi dobili su pozadinsko Nominatim geokodiranje (max 1 req/s + trajni cache, preskače generičke stavke bez pina) i interaktivno ručno označavanje mjesta (Pin Picker) s izravnim spremanjem u GeoJSON."
+      },
+      {
+        type: "novo",
         text: "Novi modul „Rodoslovni indeks” (/indeks i /admin/indeks — lib/indeks/service.ts, lib/indeks/emails.ts, app/api/indeks/*, app/api/admin/indeks/*, shema app.db v47 indeks_submissions): javna stranica s objašnjenjem Hrvatskog rodoslovnog indeksa (https://indeks.rodoslovlje.hr/) i obrascem za dostavu GEDCOM (.ged/.gedcom), ZIP, RAR, 7z i ostalih datoteka do 25 MB (ili poveznice za veće datoteke) bez automatske daljnje obrade. Prijave stižu na e-mail društva (uz privitak do 15 MB i automatsku potvrdu pošiljatelju) i spremaju se u administracijsku evidenciju zaštićenu ovlašću indeks (uz sigurno preuzimanje, zaštitu /api/uploads/indeks_*, ponovno/testno slanje, Smeće, Backup/Dry-Run, Brojač prostora i automatsku uključenost u /metrics)."
       },
       {

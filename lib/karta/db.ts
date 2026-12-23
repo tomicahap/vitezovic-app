@@ -5,7 +5,7 @@ import { getKartaDbPath } from '@/lib/db-path'
 
 const SqliteDatabase = (DatabaseConstructor as any).default || DatabaseConstructor
 
-export const KARTA_SCHEMA_VERSION = 1
+export const KARTA_SCHEMA_VERSION = 2
 
 const globalForKarta = globalThis as unknown as {
   __hrdKartaDb?: Database.Database
@@ -87,6 +87,8 @@ export function ensureKartaSchema(conn: Database.Database): void {
         gdpr_consent_ver    TEXT NOT NULL DEFAULT 'v1',
         status              TEXT NOT NULL DEFAULT 'ACTIVE'
                             CHECK (status IN ('ACTIVE','ARCHIVED','NEEDS_REVIEW')),
+        is_deceased         INTEGER NOT NULL DEFAULT 0,
+        deceased_note       TEXT,
         admin_note          TEXT,
         enrolled_at         TEXT NOT NULL,
         import_batch_id     INTEGER REFERENCES map_import_batches(id) ON DELETE SET NULL,
@@ -216,6 +218,8 @@ export function ensureKartaSchema(conn: Database.Database): void {
 
   ensureColumn(conn, 'map_layers', 'needs_geocoding', 'INTEGER NOT NULL DEFAULT 0')
   ensureColumn(conn, 'map_layers', 'unmappable_json', "TEXT NOT NULL DEFAULT '[]'")
+  ensureColumn(conn, 'map_researchers', 'is_deceased', 'INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(conn, 'map_researchers', 'deceased_note', 'TEXT')
   try {
     conn.pragma(`user_version = ${KARTA_SCHEMA_VERSION}`)
   } catch {}

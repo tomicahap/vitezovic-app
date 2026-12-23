@@ -47,16 +47,19 @@ export function AdminKartaImport() {
   const layerInputRef = useRef<HTMLInputElement>(null)
 
   const [geoJob, setGeoJob] = useState<any>(null)
+  const [layerGeoJob, setLayerGeoJob] = useState<any>(null)
 
   const loadMeta = useCallback(async () => {
-    const [bRes, lRes, gRes] = await Promise.all([
+    const [bRes, lRes, gRes, lgRes] = await Promise.all([
       fetch("/api/admin/karta/import/batches", { cache: "no-store" }),
       fetch("/api/admin/karta/layers", { cache: "no-store" }),
       fetch("/api/admin/karta/geocode-job", { cache: "no-store" }),
+      fetch("/api/admin/karta/layers/geocode-job", { cache: "no-store" }),
     ])
     if (bRes.ok) setBatches((await bRes.json()).batches || [])
     if (lRes.ok) setLayers((await lRes.json()).layers || [])
     if (gRes.ok) setGeoJob(await gRes.json())
+    if (lgRes.ok) setLayerGeoJob(await lgRes.json())
   }, [])
 
   useEffect(() => {
@@ -64,13 +67,42 @@ export function AdminKartaImport() {
   }, [loadMeta])
 
   useEffect(() => {
-    if (!geoJob?.running) return
+    if (!geoJob?.running && !layerGeoJob?.running) return
     const t = setInterval(async () => {
-      const res = await fetch("/api/admin/karta/geocode-job", { cache: "no-store" })
-      if (res.ok) setGeoJob(await res.json())
+      if (geoJob?.running) {
+        const res = await fetch("/api/admin/karta/geocode-job", { cache: "no-store" })
+        if (res.ok) setGeoJob(await res.json())
+      }
+      if (layerGeoJob?.running) {
+        const res = await fetch("/api/admin/karta/layers/geocode-job", { cache: "no-store" })
+        if (res.ok) {
+          const next = await res.json()
+          setLayerGeoJob(next)
+          if (!next.running) loadMeta()
+        }
+      }
     }, 2000)
     return () => clearInterval(t)
-  }, [geoJob?.running])
+  }, [geoJob?.running, layerGeoJob?.running, loadMeta])
+
+  const triggerLayerGeocode = async (action: "start" | "stop") => {
+    const res = await fetch("/api/admin/karta/layers/geocode-job", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, slug: "all" }),
+    })
+    if (res.ok) {
+      setLayerGeoJob(await res.json())
+      toast.success(
+        action === "start"
+          ? "Pozadinsko geokodiranje referentnih slojeva pokrenuto."
+          : "Zaustavljanje geokodiranja slojeva zatraženo."
+      )
+    } else {
+      const d = await res.json().catch(() => ({}))
+      toast.error(d?.error || "Greška pri pokretanju geokodiranja slojeva.")
+    }
+  }
 
   const runPreview = async (f?: File | null, strat = strategy, mappingObj = customMap) => {
     const target = f ?? file
@@ -460,6 +492,55 @@ export function AdminKartaImport() {
               )}
             </div>
           )}
+
+          {/* Geokodiranje uvezenih slojeva i poveznica na ručni pin */}
+          <div className="rounded-xl border border-[#0288D1]/30 bg-sky-50/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="space-y-1">
+              <div className="font-bold text-[#1B2B36] flex items-center gap-1.5">
+                <Globe className="h-4 w-4 text-[#0288D1]" />
+                Geokodiranje uvezenih referentnih slojeva
+              </div>
+              <div>
+                Točaka bez koordinata u slojevima:{" "}
+                <strong>{layerGeoJob?.totalMissingAcrossLayers ?? layers.reduce((s, l) => s + Number(l.needs_geocoding || 0), 0)}</strong>
+                {" "}(preskače generičke stavke bez pina).
+              </div>
+              {layerGeoJob && (layerGeoJob.running || layerGeoJob.processedItems > 0) && (
+                <div className="font-mono text-[11px] text-muted-foreground">
+                  Status: {layerGeoJob.running ? "U TIJEKU" : "ZAVRŠENO/ZAUSTAVLJENO"} •{" "}
+                  {layerGeoJob.processedItems}/{layerGeoJob.totalItems} • Pronađeno: {layerGeoJob.foundCount} • Ažurirano: {layerGeoJob.updatedFeatures}
+                  {layerGeoJob.currentQuery ? ` • Trenutno: ${layerGeoJob.currentQuery}` : ""}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {layerGeoJob?.running ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-full border-red-300 text-red-700 bg-white"
+                  onClick={() => triggerLayerGeocode("stop")}
+                >
+                  <Square className="h-3.5 w-3.5 mr-1" /> Zaustavi
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="rounded-full bg-[#1E3A5F] text-white border border-[#D97706]"
+                  onClick={() => triggerLayerGeocode("start")}
+                >
+                  <Play className="h-3.5 w-3.5 mr-1" /> Geokodiraj slojeve
+                </Button>
+              )}
+              <Link href="/admin/karta">
+                <Button type="button" size="sm" variant="outline" className="rounded-full bg-white">
+                  Ručni pin (Slojevi)
+                </Button>
+              </Link>
+            </div>
+          </div>
         </CardContent>
       </Card>
 

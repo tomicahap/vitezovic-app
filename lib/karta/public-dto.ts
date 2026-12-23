@@ -25,6 +25,7 @@ export interface PublicMapEntryDto {
   geocode_precision: string
   place_norm: string
   parish_norm: string | null
+  is_deceased: boolean
 }
 
 export interface PublicLayerDto {
@@ -141,7 +142,8 @@ export function queryPublicKartaData(filters: PublicKartaFilters = {}) {
          e.coord_source,
          e.geocode_precision,
          e.place_norm,
-         e.parish_norm
+         e.parish_norm,
+         r.is_deceased
        FROM map_research_entries e
        INNER JOIN map_researchers r ON r.id = e.researcher_id
        WHERE e.status != 'HIDDEN'
@@ -185,6 +187,7 @@ export function queryPublicKartaData(filters: PublicKartaFilters = {}) {
     geocode_precision: String(row.geocode_precision || 'MISSING'),
     place_norm: String(row.place_norm || normalizeHr(row.place_name)),
     parish_norm: row.parish_norm ? String(row.parish_norm) : null,
+    is_deceased: Boolean(row.is_deceased),
   }))
 
   // Filter options iz cijelog javnog skupa

@@ -51,6 +51,12 @@ export async function POST(request: NextRequest) {
   const db = getKartaDb()
   const researcher = db.prepare('SELECT * FROM map_researchers WHERE upper(ir_code) = ? LIMIT 1').get(irCode) as any
   if (!researcher) return NextResponse.json({ error: `Istraživač ${irCode} nije pronađen.` }, { status: 404 })
+  if (Boolean(researcher.is_deceased)) {
+    return NextResponse.json(
+      { error: 'Istraživač je označen kao preminuo — nije moguće kreirati zahtjev za kontakt.' },
+      { status: 400 }
+    )
+  }
 
   const expiresAt = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString()
   const sendApprovalEmail = body?.send_approval_email !== false

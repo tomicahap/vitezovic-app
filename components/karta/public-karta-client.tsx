@@ -190,6 +190,10 @@ export function PublicKartaClient({ initialIr }: PublicKartaClientProps) {
   }
 
   const openContactModal = (irCode: string, entryId?: number | null, placeName?: string | null) => {
+    const isDeceased = allEntries.some(
+      (e) => e.ir_code.toUpperCase() === irCode.toUpperCase() && e.is_deceased
+    )
+    if (isDeceased) return
     trackAnalyticsEvent("karta_istrazivanja", "contact_modal_open", irCode)
     setContactTarget({
       irCode,
@@ -216,6 +220,7 @@ export function PublicKartaClient({ initialIr }: PublicKartaClientProps) {
       startYear: list[0].start_year,
       surnamesPreview: surnames.slice(0, 12),
       totalSurnames: surnames.length,
+      isDeceased: list.some((e) => e.is_deceased),
     }
   }, [selectedIr, allEntries])
 
@@ -312,14 +317,20 @@ export function PublicKartaClient({ initialIr }: PublicKartaClientProps) {
                 />
                 Prikaži samo odabranog
               </label>
-              <Button
-                size="sm"
-                onClick={() => openContactModal(selectedIr, null, null)}
-                className="rounded-full bg-[#1E3A5F] hover:bg-[#162C49] text-white border border-[#D97706] font-semibold"
-              >
-                <Mail className="h-3.5 w-3.5 mr-1.5" />
-                Zatraži kontakt
-              </Button>
+              {selectedIrSummary?.isDeceased ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-200 border border-slate-400 text-slate-800 px-3 py-1.5 text-xs font-semibold">
+                  † Istraživač preminuo — kontakt nije moguć
+                </span>
+              ) : (
+                <Button
+                  size="sm"
+                  onClick={() => openContactModal(selectedIr, null, null)}
+                  className="rounded-full bg-[#1E3A5F] hover:bg-[#162C49] text-white border border-[#D97706] font-semibold"
+                >
+                  <Mail className="h-3.5 w-3.5 mr-1.5" />
+                  Zatraži kontakt
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -621,14 +632,20 @@ export function PublicKartaClient({ initialIr }: PublicKartaClientProps) {
                             <MapPin className="h-3.5 w-3.5 mr-1 text-[#D97706]" />
                             Prikaži sva istraživanja ovog istraživača
                           </Button>
-                          <Button
-                            size="sm"
-                            onClick={() => openContactModal(item.ir_code, item.id, item.place_name)}
-                            className="w-full h-8 text-[11px] rounded-full bg-[#1E3A5F] hover:bg-[#162C49] text-white border border-[#D97706] font-semibold"
-                          >
-                            <Mail className="h-3.5 w-3.5 mr-1" />
-                            Zatraži kontakt
-                          </Button>
+                          {item.is_deceased ? (
+                            <div className="w-full py-1.5 px-3 rounded-full bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold text-center">
+                              † Istraživač preminuo — kontakt nije moguć
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              onClick={() => openContactModal(item.ir_code, item.id, item.place_name)}
+                              className="w-full h-8 text-[11px] rounded-full bg-[#1E3A5F] hover:bg-[#162C49] text-white border border-[#D97706] font-semibold"
+                            >
+                              <Mail className="h-3.5 w-3.5 mr-1" />
+                              Zatraži kontakt
+                            </Button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -780,15 +797,21 @@ export function PublicKartaClient({ initialIr }: PublicKartaClientProps) {
                         <td className="px-3 py-2 max-w-[260px]">{item.surnames_raw || "—"}</td>
                         <td className="px-3 py-2 max-w-[200px]">{item.sources.join(", ") || "—"}</td>
                         <td className="px-3 py-2 text-right whitespace-nowrap">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => openContactModal(item.ir_code, item.id, item.place_name)}
-                            className="h-7 rounded-full text-[11px] border-[#D97706] text-[#1E3A5F]"
-                          >
-                            <Mail className="h-3 w-3 mr-1" />
-                            Kontakt
-                          </Button>
+                          {item.is_deceased ? (
+                            <span className="inline-flex items-center rounded-full bg-slate-100 border border-slate-300 text-slate-700 px-2.5 py-1 text-[11px] font-semibold">
+                              † Preminuo
+                            </span>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openContactModal(item.ir_code, item.id, item.place_name)}
+                              className="h-7 rounded-full text-[11px] border-[#D97706] text-[#1E3A5F]"
+                            >
+                              <Mail className="h-3 w-3 mr-1" />
+                              Kontakt
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     ))

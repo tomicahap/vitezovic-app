@@ -845,7 +845,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
       {
         title: "3. Administracija (/admin/karta, /admin/karta/unos, /admin/karta/uvoz)",
         description:
-          "Zaštićena ovlašću can_manage_karta (Karta rodoslovnih istraživanja u Postavke -> Prava pristupa). Omogućuje odobravanje prijava (atomski brojač IR-0142+), usporedbu izmjena prije → poslije, ručni unos zahtjeva za kontakt, pregled NEEDS_REVIEW zapisa, ručni upis jedan po jedan, skupni uvoz (.xlsx/.xls/.csv do 10 MB) s dry-run pretpregledom i Rollbackom, osvježavanje KMZ/KML/GeoJSON slojeva i pozadinsko Nominatim geokodiranje."
+          "Zaštićena ovlašću can_manage_karta (Karta rodoslovnih istraživanja u Postavke -> Prava pristupa). Omogućuje odobravanje prijava (atomski brojač IR-0142+), usporedbu izmjena prije → poslije, ručni unos zahtjeva za kontakt, označavanje preminulih istraživača (†, čime se trajno blokira svako kontaktiranje), pregled NEEDS_REVIEW zapisa, ručni upis jedan po jedan, skupni uvoz (.xlsx/.xls/.csv do 10 MB) s dry-run pretpregledom i Rollbackom, osvježavanje KMZ/KML/GeoJSON slojeva, pozadinsko Nominatim geokodiranje istraživača i uvezenih referentnih slojeva te ručno postavljanje pinova za svako mjesto u sloju."
       }
     ]
   },
