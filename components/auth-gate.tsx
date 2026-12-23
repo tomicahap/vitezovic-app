@@ -26,7 +26,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       pathname?.startsWith("/pristupnica") ||
       pathname?.startsWith("/registracija") ||
       pathname?.startsWith("/karta") ||
-      pathname?.startsWith("/indeks")
+      pathname?.startsWith("/indeks") ||
+      pathname?.startsWith("/treelab")
   )
 
   // Lagana periodička sinkronizacija statusa sustava (/api/system/status ~150 B)
@@ -82,6 +83,11 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
     return () => window.clearTimeout(timer)
   }, [isLoading, isSettingsLoaded, isAuthenticated, user?.id, user?.role, user])
+
+  // Javna međustranica /treelab renderira se odmah u SSR HTML-u (bez BootSplash ekrana)
+  if (pathname?.startsWith("/treelab")) {
+    return <>{children}</>
+  }
 
   if (
     isLoading ||

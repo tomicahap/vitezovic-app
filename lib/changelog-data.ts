@@ -44,6 +44,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       },
       {
         type: "novo",
+        text: "Dodana javna međustranica /treelab (app/treelab/page.tsx, components/treelab/copy-link-button.tsx, components/auth-gate.tsx) za pristup vanjskom alatu TreeLab (https://treelab.jernealogy.com/) u novoj kartici preglednika, uz SEO/Open Graph metapodatke, gumb za kopiranje poveznice i jasno navođenje izvora."
+      },
+      {
+        type: "novo",
         text: "Karta rodoslovnih istraživanja — oznaka preminulih istraživača i geokodiranje / ručni pin slojeva (lib/karta/db.ts shema v2, lib/karta/layer-features.ts, lib/karta/layer-geocode-job.ts, app/api/admin/karta/layers/[slug]/features/route.ts, app/api/admin/karta/layers/geocode-job/route.ts, components/karta/admin-karta-layers-panel.tsx): u administraciji je moguće označiti istraživača kao preminulog (†) uz privatnu napomenu i filter, čime se na javnoj karti skriva gumb „Zatraži kontakt” te se trajno blokiraju zahtjevi za kontakt, podsjetnici i slanje linkova za samoposlužnu izmjenu. Referentni slojevi dobili su pozadinsko Nominatim geokodiranje (max 1 req/s + trajni cache, preskače generičke stavke bez pina) i interaktivno ručno označavanje mjesta (Pin Picker) s izravnim spremanjem u GeoJSON."
       },
       {
