@@ -2,6 +2,7 @@ import 'server-only'
 import { getDigitalLibraryDb } from '@/lib/digital-library-db'
 import { getKartaDb } from '@/lib/karta/db'
 import { getAppDb } from '@/lib/database'
+import { getAnalyticsDb } from './db'
 import { cleanSurnameForStats } from '@/lib/karta/normalize'
 
 export interface DigitalLibraryDomainStats {
@@ -412,6 +413,127 @@ export function getIndeksDomainStats(fromDate?: string | null, toDate?: string |
     }
   } catch (err) {
     console.warn('[Analytics] Rodoslovni indeks stats upozorenje:', err)
+    return empty
+  }
+}
+
+export interface TreeLabDomainStats {
+  available: boolean
+  visitsInPeriod: number
+  uniqueVisitorsInPeriod: number
+  outboundClicksInPeriod: number
+  uniqueClickersInPeriod: number
+  ctrVisitsPct: number
+  ctrVisitorsPct: number
+  visitsAllTime: number
+  uniqueVisitorsAllTime: number
+  outboundClicksAllTime: number
+  uniqueClickersAllTime: number
+  byPlacement: Array<{ placement: string; count: number }>
+}
+
+export function getTreeLabDomainStats(fromDate?: string | null, toDate?: string | null): TreeLabDomainStats {
+  const empty: TreeLabDomainStats = {
+    available: false,
+    visitsInPeriod: 0,
+    uniqueVisitorsInPeriod: 0,
+    outboundClicksInPeriod: 0,
+    uniqueClickersInPeriod: 0,
+    ctrVisitsPct: 0,
+    ctrVisitorsPct: 0,
+    visitsAllTime: 0,
+    uniqueVisitorsAllTime: 0,
+    outboundClicksAllTime: 0,
+    uniqueClickersAllTime: 0,
+    byPlacement: [],
+  }
+  try {
+    const db = getAnalyticsDb()
+
+    const vWhere: string[] = ["project_slug = 'treelab'"]
+    const vArgs: any[] = []
+    if (fromDate) {
+      vWhere.push('visit_date >= ?')
+      vArgs.push(fromDate)
+    }
+    if (toDate) {
+      vWhere.push('visit_date <= ?')
+      vArgs.push(toDate)
+    }
+    const vPeriod = db
+      .prepare(
+        `SELECT COUNT(*) as c, COUNT(DISTINCT visitor_hash) as u
+         FROM analytics_visits WHERE ${vWhere.join(' AND ')}`
+      )
+      .get(...vArgs) as any
+
+    const vAll = db
+      .prepare(
+        `SELECT COUNT(*) as c, COUNT(DISTINCT visitor_hash) as u
+         FROM analytics_visits WHERE project_slug = 'treelab'`
+      )
+      .get() as any
+
+    const eWhere: string[] = ["project_slug = 'treelab'", "event_type = 'outbound_click'"]
+    const eArgs: any[] = []
+    if (fromDate) {
+      eWhere.push('event_date >= ?')
+      eArgs.push(fromDate)
+    }
+    if (toDate) {
+      eWhere.push('event_date <= ?')
+      eArgs.push(toDate)
+    }
+    const ePeriod = db
+      .prepare(
+        `SELECT COUNT(*) as c, COUNT(DISTINCT COALESCE(NULLIF(session_id,''), CAST(id AS TEXT))) as u
+         FROM analytics_events WHERE ${eWhere.join(' AND ')}`
+      )
+      .get(...eArgs) as any
+
+    const eAll = db
+      .prepare(
+        `SELECT COUNT(*) as c, COUNT(DISTINCT COALESCE(NULLIF(session_id,''), CAST(id AS TEXT))) as u
+         FROM analytics_events WHERE project_slug = 'treelab' AND event_type = 'outbound_click'`
+      )
+      .get() as any
+
+    const byPlacement = (
+      db
+        .prepare(
+          `SELECT COALESCE(NULLIF(event_label, ''), 'ostalo') as placement, COUNT(*) as count
+           FROM analytics_events
+           WHERE ${eWhere.join(' AND ')}
+           GROUP BY placement
+           ORDER BY count DESC`
+        )
+        .all(...eArgs) as Array<{ placement: string; count: number }>
+    ).map((r) => ({ placement: r.placement, count: Number(r.count) }))
+
+    const visitsInPeriod = Number(vPeriod?.c || 0)
+    const uniqueVisitorsInPeriod = Number(vPeriod?.u || 0)
+    const outboundClicksInPeriod = Number(ePeriod?.c || 0)
+    const uniqueClickersInPeriod = Number(ePeriod?.u || 0)
+
+    return {
+      available: true,
+      visitsInPeriod,
+      uniqueVisitorsInPeriod,
+      outboundClicksInPeriod,
+      uniqueClickersInPeriod,
+      ctrVisitsPct: visitsInPeriod > 0 ? Math.round((outboundClicksInPeriod / visitsInPeriod) * 100) : 0,
+      ctrVisitorsPct:
+        uniqueVisitorsInPeriod > 0
+          ? Math.min(100, Math.round((uniqueClickersInPeriod / uniqueVisitorsInPeriod) * 100))
+          : 0,
+      visitsAllTime: Number(vAll?.c || 0),
+      uniqueVisitorsAllTime: Number(vAll?.u || 0),
+      outboundClicksAllTime: Number(eAll?.c || 0),
+      uniqueClickersAllTime: Number(eAll?.u || 0),
+      byPlacement,
+    }
+  } catch (err) {
+    console.warn('[Analytics] TreeLab stats upozorenje:', err)
     return empty
   }
 }

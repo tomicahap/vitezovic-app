@@ -10,6 +10,7 @@ import {
   Compass,
   ExternalLink,
   Filter,
+  GitBranch,
   Globe,
   Layers,
   Loader2,
@@ -261,6 +262,15 @@ export function PublicKartaClient({ initialIr }: PublicKartaClientProps) {
               >
                 <PencilLine className="h-4 w-4 mr-1.5" />
                 Ažuriraj moje podatke
+              </Button>
+            </Link>
+            <Link href="/treelab">
+              <Button
+                variant="outline"
+                className="min-h-10 rounded-full bg-white/10 hover:bg-white/20 text-white border-white/40 font-semibold px-4"
+              >
+                <GitBranch className="h-4 w-4 mr-1.5" />
+                TreeLab
               </Button>
             </Link>
           </div>

@@ -53,6 +53,9 @@ import {
 
 export type BulkDebtorFilter = "all" | "no_reminder" | "first_sent" | "ready_for_second"
 
+const isExpelledMember = (m?: Member | null) =>
+  Boolean(m?.expelled || m?.status === "expired" || m?.status_clana === "ISPISAN")
+
 interface PaymentReminderDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -86,6 +89,7 @@ export function PaymentReminderDialog({
 
   const [reminderStage, setReminderStage] = React.useState<1 | 2>(1)
   const [ignoreCooldown, setIgnoreCooldown] = React.useState(false)
+  const [excludeExpelled, setExcludeExpelled] = React.useState(true)
   const [bulkDebtorFilter, setBulkDebtorFilter] = React.useState<BulkDebtorFilter>("all")
 
   const [subject, setSubject] = React.useState("")
@@ -133,15 +137,43 @@ export function PaymentReminderDialog({
     [settings]
   )
 
-  // Svi nepodmireni članovi (uključuje i DUG i neaktivne/ispisane; isključuje preminule, DNC, počasne, oslobođene)
+  // Osnovni skup nepodmirenih članova prije primjene filtera za ispisane/odjavljene
+  const exclusionStats = React.useMemo(() => {
+    const source = debtorsList && debtorsList.length > 0 ? debtorsList : members
+    let deceasedCount = 0
+    let doNotContactCount = 0
+    let expelledCount = 0
+    for (const m of source) {
+      if (m.deceased) {
+        deceasedCount++
+        continue
+      }
+      if (!isMemberUnpaidForReminder(m)) continue
+      if (m.doNotContact) {
+        doNotContactCount++
+        continue
+      }
+      if (isExpelledMember(m)) {
+        expelledCount++
+      }
+    }
+    return { deceasedCount, doNotContactCount, expelledCount }
+  }, [debtorsList, members])
+
+  // Svi nepodmireni članovi (uvijek isključuje preminule, DNC, počasne, oslobođene; opcionalno isključuje ispisane/odjavljene)
   const allDebtors = React.useMemo(() => {
     if (mode === "single") return []
     const base =
       debtorsList && debtorsList.length > 0
         ? debtorsList
         : members.filter((m) => isMemberUnpaidForReminder(m))
-    return base.filter((m) => isMemberUnpaidForReminder(m) && !m.doNotContact)
-  }, [mode, debtorsList, members])
+    return base.filter((m) => {
+      if (m.deceased || m.doNotContact) return false
+      if (!isMemberUnpaidForReminder(m)) return false
+      if (excludeExpelled && isExpelledMember(m)) return false
+      return true
+    })
+  }, [mode, debtorsList, members, excludeExpelled])
 
   const debtorCounts = React.useMemo(() => {
     let noReminder = 0
@@ -206,6 +238,7 @@ export function PaymentReminderDialog({
       setReminderStage(defaultStage)
       setBulkDebtorFilter(defaultFilter)
       setIgnoreCooldown(false)
+      setExcludeExpelled(true)
       setSubject(tpl.subj)
       setCustomBody(tpl.body)
       setViewMode("preview")
@@ -217,7 +250,10 @@ export function PaymentReminderDialog({
       setTestEmailAddress(user?.email || settings?.smtpFrom || "")
 
       if (mode === "bulk") {
-        const initiallyFiltered = allDebtors.filter((d) => {
+        const defaultUnpaid = (debtorsList && debtorsList.length > 0 ? debtorsList : members).filter(
+          (m) => !m.deceased && !m.doNotContact && isMemberUnpaidForReminder(m) && !isExpelledMember(m)
+        )
+        const initiallyFiltered = defaultUnpaid.filter((d) => {
           const st = getMemberPaymentReminderState(d, cooldownDays)
           if (defaultFilter === "no_reminder") return !st.hasActiveReminder
           if (defaultFilter === "first_sent") return st.hasActiveReminder && st.activeCycleCount >= 1
@@ -474,6 +510,7 @@ export function PaymentReminderDialog({
         includeQr,
         reminderStage,
         ignoreCooldown,
+        excludeExpelled: mode === "bulk" ? excludeExpelled : false,
       }
 
       if (mode === "single" && member) {
@@ -633,7 +670,7 @@ export function PaymentReminderDialog({
                   </Badge>
                 </DialogTitle>
                 <DialogDescription className="text-xs text-[#F8FAFC]">
-                  Standardizirani HRD predložak (#1E3A5F / #7C2D12 / #D97706) · Hlađenje između 1. i 2. podsjetnika: {cooldownDays} dana · Uključuje DUG i neaktivne/ispisane članove
+                  Standardizirani HRD predložak (#1E3A5F / #7C2D12 / #D97706) · Hlađenje između 1. i 2. podsjetnika: {cooldownDays} dana · Preminuli i „Ne kontaktirati” uvijek su isključeni, ispisane/odjavljene možete isključiti filterom
                 </DialogDescription>
               </div>
             </div>
@@ -762,6 +799,28 @@ export function PaymentReminderDialog({
               </div>
 
               {/* POJEDINAČNI MOD */}
+              {mode === "single" && member && member.deceased && (
+                <div className="rounded-xl border-2 border-red-300 bg-red-50 p-3.5 text-xs text-red-950 space-y-1">
+                  <p className="font-bold text-red-900">
+                    Član je označen kao preminuo.
+                  </p>
+                  <p className="text-[11px] text-red-800">
+                    Slanje podsjetnika za članarinu preminulom članu trajno je onemogućeno.
+                  </p>
+                </div>
+              )}
+
+              {mode === "single" && member && !member.deceased && !member.doNotContact && isExpelledMember(member) && (
+                <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+                  <p className="font-bold text-amber-900">
+                    Upozorenje: Član je ispisan / odjavljen.
+                  </p>
+                  <p className="text-[11px] text-amber-800">
+                    Provjerite želi li osoba i dalje primati podsjetnike za članarinu prije slanja.
+                  </p>
+                </div>
+              )}
+
               {mode === "single" && member && member.doNotContact && (
                 <div className="rounded-xl border-2 border-red-300 bg-red-50 p-3.5 text-xs text-red-950 space-y-1">
                   <p className="font-bold text-red-900">
@@ -901,6 +960,42 @@ export function PaymentReminderDialog({
                         {chip.label}
                       </button>
                     ))}
+                  </div>
+
+                  {/* Filter isključenja ispisanih/odjavljenih + trajna zaštita preminulih i DNC */}
+                  <div className="rounded-lg border border-border bg-[#FBF9F6] p-2.5 space-y-2">
+                    <label
+                      htmlFor="excludeExpelledDebtors"
+                      className="flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer"
+                    >
+                      <Checkbox
+                        id="excludeExpelledDebtors"
+                        checked={excludeExpelled}
+                        onCheckedChange={(checked) => {
+                          const nextExclude = Boolean(checked)
+                          setExcludeExpelled(nextExclude)
+                          const baseSource =
+                            debtorsList && debtorsList.length > 0 ? debtorsList : members
+                          const nextPool = baseSource.filter((m) => {
+                            if (m.deceased || m.doNotContact) return false
+                            if (!isMemberUnpaidForReminder(m)) return false
+                            if (nextExclude && isExpelledMember(m)) return false
+                            const st = getMemberPaymentReminderState(m, cooldownDays)
+                            if (bulkDebtorFilter === "no_reminder" && st.hasActiveReminder) return false
+                            if (bulkDebtorFilter === "first_sent" && (!st.hasActiveReminder || st.activeCycleCount < 1)) return false
+                            if (bulkDebtorFilter === "ready_for_second" && !st.isReadyForSecond) return false
+                            return true
+                          })
+                          setSelectedBulkIds(computeSelectableIdsForStage(nextPool, reminderStage, ignoreCooldown))
+                        }}
+                      />
+                      <span>
+                        Isključi ispisane / odjavljene članove ({exclusionStats.expelledCount})
+                      </span>
+                    </label>
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      Preminuli (<strong>{exclusionStats.deceasedCount}</strong>) i „Ne kontaktirati” (<strong>{exclusionStats.doNotContactCount}</strong>) uvijek su trajno isključeni.
+                    </p>
                   </div>
 
                   {allDebtors.length > 3 && (
@@ -1195,6 +1290,7 @@ export function PaymentReminderDialog({
                   isSendingTest ||
                   (mode === "single" &&
                     (!member?.email ||
+                      Boolean(member?.deceased) ||
                       Boolean(member?.doNotContact) ||
                       (reminderStage === 2 && Boolean(singleMemberState?.isInCooldown) && !ignoreCooldown))) ||
                   (mode === "bulk" && selectedBulkIds.length === 0)

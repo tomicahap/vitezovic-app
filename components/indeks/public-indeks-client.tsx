@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileArchive,
   FileUp,
+  GitBranch,
   GitFork,
   Info,
   Link2,
@@ -225,6 +226,13 @@ export function PublicIndeksClient() {
               >
                 <MapIcon className="h-3.5 w-3.5" />
                 Javna karta istraživanja
+              </Link>
+              <Link
+                href="/treelab"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/30 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold px-4 py-2.5 transition-colors"
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                TreeLab
               </Link>
             </div>
           </div>

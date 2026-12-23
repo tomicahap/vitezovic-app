@@ -7,11 +7,28 @@ import { buildHrdMasterEmail, escapeHtml } from '@/lib/hrd-email-system'
 import { formatDateDMY } from '@/lib/utils'
 import { DoNotContactBlockedError, formatDoNotContactError } from '@/lib/do-not-contact'
 import { resolveServerSenderIdentity } from '@/lib/sender-role-server'
+import { requireModuleAccess } from '@/lib/module-auth-server'
+
+function getRequestIp(request: NextRequest): string {
+  const fwd = request.headers.get('x-forwarded-for')
+  if (fwd) return fwd.split(',')[0].trim()
+  return request.headers.get('x-real-ip') || 'nepoznat'
+}
 
 const memberService = new MemberService()
 const settingsService = new SettingsService()
 
 export async function POST(request: NextRequest) {
+  const auth = requireModuleAccess(request, 'members', {
+    requireEdit: true,
+    allowMemberAction: 'rodjendanske_cestitke',
+  })
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status })
+  }
+  const actor = auth.actor
+  const requestIp = getRequestIp(request)
+
   try {
     const settings = await settingsService.getSettings()
     if (!settings) {
@@ -36,6 +53,13 @@ export async function POST(request: NextRequest) {
     const member = await memberService.getMember(Number(memberId))
     if (!member) {
       return NextResponse.json({ error: 'Član nije pronađen.' }, { status: 404 })
+    }
+
+    if (!testOnly && member.deceased) {
+      return NextResponse.json(
+        { error: 'Slanje rođendanske čestitke preminulom članu nije dopušteno.' },
+        { status: 403 }
+      )
     }
 
     if (!testOnly && member.doNotContact) {
@@ -129,6 +153,17 @@ export async function POST(request: NextRequest) {
       } catch (logErr) {
         console.error(`Greška pri upisu aktivnosti za rođendansku čestitku člana ${member.id}:`, logErr)
       }
+    } else {
+      try {
+        DatabaseService.insertLog({
+          userId: actor.id,
+          userName: actor.name,
+          userRole: actor.role,
+          action: 'Testna rođendanska čestitka',
+          details: `Poslana [TEST] rođendanska čestitka (uzorak: ${member.name}) na ${targetRecipient} (IP: ${requestIp}).`,
+          timestamp: now,
+        })
+      } catch {}
     }
 
     return NextResponse.json({

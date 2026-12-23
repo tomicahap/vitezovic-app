@@ -29,6 +29,7 @@ import {
   Map as MapIcon,
   BarChart3,
   GitFork,
+  GitBranch,
 } from "lucide-react"
 import {
   Dialog,
@@ -90,6 +91,7 @@ const MODULE_ITEMS: Array<{
   { id: "karta_javna", label: "Javna karta istraživanja", href: "/karta", keywords: "javna karta prezimena mjesta familysearch", icon: MapIcon },
   { id: "indeks", label: "Rodoslovni indeks (evidencija)", href: "/admin/indeks", keywords: "rodoslovni indeks gedcom prijave datoteke zip", icon: GitFork },
   { id: "indeks_javna", label: "Rodoslovni indeks (slanje GEDCOM-a)", href: "/indeks", keywords: "gedcom zip slanje indeks rodoslovlje", icon: GitFork },
+  { id: "treelab", label: "TreeLab (analiza GEDCOM stabala)", href: "/treelab", keywords: "treelab gedcom stablo grafikon fan chart karte jernealogy vanjski alat", icon: GitBranch },
   { id: "archive", label: "Arhiv građe", href: "/archive", keywords: "dokumenti arhiva građa kontakti članovi preuzimanje", icon: Archive },
   { id: "gmail", label: "E-pošta (Inbox)", href: "/gmail", keywords: "gmail email pošta poruke inbox", icon: Mail },
   { id: "links", label: "Korisni linkovi", href: "/links", keywords: "poveznice linkovi web", icon: LinkIcon },
@@ -239,7 +241,7 @@ function GlobalQuickSearchDialog({
       if (item.id === "library") return canViewLibrary
       if (item.id === "digital_library") return canViewDigitalLibrary
       if (item.id === "karta") return canManageKarta(user)
-      if (item.id === "karta_javna" || item.id === "indeks_javna") return true
+      if (item.id === "karta_javna" || item.id === "indeks_javna" || item.id === "treelab") return true
       if (item.id === "reports" || item.id === "metrics" || item.id === "logs" || item.id === "chronicle") {
         const right = ar[item.id]
         return right?.view === true || right?.edit === true

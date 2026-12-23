@@ -34,7 +34,8 @@ import {
   Euro,
   Map as MapIcon,
   BarChart3,
-  GitFork
+  GitFork,
+  GitBranch
 } from "lucide-react"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
@@ -91,6 +92,7 @@ const ALL_SIDEBAR_ITEMS: NavItemEntry[] = [
   { id: "research", label: "ISTRAŽIVANJA", icon: FileSearch, href: "/research", group: "strucni_rad" },
   { id: "karta", label: "KARTA ISTRAŽIVANJA", icon: MapIcon, href: "/admin/karta", group: "strucni_rad" },
   { id: "indeks", label: "RODOSLOVNI INDEKS", icon: GitFork, href: "/admin/indeks", group: "strucni_rad" },
+  { id: "treelab", label: "TREELAB (GEDCOM)", icon: GitBranch, href: "/treelab", group: "strucni_rad" },
   { id: "projects", label: "PROJEKTI", icon: FolderKanban, href: "/projects", group: "strucni_rad" },
   { id: "library", label: "FIZIČKA KNJIŽNICA", icon: Library, href: "/library", group: "strucni_rad" },
   { id: "digital_library", label: "DIGITALNA KNJIŽNICA", icon: Sparkles, href: "/digital-library", group: "strucni_rad" },
@@ -277,6 +279,9 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
       }
       if (item.id === 'karta') {
         return canManageKarta(user)
+      }
+      if (item.id === 'treelab') {
+        return true
       }
       if (item.id === 'members') {
         const rights = ar.members

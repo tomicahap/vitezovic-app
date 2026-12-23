@@ -156,7 +156,7 @@ export function MetricsDashboard() {
             Metrika i statistika sustava
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Jedinstveni nadzor posjeta, jedinstvenih posjetitelja, mjesečnih trendova i domenske analitike za Digitalnu knjižnicu, Kartu istraživanja i sve buduće projekte.
+            Jedinstveni nadzor posjeta, jedinstvenih posjetitelja, mjesečnih trendova i domenske analitike za Digitalnu knjižnicu, Kartu istraživanja, Rodoslovni indeks, TreeLab i sve buduće projekte.
           </p>
         </div>
 
@@ -358,6 +358,35 @@ export function MetricsDashboard() {
                       </Link>
                       <Link href="/admin/indeks" className="text-[#7C2D12] hover:underline font-semibold">
                         Evidencija →
+                      </Link>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {data.domainStats.treelab?.available && (
+                <Card className="bg-white border-l-4 border-l-[#0D9488]">
+                  <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <h3 className="font-serif font-bold text-[#1B2B36]">
+                        TreeLab — pristup stranici i odlasci na vanjski alat
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        Pristupilo <code>/treelab</code>: <strong>{data.domainStats.treelab.visitsInPeriod}</strong> posjeta
+                        {" ("}<strong>{data.domainStats.treelab.uniqueVisitorsInPeriod}</strong> jedinstv.{")"}
+                        {" • "}Otišlo linkom na TreeLab: <strong>{data.domainStats.treelab.outboundClicksInPeriod}</strong> klikova
+                        {" ("}<strong>{data.domainStats.treelab.uniqueClickersInPeriod}</strong> jedinstv. sesija{")"}
+                        {" • "}Stopa prelaska: <strong>{data.domainStats.treelab.ctrVisitsPct}%</strong>
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Ukupno od početka: <strong>{data.domainStats.treelab.visitsAllTime}</strong> posjeta stranici /{" "}
+                        <strong>{data.domainStats.treelab.outboundClicksAllTime}</strong> odlazaka na{" "}
+                        <code>treelab.jernealogy.com</code>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 text-xs shrink-0">
+                      <Link href="/treelab" target="_blank" className="text-[#0D9488] hover:underline inline-flex items-center gap-1 font-semibold">
+                        Otvori /treelab <ExternalLink className="h-3 w-3" />
                       </Link>
                     </div>
                   </CardContent>

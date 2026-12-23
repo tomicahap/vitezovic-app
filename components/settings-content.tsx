@@ -242,10 +242,15 @@ export function SettingsContent() {
     setTemplatePreviewModal((prev) => ({ ...prev, sending: true, resultMsg: "", errorMsg: "" }))
     try {
       const targetTo = templatePreviewModal.testTo.trim()
-      const url = `/api/admin/settings/test-email?type=${encodeURIComponent(templatePreviewModal.type)}${
-        targetTo ? `&to=${encodeURIComponent(targetTo)}` : ""
-      }`
-      const res = await fetch(url, { method: "GET" })
+      const res = await fetch("/api/admin/settings/test-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "template",
+          type: templatePreviewModal.type,
+          to: targetTo || undefined,
+        }),
+      })
       const data = await res.json()
       if (data.success) {
         setTemplatePreviewModal((prev) => ({

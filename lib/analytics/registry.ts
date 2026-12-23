@@ -63,6 +63,18 @@ export const ANALYTICS_PROJECTS: AnalyticsProjectSpec[] = [
     hasDomainStats: true,
     category: 'javni_modul',
   },
+  {
+    slug: 'treelab',
+    label: 'TreeLab (vanjski alat)',
+    shortLabel: 'TreeLab',
+    description: 'Javna međustranica za GEDCOM alat TreeLab (/treelab) uz praćenje posjeta i odlaznih klikova na treelab.jernealogy.com.',
+    routePrefixes: ['/treelab'],
+    colorHex: '#0D9488',
+    accentHex: '#CEA369',
+    publicUrl: '/treelab',
+    hasDomainStats: true,
+    category: 'javni_modul',
+  },
 ]
 
 export const ANALYTICS_PROJECT_SLUGS = ANALYTICS_PROJECTS.map((p) => p.slug)

@@ -55,6 +55,9 @@ interface MissingDataEmailDialogProps {
   initialMemberIds?: number[]
 }
 
+const isExpelledMember = (m?: Member | null) =>
+  Boolean(m?.expelled || m?.status === "expired" || m?.status_clana === "ISPISAN")
+
 export function MissingDataEmailDialog({
   open,
   onOpenChange,
@@ -71,6 +74,7 @@ export function MissingDataEmailDialog({
   const [previewMemberId, setPreviewMemberId] = React.useState<number | null>(null)
   const [searchTerm, setSearchTerm] = React.useState("")
   const [onlyMissingFilter, setOnlyMissingFilter] = React.useState(true)
+  const [excludeExpelled, setExcludeExpelled] = React.useState(true)
   const [stageFilter, setStageFilter] = React.useState<"all" | "not_sent" | "sent_not_viewed" | "viewed_not_submitted" | "submitted">("all")
   const [subject, setSubject] = React.useState("")
   const [bodyText, setBodyText] = React.useState("")
@@ -83,6 +87,26 @@ export function MissingDataEmailDialog({
     status: "idle" | "success" | "error"
     message?: string
   }>({ status: "idle" })
+
+  const exclusionStats = React.useMemo(() => {
+    let deceasedCount = 0
+    let doNotContactCount = 0
+    let expelledCount = 0
+    for (const m of members) {
+      if (m.deceased) {
+        deceasedCount++
+        continue
+      }
+      if (m.doNotContact) {
+        doNotContactCount++
+        continue
+      }
+      if (m.email && m.email.includes("@") && isExpelledMember(m)) {
+        expelledCount++
+      }
+    }
+    return { deceasedCount, doNotContactCount, expelledCount }
+  }, [members])
 
   const eligibleMembers = React.useMemo(() => {
     return members.filter((m) => !m.deceased && !m.doNotContact && m.email && m.email.includes("@"))
@@ -98,6 +122,7 @@ export function MissingDataEmailDialog({
   const filteredList = React.useMemo(() => {
     const q = searchTerm.trim().toLowerCase()
     return membersWithMissing.filter(({ member, missing }) => {
+      if (excludeExpelled && isExpelledMember(member)) return false
       if (onlyMissingFilter && missing.length === 0) return false
       if (stageFilter === "not_sent" && member.lastMissingDataEmailAt) return false
       if (stageFilter === "sent_not_viewed" && (!member.lastMissingDataEmailAt || member.dataFormViewedAt || member.dataFormSubmittedAt)) return false
@@ -110,7 +135,7 @@ export function MissingDataEmailDialog({
         (member.registryNumber || "").toLowerCase().includes(q)
       )
     })
-  }, [membersWithMissing, onlyMissingFilter, stageFilter, searchTerm])
+  }, [membersWithMissing, excludeExpelled, onlyMissingFilter, stageFilter, searchTerm])
 
   const prevOpenRef = React.useRef(false)
 
@@ -132,11 +157,17 @@ export function MissingDataEmailDialog({
       if (initialMemberIds && initialMemberIds.length > 0) {
         const eligibleIdSet = new Set(eligibleMembers.map((m) => m.id))
         const filteredInitialIds = initialMemberIds.filter((id) => eligibleIdSet.has(id))
+        const hasActiveInitial = filteredInitialIds.some((id) => {
+          const found = eligibleMembers.find((m) => m.id === id)
+          return found && !isExpelledMember(found)
+        })
+        setExcludeExpelled(filteredInitialIds.length > 0 && !hasActiveInitial ? false : true)
         setSelectedMemberIds(filteredInitialIds)
         setPreviewMemberId(filteredInitialIds[0] ?? eligibleMembers[0]?.id ?? null)
       } else {
+        setExcludeExpelled(true)
         setSelectedMemberIds([])
-        const firstWithMissing = membersWithMissing.find((x) => x.missing.length > 0)
+        const firstWithMissing = membersWithMissing.find((x) => !isExpelledMember(x.member) && x.missing.length > 0)
         setPreviewMemberId(firstWithMissing?.member.id ?? eligibleMembers[0]?.id ?? null)
       }
     } else if (!open) {
@@ -288,6 +319,7 @@ export function MissingDataEmailDialog({
           selectedFieldKeys,
           customSubject: subject,
           customBody: bodyText,
+          excludeExpelled,
           sender: buildClientSenderIdentity(user, members, settings),
         },
         (prog) => setSendProgress({ ...prog, label: "Slanje zamolbi za dopunu podataka" }),
@@ -461,6 +493,35 @@ export function MissingDataEmailDialog({
                 </label>
               </div>
 
+              {/* Filter isključenja ispisanih/odjavljenih + trajna zaštita preminulih i DNC */}
+              <div className="rounded-lg border border-border bg-[#FBF9F6] px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+                <label
+                  htmlFor="excludeExpelledMissingData"
+                  className="inline-flex items-center gap-2 font-semibold text-foreground cursor-pointer"
+                >
+                  <Checkbox
+                    id="excludeExpelledMissingData"
+                    checked={excludeExpelled}
+                    onCheckedChange={(v) => {
+                      const nextExclude = v === true
+                      setExcludeExpelled(nextExclude)
+                      if (nextExclude) {
+                        const expelledIds = new Set(
+                          eligibleMembers.filter((m) => isExpelledMember(m)).map((m) => m.id)
+                        )
+                        setSelectedMemberIds((prev) => prev.filter((id) => !expelledIds.has(id)))
+                      }
+                    }}
+                  />
+                  <span>
+                    Isključi ispisane / odjavljene članove ({exclusionStats.expelledCount})
+                  </span>
+                </label>
+                <span className="text-[11px] text-muted-foreground">
+                  Preminuli (<strong>{exclusionStats.deceasedCount}</strong>) i „Ne kontaktirati” (<strong>{exclusionStats.doNotContactCount}</strong>) uvijek su isključeni.
+                </span>
+              </div>
+
               <div className="flex flex-wrap gap-1.5">
                 {[
                   { id: "all", label: "Svi" },
@@ -506,8 +567,13 @@ export function MissingDataEmailDialog({
                           onClick={() => setPreviewMemberId(member.id)}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-sm text-foreground truncate">
-                              {member.name}
+                            <span className="font-semibold text-sm text-foreground truncate flex items-center gap-1.5">
+                              <span className="truncate">{member.name}</span>
+                              {isExpelledMember(member) && (
+                                <Badge variant="outline" className="border-rose-300 bg-rose-50 text-rose-700 text-[9px] px-1.5 py-0 shrink-0">
+                                  ISPISAN
+                                </Badge>
+                              )}
                             </span>
                             <Badge
                               variant="outline"

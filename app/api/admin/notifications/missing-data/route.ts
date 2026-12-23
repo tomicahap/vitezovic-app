@@ -16,11 +16,32 @@ import { buildHrdMasterEmail, escapeHtml } from "@/lib/hrd-email-system"
 import { DoNotContactBlockedError, formatDoNotContactError, getDoNotContactEmailSet } from "@/lib/do-not-contact"
 import { abortableSleep, computeSafePacingMs, createNdjsonStreamResponse } from "@/lib/ndjson-stream"
 import { resolveServerSenderIdentity } from "@/lib/sender-role-server"
+import { requireModuleAccess } from "@/lib/module-auth-server"
+import { computeMemberStates, type StatusSettings } from "@/lib/member-status"
+
+const isExpelledMember = (m: any) =>
+  Boolean(m?.expelled || m?.status === "expired" || m?.status_clana === "ISPISAN")
+
+function getRequestIp(request: NextRequest): string {
+  const fwd = request.headers.get("x-forwarded-for")
+  if (fwd) return fwd.split(",")[0].trim()
+  return request.headers.get("x-real-ip") || "nepoznat"
+}
 
 const memberService = new MemberService()
 const settingsService = new SettingsService()
 
 export async function POST(request: NextRequest) {
+  const auth = requireModuleAccess(request, "members", {
+    requireEdit: true,
+    allowMemberAction: "zatrazi_dopunu",
+  })
+  if (!auth.ok) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status })
+  }
+  const actor = auth.actor
+  const requestIp = getRequestIp(request)
+
   try {
     const settings = await settingsService.getSettings()
     if (!settings) {
@@ -45,11 +66,27 @@ export async function POST(request: NextRequest) {
       testEmail,
       previewMemberId,
       stream,
+      excludeExpelled = false,
     } = body
 
     const sender = resolveServerSenderIdentity(rawSender, settings)
+    const statusSettings: StatusSettings = {
+      overdueAfterDays: settings.overdueAfterDays || 365,
+      expiredAfterDays: settings.expiredAfterDays || 730,
+      requirePaymentToBeActive: Boolean((settings as any).requirePaymentToBeActive),
+    }
 
-    const allMembers = await memberService.getAllMembers()
+    const rawMembers = await memberService.getAllMembers()
+    const allMembers = rawMembers.map((m) => {
+      const computed = computeMemberStates(m, statusSettings)
+      return {
+        ...m,
+        status: computed.status,
+        paymentStatus: computed.paymentStatus,
+        status_clana: computed.status_clana,
+        datum_zadnje_uplate: computed.datum_zadnje_uplate,
+      }
+    })
 
     const defaultSubject =
       (settings as any).missingDataEmailSubject ||
@@ -148,6 +185,19 @@ export async function POST(request: NextRequest) {
         ],
       })
 
+      try {
+        DatabaseService.insertLog({
+          userId: actor.id,
+          userName: actor.name,
+          userRole: actor.role,
+          action: "Testna zamolba za dopunu podataka",
+          details: `Poslan [TEST] e-mail za dopunu podataka (uzorak: ${sampleMember.name}) na ${targetRecipient} (IP: ${requestIp}).`,
+          timestamp: now,
+        })
+      } catch (logErr) {
+        console.error("Greška pri upisu loga testne dopune podataka:", logErr)
+      }
+
       return NextResponse.json({
         success: true,
         testOnly: true,
@@ -173,6 +223,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Nije pronađen niti jedan odabrani član." }, { status: 404 })
     }
 
+    if (targets.length === 1 && targets[0]?.deceased) {
+      return NextResponse.json(
+        { error: "Slanje zamolbe za dopunu podataka preminulom članu nije dopušteno." },
+        { status: 403 }
+      )
+    }
+
     if (targets.length === 1 && targets[0]?.doNotContact) {
       const m = targets[0]
       return NextResponse.json(
@@ -191,21 +248,44 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    if (targets.length === 1 && excludeExpelled && isExpelledMember(targets[0])) {
+      return NextResponse.json(
+        { error: "Član je ispisan/odjavljen i isključen je odabranim filterom." },
+        { status: 403 }
+      )
+    }
+
     const blockedEmails = getDoNotContactEmailSet()
-    const beforeFilterCount = targets.length
+    let skippedDeceasedCount = 0
+    let skippedDoNotContactCount = 0
+    let skippedExpelledCount = 0
     targets = targets.filter((m) => {
-      if (!m || m.doNotContact) return false
+      if (!m) return false
+      if (m.deceased) {
+        skippedDeceasedCount++
+        return false
+      }
       const emailLower = String(m.email || "").trim().toLowerCase()
-      if (emailLower && blockedEmails.has(emailLower)) return false
+      if (m.doNotContact || (emailLower && blockedEmails.has(emailLower))) {
+        skippedDoNotContactCount++
+        return false
+      }
+      if (excludeExpelled && isExpelledMember(m)) {
+        skippedExpelledCount++
+        return false
+      }
       return true
     })
-    const skippedDoNotContactCount = beforeFilterCount - targets.length
+    const totalSkipped = skippedDeceasedCount + skippedDoNotContactCount + skippedExpelledCount
 
     if (targets.length === 0) {
+      const reasons: string[] = []
+      if (skippedDeceasedCount > 0) reasons.push(`preminuli: ${skippedDeceasedCount}`)
+      if (skippedExpelledCount > 0) reasons.push(`ispisani/odjavljeni: ${skippedExpelledCount}`)
+      if (skippedDoNotContactCount > 0) reasons.push(`zabrana kontakta: ${skippedDoNotContactCount}`)
       return NextResponse.json(
         {
-          error:
-            "Nema dopuštenih primatelja — svi odabrani članovi na izričitu su napomenu zatražili da ih se ne kontaktira.",
+          error: `Nema dopuštenih primatelja (${reasons.join(", ") || "svi odabrani članovi su isključeni"}).`,
         },
         { status: 403 }
       )
@@ -417,6 +497,12 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      const skipNotes: string[] = []
+      if (skippedDeceasedCount > 0) skipNotes.push(`preminuli: ${skippedDeceasedCount}`)
+      if (skippedExpelledCount > 0) skipNotes.push(`ispisani/odjavljeni: ${skippedExpelledCount}`)
+      if (skippedDoNotContactCount > 0) skipNotes.push(`zabrana kontakta: ${skippedDoNotContactCount}`)
+      const skipText = skipNotes.length > 0 ? ` Preskočeno (${skipNotes.join(", ")}).` : ""
+
       return {
         status: 200,
         cancelled,
@@ -426,12 +512,14 @@ export async function POST(request: NextRequest) {
           count: sentCount,
           errors: errorCount,
           skippedDoNotContactCount,
+          skippedDeceasedCount,
+          skippedExpelledCount,
           sentAt: now,
           sentMemberIds: sentMembersInfo.map((x) => x.id),
           sentMembersInfo,
           message: cancelled
             ? `Slanje je zaustavljeno. Poslano ${sentCount} od ${total} personaliziranih e-mailova.${errorCount > 0 ? ` Neuspjelo: ${errorCount}.` : ""}`
-            : `Uspješno poslano ${sentCount} personaliziranih e-mailova (link za dopunu + PDF privitak).${errorCount > 0 ? ` Neuspjelo: ${errorCount}.` : ""}${skippedDoNotContactCount > 0 ? ` Preskočeno zbog zabrane kontakta: ${skippedDoNotContactCount}.` : ""}`,
+            : `Uspješno poslano ${sentCount} personaliziranih e-mailova (link za dopunu + PDF privitak).${errorCount > 0 ? ` Neuspjelo: ${errorCount}.` : ""}${skipText}`,
           details: errorsList,
         },
       }
@@ -449,7 +537,7 @@ export async function POST(request: NextRequest) {
           cancelled: Boolean(outcome.cancelled),
           sent: outcome.payload.count,
           failed: outcome.payload.errors,
-          skipped: outcome.payload.skippedDoNotContactCount || 0,
+          skipped: totalSkipped,
           processed: (outcome.payload.count || 0) + (outcome.payload.errors || 0),
           total: targets.length,
           finishedAt: new Date().toISOString(),

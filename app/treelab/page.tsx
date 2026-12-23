@@ -10,6 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react"
 import { CopyLinkButton } from "@/components/treelab/copy-link-button"
+import { TreeLabOutboundLink } from "@/components/treelab/outbound-link"
 import {
   TreeLabScreenshotGallery,
   type TreeLabScreenshotItem,
@@ -183,15 +184,14 @@ export default function TreeLabPage() {
             </div>
 
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3">
-              <a
+              <TreeLabOutboundLink
                 href={TREELAB_URL}
-                target="_blank"
-                rel="noopener noreferrer"
+                placement="hero_cta"
                 className="inline-flex items-center justify-center gap-2 rounded-full min-h-11 px-7 bg-[#1B2B36] hover:bg-[#142029] text-[#F2EFE9] border-2 border-[#CEA369] text-sm font-bold shadow-md transition-colors"
               >
                 <span>Otvori TreeLab</span>
                 <span aria-hidden="true">↗</span>
-              </a>
+              </TreeLabOutboundLink>
 
               <CopyLinkButton fallbackUrl={PAGE_URL} />
             </div>
@@ -284,15 +284,14 @@ export default function TreeLabPage() {
             <div className="space-y-2 text-xs sm:text-sm">
               <div className="flex flex-wrap items-center gap-1.5 text-[#1F2937]">
                 <span className="font-semibold text-[#1B2B36]">Izvor:</span>
-                <a
+                <TreeLabOutboundLink
                   href={TREELAB_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  placement="izvor_link"
                   className="inline-flex items-center gap-1 text-[#1F77C5] hover:underline font-medium break-all"
                 >
                   {TREELAB_URL}
                   <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                </a>
+                </TreeLabOutboundLink>
               </div>
               <p className="text-xs leading-relaxed text-[#6B7280] max-w-2xl">
                 Rodoslovac nije autor niti upravitelj navedene vanjske stranice. Alat podliježe
@@ -301,15 +300,14 @@ export default function TreeLabPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <a
+              <TreeLabOutboundLink
                 href={TREELAB_URL}
-                target="_blank"
-                rel="noopener noreferrer"
+                placement="footer_cta"
                 className="inline-flex items-center justify-center gap-2 rounded-full min-h-10 px-6 bg-[#1B2B36] hover:bg-[#142029] text-[#F2EFE9] border-2 border-[#CEA369] text-sm font-bold shadow-sm transition-colors"
               >
                 <span>Otvori TreeLab</span>
                 <span aria-hidden="true">↗</span>
-              </a>
+              </TreeLabOutboundLink>
               <Link
                 href="/"
                 className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1B2B36] hover:text-[#7C2D12] transition-colors"

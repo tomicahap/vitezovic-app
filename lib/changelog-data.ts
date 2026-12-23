@@ -59,6 +59,18 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
         text: "Potpuno odvojena SQLite baza za metriku i statistiku posjeta analytics.db (lib/analytics/db.ts, lib/analytics/registry.ts, lib/analytics/client.ts, lib/analytics/domain-stats.ts, lib/analytics/query.ts, app/api/analytics/track/route.ts, components/analytics/global-analytics-tracker.tsx) i jedinstvena stranica /metrics (components/metrics/metrics-dashboard.tsx, components/metrics/metrics-charts.tsx, app/api/metrics/route.ts, app/api/metrics/export/route.ts): evidentira posjete, sesije, jedinstvene posjetitelje (salted SHA-256 hash bez spremanja sirovih IP adresa), dnevne i mjesečne serije, uređaje/preglednike/OS/referrere, najposjećenije stranice, događaje i stvarnu domensku statistiku za Digitalnu knjižnicu i Kartu rodoslovnih istraživanja, uz izvoz u Excel (.xlsx) i CSV te novo obvezno pravilo u AGENTS.md (Sekcija 11) za automatsko uključivanje budućih projekata putem jednog unosa u registar."
       },
       {
+        type: "novo",
+        text: "TreeLab u navigaciji i metrici posjeta (components/app-sidebar.tsx, components/desktop-header-nav.tsx, components/global-quick-search.tsx, components/karta/public-karta-client.tsx, components/indeks/public-indeks-client.tsx, components/treelab/outbound-link.tsx, lib/analytics/registry.ts, lib/analytics/domain-stats.ts, lib/analytics/query.ts, components/metrics/metrics-dashboard.tsx): poveznica na /treelab dodana je uz Kartu i Indeks u svim navigacijama i javnim zaglavljima; stranica /treelab registrirana je u jedinstvenoj metrici (/metrics) s automatskim brojanjem posjeta/jedinstvenih posjetitelja i odlaznih klikova na https://treelab.jernealogy.com/ uz stopu prelaska (CTR %)."
+      },
+      {
+        type: "ispravak",
+        text: "Sigurnosno zatvaranje neovlaštenog okidača neželjenih [TEST] podsjetnika za članarinu (app/api/admin/settings/test-email/route.ts, components/settings-content.tsx, app/api/admin/notifications/payment-reminders/route.ts, missing-data/route.ts, birthday/route.ts, compose/route.ts): GET /api/admin/settings/test-email bio je javno dostupan bez prijave i automatski je slao pravi e-mail s predmetom [TEST] Podsjetnik o uplati članarine pri svakom GET pozivu; sada je GET strogo read-only pregled predloška (401/403 bez admin sesije), slanje testnih predložaka prebačeno je na zaštićeni POST, sve 4 rute obavijesti dobile su strogu poslužiteljsku provjeru sesije i ovlasti, a svako testno slanje evidentira se u activity_logs s IP adresom."
+      },
+      {
+        type: "novo",
+        text: "Filter za isključivanje ispisanih/odjavljenih članova i stroga zabrana slanja preminulima (components/payment-reminder-dialog.tsx, components/missing-data-email-dialog.tsx, app/api/admin/notifications/payment-reminders/route.ts, missing-data/route.ts, birthday/route.ts): u Podsjetnicima za članarinu i Dopuni podataka dodan je zadano uključen prekidač „Isključi ispisane / odjavljene članove” s prikazom broja isključenih te tvrda poslužiteljska blokada slanja preminulima (deceased) i članovima s oznakom Ne kontaktirati."
+      },
+      {
         type: "poboljsanje",
         text: "Potpuna integracija s ostatkom Rodoslovca (lib/backup.ts, components/backup-simulation-dialog.tsx, lib/database.ts, app/api/admin/backup/route.ts, lib/storage-stats.ts, lib/trash.ts, lib/mail.ts): backup i Dry-Run simulacija sada obuhvaćaju svih 7 odvojenih baza (manifest v1.7) uključujući karta.db (uz karta_assets/) i analytics.db, dodana je podrška u Smeću, pravima pristupa (metrics) i Brojaču prostora te SMTP fallback preko .env varijabli i sigurni dev konzolni log."
       }
