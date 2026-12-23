@@ -35,6 +35,14 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
         text: "Administracijsko sučelje (/admin/karta, /admin/karta/unos, /admin/karta/uvoz) zaštićeno ovlašću can_manage_karta (lib/inquiry-permissions.ts, lib/module-auth-server.ts, components/protected-route.tsx): obrada novih prijava (atomska dodjela IR-0142+), diff izmjene (prije -> poslije), evidencija i ručni unos zahtjeva za kontakt, filter NEEDS_REVIEW, ručno pomicanje pina, skupni uvoz (.xlsx/.xls/.csv do 10 MB) s dry-run pretpregledom, strategijama SKIP/UPDATE/IMPORT_REVIEW, rollbackom batcha, osvježavanjem KMZ/KML/GeoJSON slojeva, pozadinskim Nominatim geokodiranjem i izvozom."
       },
       {
+        type: "ispravak",
+        text: "Popravljeno osvježavanje referentnih slojeva iz KMZ/KML/GeoJSON datoteka (lib/karta/kmz-parser.ts, app/api/admin/karta/layers/route.ts, components/karta/admin-karta-import.tsx): ispravljena je MIME validacija za application/vnd.google-earth.kmz, dodana je opcija „Svi slojevi automatski (cjeloviti KMZ/KML iz Google My Maps)” koja odjednom prepoznaje i osvježava svih 8 FamilySearch slojeva (uz automatsko čuvanje 4 generičke stavke bez pina i ekstrakciju ikona icon-1..icon-9.png), pametni odabir pojedinačnog foldera iz cjelovitog KMZ-a, automatska inicijalizacija tablice map_layers te jasan prikaz rezultata/greške u sučelju."
+      },
+      {
+        type: "novo",
+        text: "Potpuni popis istraživača sa svim dostupnim podacima za administratora i sve korisnike s ovlašću can_manage_karta (app/api/admin/karta/researchers/route.ts, components/karta/admin-karta-dashboard.tsx): kartica „Istraživači i upisi” sada kao zadani prikaz otvara pretraživi popis svih istraživača (IR- oznaka s linkom na kartu, ime i prezime, e-mail, telefon, dopuštenje dijeljenja telefona, godina početka, datum upisa, GDPR privola, broj mjesta/pinova/NEEDS_REVIEW, države, status i interna napomena) te detaljni modalni prozor za pregled/uređivanje svih polja, pripadajućih upisa mjesta i povijesti zahtjeva za kontakt."
+      },
+      {
         type: "poboljsanje",
         text: "Potpuna integracija s ostatkom Rodoslovca (lib/backup.ts, components/backup-simulation-dialog.tsx, lib/database.ts, app/api/admin/backup/route.ts, lib/storage-stats.ts, lib/trash.ts, lib/mail.ts): backup i Dry-Run simulacija sada obuhvaćaju svih 6 odvojenih baza (manifest v1.6) uključujući karta.db i karta_assets/, dodana je podrška u Smeću i Brojaču prostora te SMTP fallback preko .env varijabli i sigurni dev konzolni log."
       }

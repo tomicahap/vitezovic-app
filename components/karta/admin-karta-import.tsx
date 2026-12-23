@@ -1,8 +1,9 @@
 "use client"
 
-import React, { useCallback, useEffect, useState } from "react"
+import React, { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Download,
@@ -34,9 +35,16 @@ export function AdminKartaImport() {
 
   const [batches, setBatches] = useState<any[]>([])
   const [layers, setLayers] = useState<any[]>([])
-  const [layerSlug, setLayerSlug] = useState("roman_catholic")
+  const [layerSlug, setLayerSlug] = useState("all")
   const [layerFile, setLayerFile] = useState<File | null>(null)
   const [uploadingLayer, setUploadingLayer] = useState(false)
+  const [layerResult, setLayerResult] = useState<{
+    ok: boolean
+    message: string
+    updatedLayers?: Array<{ slug: string; label_hr: string; featureCount: number; coordsCount: number; needsGeocoding: number; unmappableCount: number }>
+    extractedIcons?: number
+  } | null>(null)
+  const layerInputRef = useRef<HTMLInputElement>(null)
 
   const [geoJob, setGeoJob] = useState<any>(null)
 
@@ -128,21 +136,42 @@ export function AdminKartaImport() {
 
   const handleLayerUpload = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!layerFile) return
+    if (!layerFile) {
+      toast.error("Odaberite .kmz, .kml ili .geojson datoteku.")
+      return
+    }
     setUploadingLayer(true)
+    setLayerResult(null)
     try {
       const fd = new FormData()
       fd.append("slug", layerSlug)
       fd.append("file", layerFile)
       const res = await fetch("/api/admin/karta/layers", { method: "POST", body: fd })
-      const d = await res.json()
+      const d = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast.error(d?.error || "Osvježavanje sloja nije uspjelo.")
+        const errMsg = d?.error || `Osvježavanje sloja nije uspjelo (HTTP ${res.status}).`
+        setLayerResult({ ok: false, message: errMsg })
+        toast.error(errMsg)
         return
       }
-      toast.success(`Sloj ${d.slug} osvježen (${d.coordsCount}/${d.featureCount} s koordinatama).`)
+      const msg =
+        d.mode === "all"
+          ? `Uspješno osvježeno ${d.updatedLayers?.length || 0} slojeva (${d.totalWithCoords}/${d.totalFeatures} s koordinatama${d.extractedIcons ? `, izvučeno ${d.extractedIcons} ikona` : ""}).`
+          : `Sloj ${d.label_hr || d.slug} uspješno osvježen (${d.coordsCount}/${d.featureCount} s koordinatama).`
+      setLayerResult({
+        ok: true,
+        message: msg,
+        updatedLayers: d.updatedLayers || [],
+        extractedIcons: d.extractedIcons || 0,
+      })
+      toast.success(msg)
       setLayerFile(null)
-      loadMeta()
+      if (layerInputRef.current) layerInputRef.current.value = ""
+      await loadMeta()
+    } catch (err: any) {
+      const errMsg = err?.message || "Mrežna pogreška pri učitavanju sloja."
+      setLayerResult({ ok: false, message: errMsg })
+      toast.error(errMsg)
     } finally {
       setUploadingLayer(false)
     }
@@ -351,7 +380,10 @@ export function AdminKartaImport() {
             Osvježi referentne slojeve (KMZ / KML / GeoJSON)
           </CardTitle>
         </CardHeader>
-        <CardContent className="p-5">
+        <CardContent className="p-5 space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Možete učitati <strong>cjeloviti Google My Maps <code>.kmz</code>/<code>.kml</code></strong> (automatski prepoznaje i osvježava svih 8 FamilySearch slojeva odjednom, uz čuvanje 4 općenite stavke bez pina i ikona) ili odabrati pojedinačni sloj za ciljanu zamjenu.
+          </p>
           <form onSubmit={handleLayerUpload} className="grid sm:grid-cols-4 gap-3 items-end">
             <div className="space-y-1">
               <Label className="text-xs">Sloj</Label>
@@ -360,25 +392,74 @@ export function AdminKartaImport() {
                 onChange={(e) => setLayerSlug(e.target.value)}
                 className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs"
               >
-                {layers.map((l) => (
+                <option value="all">Svi slojevi automatski (cjeloviti KMZ/KML)</option>
+                {(layers.length > 0
+                  ? layers
+                  : [
+                      { slug: "civil", label_hr: "Građanski matični uredi (Civil)" },
+                      { slug: "evangelical", label_hr: "Evangelička crkva" },
+                      { slug: "greek_catholic", label_hr: "Grkokatolička crkva" },
+                      { slug: "jewish", label_hr: "Židovska općina / matice" },
+                      { slug: "military", label_hr: "Vojni matični uredi" },
+                      { slug: "orthodox", label_hr: "Pravoslavna crkva" },
+                      { slug: "reformed_christian", label_hr: "Reformska crkva" },
+                      { slug: "roman_catholic", label_hr: "Rimokatolička crkva" },
+                    ]
+                ).map((l) => (
                   <option key={l.slug} value={l.slug}>{l.label_hr}</option>
                 ))}
               </select>
             </div>
             <div className="sm:col-span-2 space-y-1">
-              <Label className="text-xs">Datoteka (.kmz, .kml ili .geojson — podržava ExtendedData i description)</Label>
+              <Label className="text-xs">Datoteka (.kmz, .kml ili .geojson — do 10 MB)</Label>
               <input
+                ref={layerInputRef}
                 type="file"
                 accept=".kmz,.kml,.geojson,.json"
-                onChange={(e) => setLayerFile(e.target.files?.[0] || null)}
-                className="block w-full text-xs"
+                onChange={(e) => {
+                  setLayerFile(e.target.files?.[0] || null)
+                  setLayerResult(null)
+                }}
+                className="block w-full text-xs file:mr-3 file:rounded-full file:border-0 file:bg-[#1E3A5F] file:px-3.5 file:py-1.5 file:text-xs file:font-bold file:text-white hover:file:bg-[#162C49]"
               />
             </div>
-            <Button type="submit" disabled={!layerFile || uploadingLayer} className="rounded-full bg-[#1B2B36] text-white border border-[#CEA369]">
-              {uploadingLayer && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
-              Osvježi sloj
+            <Button type="submit" disabled={!layerFile || uploadingLayer} className="rounded-full bg-[#1B2B36] text-white border border-[#CEA369] font-bold">
+              {uploadingLayer ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : <Upload className="h-4 w-4 mr-1.5" />}
+              {layerSlug === "all" ? "Osvježi sve slojeve" : "Osvježi sloj"}
             </Button>
           </form>
+
+          {layerResult && (
+            <div
+              className={`rounded-xl border-2 p-4 text-xs space-y-2 ${
+                layerResult.ok
+                  ? "border-emerald-300 bg-emerald-50/70 text-emerald-950"
+                  : "border-red-300 bg-red-50/70 text-red-900"
+              }`}
+            >
+              <div className="flex items-start gap-2 font-bold">
+                {layerResult.ok ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-red-700 mt-0.5" />
+                )}
+                <span>{layerResult.message}</span>
+              </div>
+              {layerResult.ok && layerResult.updatedLayers && layerResult.updatedLayers.length > 0 && (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+                  {layerResult.updatedLayers.map((ul) => (
+                    <div key={ul.slug} className="rounded-lg bg-white border border-emerald-200 px-2.5 py-1.5">
+                      <div className="font-bold text-[#1B2B36] truncate">{ul.label_hr}</div>
+                      <div className="text-[10px] text-muted-foreground font-mono">
+                        {ul.coordsCount}/{ul.featureCount} pinova
+                        {ul.unmappableCount > 0 ? ` • ${ul.unmappableCount} bez pina` : ""}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 
