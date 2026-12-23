@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs'
 import path from 'path'
+import { requireModuleAccess } from '@/lib/module-auth-server'
 
 const MIME_MAP: Record<string, string> = {
   '.jpg': 'image/jpeg',
@@ -22,6 +23,11 @@ const MIME_MAP: Record<string, string> = {
   '.odp': 'application/vnd.oasis.opendocument.presentation',
   '.txt': 'text/plain; charset=utf-8',
   '.zip': 'application/zip',
+  '.ged': 'text/plain; charset=utf-8',
+  '.gedcom': 'text/plain; charset=utf-8',
+  '.7z': 'application/x-7z-compressed',
+  '.rar': 'application/vnd.rar',
+  '.gz': 'application/gzip',
 }
 
 function buildAsciiFallbackName(name: string): string {
@@ -59,6 +65,14 @@ export async function GET(
       lower.includes('app.db')
     ) {
       return new Response('Unauthorized', { status: 403 })
+    }
+
+    // Privatne GEDCOM/datoteke modula Rodoslovni indeks dostupne su isključivo ovlaštenim korisnicima
+    if (lower.startsWith('indeks_')) {
+      const auth = requireModuleAccess(request, 'indeks')
+      if (!auth.ok) {
+        return NextResponse.json({ error: auth.error }, { status: auth.status })
+      }
     }
 
     const uploadDir = path.resolve(

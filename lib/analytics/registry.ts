@@ -50,6 +50,19 @@ export const ANALYTICS_PROJECTS: AnalyticsProjectSpec[] = [
     hasDomainStats: true,
     category: 'javni_modul',
   },
+  {
+    slug: 'rodoslovni_indeks',
+    label: 'Rodoslovni indeks',
+    shortLabel: 'Indeks',
+    description: 'Javna stranica s objašnjenjem Hrvatskog rodoslovnog indeksa i dostavom GEDCOM/ZIP/ostalih datoteka (/indeks).',
+    routePrefixes: ['/indeks'],
+    colorHex: '#7C2D12',
+    accentHex: '#CEA369',
+    publicUrl: '/indeks',
+    adminUrl: '/admin/indeks',
+    hasDomainStats: true,
+    category: 'javni_modul',
+  },
 ]
 
 export const ANALYTICS_PROJECT_SLUGS = ANALYTICS_PROJECTS.map((p) => p.slug)

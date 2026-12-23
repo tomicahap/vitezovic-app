@@ -174,6 +174,7 @@ export async function GET(request: NextRequest) {
       ai_cache: safeAll('ai_cache'),
       book_index_settings: safeAll('book_index_settings'),
       book_index_search_usage: safeAll('book_index_search_usage'),
+      indeks_submissions: safeAll('indeks_submissions'),
       settings: DatabaseService.getSettings(),
       activity_logs: DatabaseService.getLogs(10000),
       physicalLibrary: physicalLibraryData,

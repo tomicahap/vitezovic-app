@@ -1,6 +1,7 @@
 import 'server-only'
 import { getDigitalLibraryDb } from '@/lib/digital-library-db'
 import { getKartaDb } from '@/lib/karta/db'
+import { getAppDb } from '@/lib/database'
 import { cleanSurnameForStats } from '@/lib/karta/normalize'
 
 export interface DigitalLibraryDomainStats {
@@ -335,6 +336,82 @@ export function getKartaDomainStats(fromDate?: string | null, toDate?: string | 
     }
   } catch (err) {
     console.warn('[Analytics] Karta stats upozorenje:', err)
+    return empty
+  }
+}
+
+export interface IndeksDomainStats {
+  available: boolean
+  totalSubmissions: number
+  submissionsInPeriod: number
+  receivedCount: number
+  forwardedCount: number
+  importedCount: number
+  archivedCount: number
+  withFileCount: number
+  totalFileBytes: number
+  mailSentCount: number
+}
+
+export function getIndeksDomainStats(fromDate?: string | null, toDate?: string | null): IndeksDomainStats {
+  const empty: IndeksDomainStats = {
+    available: false,
+    totalSubmissions: 0,
+    submissionsInPeriod: 0,
+    receivedCount: 0,
+    forwardedCount: 0,
+    importedCount: 0,
+    archivedCount: 0,
+    withFileCount: 0,
+    totalFileBytes: 0,
+    mailSentCount: 0,
+  }
+  try {
+    const db = getAppDb()
+    const row = db
+      .prepare(
+        `SELECT
+          COUNT(*) as total,
+          SUM(CASE WHEN status = 'received' THEN 1 ELSE 0 END) as received,
+          SUM(CASE WHEN status = 'forwarded' THEN 1 ELSE 0 END) as forwarded,
+          SUM(CASE WHEN status = 'imported' THEN 1 ELSE 0 END) as imported,
+          SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) as archived,
+          SUM(CASE WHEN stored_filename != '' THEN 1 ELSE 0 END) as withFile,
+          COALESCE(SUM(file_size), 0) as totalBytes,
+          SUM(CASE WHEN mail_sent = 1 THEN 1 ELSE 0 END) as mailSent
+         FROM indeks_submissions`
+      )
+      .get() as any
+
+    const where: string[] = []
+    const args: any[] = []
+    if (fromDate) {
+      where.push('date(created_at) >= ?')
+      args.push(fromDate)
+    }
+    if (toDate) {
+      where.push('date(created_at) <= ?')
+      args.push(toDate)
+    }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : ''
+    const periodRow = db
+      .prepare(`SELECT COUNT(*) as c FROM indeks_submissions ${whereSql}`)
+      .get(...args) as any
+
+    return {
+      available: true,
+      totalSubmissions: Number(row?.total || 0),
+      submissionsInPeriod: Number(periodRow?.c || 0),
+      receivedCount: Number(row?.received || 0),
+      forwardedCount: Number(row?.forwarded || 0),
+      importedCount: Number(row?.imported || 0),
+      archivedCount: Number(row?.archived || 0),
+      withFileCount: Number(row?.withFile || 0),
+      totalFileBytes: Number(row?.totalBytes || 0),
+      mailSentCount: Number(row?.mailSent || 0),
+    }
+  } catch (err) {
+    console.warn('[Analytics] Rodoslovni indeks stats upozorenje:', err)
     return empty
   }
 }

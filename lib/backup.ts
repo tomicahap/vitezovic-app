@@ -625,6 +625,7 @@ export async function simulateBackupRestore(
       { name: "ai_cache", label: "AI predmemorija (trijaža i sažeci)" },
       { name: "book_index_settings", label: "Postavke AI Knjižnice (Book Index)" },
       { name: "book_index_search_usage", label: "Evidencija pretraga i tokena AI Knjižnice" },
+      { name: "indeks_submissions", label: "Rodoslovni indeks (GEDCOM prijave)" },
       { name: "settings", label: "Postavke sustava (uklj. Ime Administratora)" }
     ]
 
@@ -788,6 +789,16 @@ export async function simulateBackupRestore(
         "default_min_similarity",
         "daily_user_query_limit",
         "daily_token_warning_threshold",
+      ],
+      indeks_submissions: [
+        "first_name",
+        "last_name",
+        "email",
+        "stored_filename",
+        "file_url",
+        "status",
+        "mail_sent",
+        "created_at",
       ],
     }
     const missingColumns: string[] = []
@@ -1057,6 +1068,16 @@ export async function simulateBackupRestore(
           } catch (e) {}
         }
       } catch (e) {}
+    }
+    if (tablesFound.includes('indeks_submissions')) {
+      try {
+        const rows = testDb.prepare("SELECT file_url FROM indeks_submissions WHERE file_url IS NOT NULL AND file_url != ''").all() as any[]
+        for (const r of rows) {
+          try {
+            checkAttachmentRaw(r.file_url)
+          } catch {}
+        }
+      } catch {}
     }
 
     testDb.close()

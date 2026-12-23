@@ -878,6 +878,31 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Za dodavanje novog projekta dovoljno je upisati jedan objekt u registar lib/analytics/registry.ts (ANALYTICS_PROJECTS) s prefiksima ruta. Globalni pratitelj automatski počinje bilježiti sve posjete i uključivati projekt u sve grafikone, filtre i izvoze na stranici /metrics."
       }
     ]
+  },
+  {
+    id: "rodoslovni-indeks",
+    number: 21,
+    title: "Rodoslovni indeks (/indeks i /admin/indeks)",
+    subtitle: "Javna stranica s objašnjenjem projekta i obrazac za sigurnu dostavu GEDCOM datoteka društvu",
+    category: "rad_drustva",
+    icon: Sparkles,
+    badge: "Novo u v23.12.2026",
+    audience: "Moderator i Admin",
+    route: "/admin/indeks",
+    summary:
+      "Javna stranica /indeks objašnjava što je Hrvatski rodoslovni indeks (https://indeks.rodoslovlje.hr/) i omogućuje slanje GEDCOM (.ged/.gedcom), ZIP, RAR, 7z i ostalih rodoslovnih datoteka (ili poveznice za veće datoteke) izravno na e-mail društva i u sigurnu evidenciju /admin/indeks — bez automatske daljnje obrade sadržaja u Rodoslovcu.",
+    steps: [
+      {
+        title: "1. Javni obrazac (/indeks)",
+        description:
+          "Dostupan bez prijave: osnovni kontakt podaci (ime, prezime, e-mail, opcionalno telefon, grad, program i napomena), drag-and-drop zona za datoteke do 25 MB (ili polje za vanjsku poveznicu), GDPR privola, honeypot i opcionalni Turnstile. Po slanju sustav šalje e-mail društvu (s prilogom do 15 MB) i potvrdu primitka pošiljatelju."
+      },
+      {
+        title: "2. Administracijska evidencija (/admin/indeks)",
+        description:
+          "Zaštićena ovlašću indeks u Postavke -> Prava pristupa. Prikazuje popis svih zaprimljenih prijava, preuzimanje datoteka (zaštićeno prijavom), promjenu statusa (Zaprimljeno, Proslijeđeno voditelju, Uvršteno u indeks, Arhivirano), internu napomenu, testno/ponovno slanje e-maila i brisanje u Smeće (/trash)."
+      }
+    ]
   }
 ]
 
@@ -988,7 +1013,7 @@ export function ManualContent() {
                   Sustav „Rodoslovac” • v23.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
-                  Cjeloviti edukacijski priručnik (20 poglavlja + FAQ)
+                  Cjeloviti edukacijski priručnik (21 poglavlja + FAQ)
                 </Badge>
               </div>
               <h1 className="font-serif text-3xl md:text-4xl font-bold tracking-tight text-slate-900">

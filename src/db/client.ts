@@ -13,7 +13,7 @@ if (!fs.existsSync(dbDir)) {
   fs.mkdirSync(dbDir, { recursive: true });
 }
 
-const DRIZZLE_SCHEMA_VERSION = 46
+const DRIZZLE_SCHEMA_VERSION = 47
 
 const globalForDrizzle = globalThis as unknown as {
   __hrdDrizzleSqlite?: Database.Database
@@ -407,6 +407,39 @@ try {
     );
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_created_at ON book_index_search_usage(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_book_index_usage_user_ref ON book_index_search_usage(user_ref);
+    CREATE TABLE IF NOT EXISTS indeks_submissions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      first_name TEXT NOT NULL,
+      last_name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT DEFAULT '',
+      city TEXT DEFAULT '',
+      software TEXT DEFAULT '',
+      note TEXT DEFAULT '',
+      file_link TEXT DEFAULT '',
+      original_filename TEXT DEFAULT '',
+      stored_filename TEXT DEFAULT '',
+      file_url TEXT DEFAULT '',
+      file_size INTEGER DEFAULT 0,
+      file_mime TEXT DEFAULT '',
+      file_ext TEXT DEFAULT '',
+      gdpr_consent INTEGER DEFAULT 1,
+      status TEXT DEFAULT 'received',
+      admin_note TEXT DEFAULT '',
+      mail_sent INTEGER DEFAULT 0,
+      mail_sent_at TEXT,
+      mail_recipient TEXT DEFAULT '',
+      mail_attached_file INTEGER DEFAULT 0,
+      mail_error TEXT DEFAULT '',
+      confirmation_sent INTEGER DEFAULT 0,
+      submitter_ip_hash TEXT DEFAULT '',
+      processed_by TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_indeks_submissions_created_at ON indeks_submissions(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_indeks_submissions_status ON indeks_submissions(status);
+    CREATE INDEX IF NOT EXISTS idx_indeks_submissions_email ON indeks_submissions(email);
     CREATE INDEX IF NOT EXISTS idx_members_app_status ON members(membership_application_status);
   `);
     ensureColumn('board_announcements', 'attachments', "TEXT NOT NULL DEFAULT '[]'");

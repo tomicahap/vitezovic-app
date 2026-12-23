@@ -428,6 +428,7 @@ export type AppModulePermissionKey =
   | 'digital_library'
   | 'ai_library'
   | 'karta'
+  | 'indeks'
   | 'gmail'
   | 'contacts'
   | 'archive'
@@ -545,6 +546,12 @@ export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
     key: 'karta',
     label: 'Karta rodoslovnih istraživanja',
     description: 'Upravljanje javnom kartom istraživanja, prijavama, izmjenama, zahtjevima za kontakt, uvozom i slojevima (can_manage_karta)',
+    group: 'strucni_rad',
+  },
+  {
+    key: 'indeks',
+    label: 'Rodoslovni indeks',
+    description: 'Evidencija zaprimljenih GEDCOM, ZIP i ostalih datoteka za Hrvatski rodoslovni indeks (/admin/indeks)',
     group: 'strucni_rad',
   },
   {

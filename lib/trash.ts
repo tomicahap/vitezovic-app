@@ -29,6 +29,7 @@ export type TrashEntityType =
   | 'digital_book'
   | 'map_researcher'
   | 'map_research_entry'
+  | 'indeks_submission'
   | 'library_journal'
   | 'external_library'
   | 'library_contact_log'
@@ -81,6 +82,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   digital_book: 'Knjiga (Digitalna knjižnica)',
   map_researcher: 'Istraživač (Karta istraživanja)',
   map_research_entry: 'Upis mjesta (Karta istraživanja)',
+  indeks_submission: 'Prijava za Rodoslovni indeks (GEDCOM)',
   library_journal: 'Časopis (Fizička knjižnica)',
   external_library: 'Vanjska knjižnica / ustanova',
   library_contact_log: 'Kontakt s ustanovom',
@@ -839,6 +841,20 @@ export class TrashService {
     })
   }
 
+  static trashIndeksSubmission(submissionRow: any, actor: TrashActor): number {
+    const fullName = `${submissionRow.first_name || ''} ${submissionRow.last_name || ''}`.trim()
+    const fileLabel = submissionRow.original_filename || (submissionRow.file_link ? 'Poveznica' : 'Bez datoteke')
+    return insertTrashEntry({
+      entityType: 'indeks_submission',
+      entityTable: 'indeks_submissions',
+      originalId: String(submissionRow.id),
+      title: `Indeks #${submissionRow.id}: ${fullName || submissionRow.email}`,
+      subtitle: `${submissionRow.email} • ${fileLabel}`,
+      data: submissionRow,
+      actor,
+    })
+  }
+
   static diffRemovedArrayItems<T extends Record<string, any>>(
     oldRaw: any,
     newRaw: any,
@@ -1478,6 +1494,14 @@ export class TrashService {
               }
             }
           })()
+          break
+        }
+
+        case 'indeks_submission': {
+          const appDb = getAppDb()
+          const origId = Number(trashRow.original_id)
+          const existing = appDb.prepare('SELECT id FROM indeks_submissions WHERE id = ?').get(origId)
+          insertRowByColumns(appDb, 'indeks_submissions', existing ? { ...data, id: undefined } : data)
           break
         }
 

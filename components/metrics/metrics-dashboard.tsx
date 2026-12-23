@@ -337,6 +337,33 @@ export function MetricsDashboard() {
                 ))}
               </div>
 
+              {data.domainStats.rodoslovni_indeks?.available && (
+                <Card className="bg-white border-l-4 border-l-[#7C2D12]">
+                  <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <h3 className="font-serif font-bold text-[#1B2B36]">
+                        Rodoslovni indeks — dostavljene datoteke
+                      </h3>
+                      <p className="text-xs text-muted-foreground">
+                        Ukupno prijava: <strong>{data.domainStats.rodoslovni_indeks.totalSubmissions}</strong>
+                        {" • "}U periodu: <strong>{data.domainStats.rodoslovni_indeks.submissionsInPeriod}</strong>
+                        {" • "}S datotekom: <strong>{data.domainStats.rodoslovni_indeks.withFileCount}</strong>
+                        {" • "}Novo zaprimljeno: <strong>{data.domainStats.rodoslovni_indeks.receivedCount}</strong>
+                        {" • "}Uvršteno: <strong>{data.domainStats.rodoslovni_indeks.importedCount}</strong>
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 text-xs shrink-0">
+                      <Link href="/indeks" target="_blank" className="text-[#1F77C5] hover:underline inline-flex items-center gap-1 font-semibold">
+                        Javna stranica <ExternalLink className="h-3 w-3" />
+                      </Link>
+                      <Link href="/admin/indeks" className="text-[#7C2D12] hover:underline font-semibold">
+                        Evidencija →
+                      </Link>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
               <div className="grid lg:grid-cols-2 gap-4">
                 <Card className="bg-white">
                   <CardHeader className="pb-2">

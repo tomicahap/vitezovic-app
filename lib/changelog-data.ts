@@ -44,6 +44,10 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
       },
       {
         type: "novo",
+        text: "Novi modul „Rodoslovni indeks” (/indeks i /admin/indeks — lib/indeks/service.ts, lib/indeks/emails.ts, app/api/indeks/*, app/api/admin/indeks/*, shema app.db v47 indeks_submissions): javna stranica s objašnjenjem Hrvatskog rodoslovnog indeksa (https://indeks.rodoslovlje.hr/) i obrascem za dostavu GEDCOM (.ged/.gedcom), ZIP, RAR, 7z i ostalih datoteka do 25 MB (ili poveznice za veće datoteke) bez automatske daljnje obrade. Prijave stižu na e-mail društva (uz privitak do 15 MB i automatsku potvrdu pošiljatelju) i spremaju se u administracijsku evidenciju zaštićenu ovlašću indeks (uz sigurno preuzimanje, zaštitu /api/uploads/indeks_*, ponovno/testno slanje, Smeće, Backup/Dry-Run, Brojač prostora i automatsku uključenost u /metrics)."
+      },
+      {
+        type: "novo",
         text: "Potpuno odvojena SQLite baza za metriku i statistiku posjeta analytics.db (lib/analytics/db.ts, lib/analytics/registry.ts, lib/analytics/client.ts, lib/analytics/domain-stats.ts, lib/analytics/query.ts, app/api/analytics/track/route.ts, components/analytics/global-analytics-tracker.tsx) i jedinstvena stranica /metrics (components/metrics/metrics-dashboard.tsx, components/metrics/metrics-charts.tsx, app/api/metrics/route.ts, app/api/metrics/export/route.ts): evidentira posjete, sesije, jedinstvene posjetitelje (salted SHA-256 hash bez spremanja sirovih IP adresa), dnevne i mjesečne serije, uređaje/preglednike/OS/referrere, najposjećenije stranice, događaje i stvarnu domensku statistiku za Digitalnu knjižnicu i Kartu rodoslovnih istraživanja, uz izvoz u Excel (.xlsx) i CSV te novo obvezno pravilo u AGENTS.md (Sekcija 11) za automatsko uključivanje budućih projekata putem jednog unosa u registar."
       },
       {

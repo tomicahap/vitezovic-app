@@ -4,8 +4,10 @@ import { ANALYTICS_PROJECTS, type AnalyticsProjectSpec } from './registry'
 import {
   getDigitalLibraryDomainStats,
   getKartaDomainStats,
+  getIndeksDomainStats,
   type DigitalLibraryDomainStats,
   type KartaDomainStats,
+  type IndeksDomainStats,
 } from './domain-stats'
 
 export interface MetricsQueryParams {
@@ -161,6 +163,7 @@ export interface UnifiedMetricsResponse {
   domainStats: {
     digitalna_knjiznica: DigitalLibraryDomainStats
     karta_istrazivanja: KartaDomainStats
+    rodoslovni_indeks: IndeksDomainStats
   }
 }
 
@@ -518,6 +521,7 @@ export function queryUnifiedMetrics(params: MetricsQueryParams = {}): UnifiedMet
     domainStats: {
       digitalna_knjiznica: getDigitalLibraryDomainStats(range.fromDate, range.toDate),
       karta_istrazivanja: getKartaDomainStats(range.fromDate, range.toDate),
+      rodoslovni_indeks: getIndeksDomainStats(range.fromDate, range.toDate),
     },
   }
 }

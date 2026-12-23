@@ -159,6 +159,11 @@ const MODULE_SPECS: Record<string, ModuleSpec> = {
     label: 'Karta rodoslovnih istraživanja',
     description: 'Odvojena baza karta.db (istraživači, upisi, prezimena, prijave, zahtjevi za kontakt, slojevi i geocode cache)',
   },
+  indeks: {
+    key: 'indeks',
+    label: 'Rodoslovni indeks (GEDCOM)',
+    description: 'Zaprimljene GEDCOM, ZIP i ostale datoteke za Hrvatski rodoslovni indeks (/admin/indeks)',
+  },
   metrics: {
     key: 'metrics',
     label: 'Metrika i statistika posjeta',
@@ -224,6 +229,7 @@ const APP_TABLE_TO_MODULE: Record<string, string> = {
   lectures: 'lectures',
   projects: 'projects',
   research_inquiries: 'research',
+  indeks_submissions: 'indeks',
   useful_links: 'library',
   contacts: 'archive_contacts',
   archive_member_contacts: 'archive_contacts',
@@ -609,6 +615,7 @@ function collectUploadModuleRefs(
       { sql: 'SELECT records AS raw FROM projects WHERE records IS NOT NULL', moduleKey: 'projects' },
       { sql: 'SELECT attachments AS raw FROM research_inquiries WHERE attachments IS NOT NULL', moduleKey: 'research' },
       { sql: 'SELECT attachments AS raw FROM board_announcements WHERE attachments IS NOT NULL', moduleKey: 'communications' },
+      { sql: "SELECT file_url AS raw FROM indeks_submissions WHERE file_url IS NOT NULL AND file_url != ''", moduleKey: 'indeks' },
     ]
 
     for (const q of refQueries) {

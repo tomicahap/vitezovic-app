@@ -33,7 +33,8 @@ import {
   PanelLeftOpen,
   Euro,
   Map as MapIcon,
-  BarChart3
+  BarChart3,
+  GitFork
 } from "lucide-react"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
@@ -89,6 +90,7 @@ const ALL_SIDEBAR_ITEMS: NavItemEntry[] = [
 
   { id: "research", label: "ISTRAŽIVANJA", icon: FileSearch, href: "/research", group: "strucni_rad" },
   { id: "karta", label: "KARTA ISTRAŽIVANJA", icon: MapIcon, href: "/admin/karta", group: "strucni_rad" },
+  { id: "indeks", label: "RODOSLOVNI INDEKS", icon: GitFork, href: "/admin/indeks", group: "strucni_rad" },
   { id: "projects", label: "PROJEKTI", icon: FolderKanban, href: "/projects", group: "strucni_rad" },
   { id: "library", label: "FIZIČKA KNJIŽNICA", icon: Library, href: "/library", group: "strucni_rad" },
   { id: "digital_library", label: "DIGITALNA KNJIŽNICA", icon: Sparkles, href: "/digital-library", group: "strucni_rad" },

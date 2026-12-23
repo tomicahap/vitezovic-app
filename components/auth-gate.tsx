@@ -25,7 +25,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     pathname?.startsWith("/knjiznica") ||
       pathname?.startsWith("/pristupnica") ||
       pathname?.startsWith("/registracija") ||
-      pathname?.startsWith("/karta")
+      pathname?.startsWith("/karta") ||
+      pathname?.startsWith("/indeks")
   )
 
   // Lagana periodička sinkronizacija statusa sustava (/api/system/status ~150 B)
