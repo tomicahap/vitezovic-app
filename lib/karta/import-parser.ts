@@ -684,7 +684,7 @@ export function commitImportBatch(
             row.email,
             row.phone,
             row.start_year || new Date().getFullYear(),
-            row.status === 'NEEDS_REVIEW' ? 'NEEDS_REVIEW' : 'ACTIVE',
+            'ACTIVE',
             row.entry_date || todayIso,
             batchId
           )

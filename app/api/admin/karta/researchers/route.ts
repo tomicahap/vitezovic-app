@@ -107,42 +107,143 @@ export async function PATCH(request: NextRequest) {
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status })
 
   const body = await request.json().catch(() => null)
+  const db = getKartaDb()
+
+  // Skupno rješavanje NEEDS_REVIEW istraživača (i opcionalno njihovih upisa)
+  if (body?.action === 'RESOLVE_ALL_NEEDS_REVIEW') {
+    const onlyWithoutPendingEntries = body?.onlyWithoutPendingEntries !== false
+    const resolveEntriesToo = Boolean(body?.resolveEntriesToo)
+    const includeMissingCoords = Boolean(body?.includeMissingCoords)
+
+    const result = db.transaction(() => {
+      let updatedResearchers = 0
+      let updatedEntries = 0
+
+      if (onlyWithoutPendingEntries) {
+        const info = db
+          .prepare(
+            `UPDATE map_researchers
+             SET status = 'ACTIVE', updated_at = datetime('now')
+             WHERE status = 'NEEDS_REVIEW'
+               AND NOT EXISTS (
+                 SELECT 1 FROM map_research_entries e
+                 WHERE e.researcher_id = map_researchers.id
+                   AND e.status = 'NEEDS_REVIEW'
+               )`
+          )
+          .run()
+        updatedResearchers = info.changes
+      } else {
+        const info = db
+          .prepare(
+            `UPDATE map_researchers
+             SET status = 'ACTIVE', updated_at = datetime('now')
+             WHERE status = 'NEEDS_REVIEW'`
+          )
+          .run()
+        updatedResearchers = info.changes
+
+        if (resolveEntriesToo) {
+          const eSql = includeMissingCoords
+            ? `UPDATE map_research_entries
+               SET status = 'ACTIVE', updated_at = datetime('now')
+               WHERE status = 'NEEDS_REVIEW'`
+            : `UPDATE map_research_entries
+               SET status = 'ACTIVE', updated_at = datetime('now')
+               WHERE status = 'NEEDS_REVIEW'
+                 AND latitude IS NOT NULL AND longitude IS NOT NULL`
+          const eInfo = db.prepare(eSql).run()
+          updatedEntries = eInfo.changes
+        }
+      }
+
+      return { updatedResearchers, updatedEntries }
+    })()
+
+    if (result.updatedResearchers > 0 || result.updatedEntries > 0) {
+      try {
+        DatabaseService.insertLog({
+          action: 'Karta: Skupno potvrđen status ACTIVE (NEEDS_REVIEW)',
+          user: auth.actor.name,
+          userId: auth.actor.id,
+          role: auth.actor.role,
+          details: `Označen status ACTIVE za ${result.updatedResearchers} istraživača${result.updatedEntries > 0 ? ` i ${result.updatedEntries} upisa` : ''}.`,
+          timestamp: new Date().toISOString(),
+        })
+      } catch {}
+    }
+
+    return NextResponse.json({ ok: true, ...result })
+  }
+
   const id = Number(body?.id)
   if (!Number.isFinite(id) || id <= 0) {
     return NextResponse.json({ error: 'Neispravan ID istraživača.' }, { status: 400 })
   }
 
-  const db = getKartaDb()
   const existing = db.prepare('SELECT * FROM map_researchers WHERE id = ?').get(id) as any
   if (!existing) return NextResponse.json({ error: 'Istraživač nije pronađen.' }, { status: 404 })
 
   const status = ['ACTIVE', 'ARCHIVED', 'NEEDS_REVIEW'].includes(body.status) ? body.status : existing.status
+  const prevStatus = String(existing.status || '')
   const prevDeceased = Boolean(existing.is_deceased)
   const nextDeceased = body.is_deceased !== undefined ? (body.is_deceased ? 1 : 0) : (existing.is_deceased ? 1 : 0)
   const nextDeceasedNote =
     body.deceased_note !== undefined
       ? (cleanWs(body.deceased_note) || null)
       : (existing.deceased_note || null)
+  const parsedYear = Number(body.start_year)
+  const startYear =
+    Number.isFinite(parsedYear) && parsedYear >= 1900 ? parsedYear : Number(existing.start_year)
+  const nextEmail = cleanEmailInput(body.email ?? existing.email) || existing.email
+  const resolveEntriesToo = Boolean(body.resolveEntriesToo) && status === 'ACTIVE'
 
-  db.prepare(
-    `UPDATE map_researchers
-     SET first_name = ?, last_name = ?, email = ?, phone = ?, start_year = ?,
-         share_phone_allowed = ?, status = ?, is_deceased = ?, deceased_note = ?,
-         admin_note = ?, updated_at = datetime('now')
-     WHERE id = ?`
-  ).run(
-    cleanWs(body.first_name ?? existing.first_name),
-    cleanWs(body.last_name ?? existing.last_name),
-    cleanEmailInput(body.email ?? existing.email),
-    cleanWs(body.phone ?? existing.phone ?? '') || null,
-    Number(body.start_year ?? existing.start_year),
-    body.share_phone_allowed !== undefined ? (body.share_phone_allowed ? 1 : 0) : existing.share_phone_allowed,
-    status,
-    nextDeceased,
-    nextDeceasedNote,
-    body.admin_note !== undefined ? (cleanWs(body.admin_note) || null) : existing.admin_note,
-    id
-  )
+  const updatedEntries = db.transaction(() => {
+    db.prepare(
+      `UPDATE map_researchers
+       SET first_name = ?, last_name = ?, email = ?, phone = ?, start_year = ?,
+           share_phone_allowed = ?, status = ?, is_deceased = ?, deceased_note = ?,
+           admin_note = ?, updated_at = datetime('now')
+       WHERE id = ?`
+    ).run(
+      cleanWs(body.first_name ?? existing.first_name),
+      cleanWs(body.last_name ?? existing.last_name),
+      nextEmail,
+      cleanWs(body.phone ?? existing.phone ?? '') || null,
+      startYear,
+      body.share_phone_allowed !== undefined ? (body.share_phone_allowed ? 1 : 0) : existing.share_phone_allowed,
+      status,
+      nextDeceased,
+      nextDeceasedNote,
+      body.admin_note !== undefined ? (cleanWs(body.admin_note) || null) : existing.admin_note,
+      id
+    )
+
+    if (resolveEntriesToo) {
+      const eInfo = db
+        .prepare(
+          `UPDATE map_research_entries
+           SET status = 'ACTIVE', updated_at = datetime('now')
+           WHERE researcher_id = ? AND status = 'NEEDS_REVIEW'`
+        )
+        .run(id)
+      return eInfo.changes
+    }
+    return 0
+  })()
+
+  if (prevStatus === 'NEEDS_REVIEW' && status === 'ACTIVE') {
+    try {
+      DatabaseService.insertLog({
+        action: 'Karta: Istraživač označen kao provjeren (ACTIVE)',
+        user: auth.actor.name,
+        userId: auth.actor.id,
+        role: auth.actor.role,
+        details: `${existing.ir_code} (${existing.first_name} ${existing.last_name})${updatedEntries > 0 ? ` — riješeno i ${updatedEntries} upisa.` : ''}`,
+        timestamp: new Date().toISOString(),
+      })
+    } catch {}
+  }
 
   if (prevDeceased !== Boolean(nextDeceased)) {
     try {
@@ -157,7 +258,7 @@ export async function PATCH(request: NextRequest) {
     } catch {}
   }
 
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, status, updatedEntries })
 }
 
 export async function DELETE(request: NextRequest) {

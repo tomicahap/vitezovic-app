@@ -131,6 +131,22 @@ export function AdminKartaDashboard() {
     }
   }, [loadOverview, dataSubView, researchersStatus, researchersQuery, entriesFilterReview, entriesFilterMissing, entriesQuery])
 
+  const refreshOpenResearcherDetail = useCallback(async (researcherId: number) => {
+    const res = await fetch(`/api/admin/karta/researchers?id=${researcherId}`, { cache: "no-store" })
+    if (res.ok) {
+      const d = await res.json()
+      if (d.researcher) {
+        setEditResearcher({
+          ...d.researcher,
+          share_phone_allowed: Boolean(d.researcher.share_phone_allowed),
+          is_deceased: Boolean(d.researcher.is_deceased),
+        })
+      }
+      setResDetailEntries(d.entries || [])
+      setResDetailContacts(d.contactRequests || [])
+    }
+  }, [])
+
   const openResearcherDetail = async (r: any) => {
     setEditResearcher({
       ...r,
@@ -141,22 +157,96 @@ export function AdminKartaDashboard() {
     setResDetailContacts([])
     setLoadingResDetail(true)
     try {
-      const res = await fetch(`/api/admin/karta/researchers?id=${r.id}`, { cache: "no-store" })
-      if (res.ok) {
-        const d = await res.json()
-        if (d.researcher) {
-          setEditResearcher({
-            ...d.researcher,
-            share_phone_allowed: Boolean(d.researcher.share_phone_allowed),
-            is_deceased: Boolean(d.researcher.is_deceased),
-          })
-        }
-        setResDetailEntries(d.entries || [])
-        setResDetailContacts(d.contactRequests || [])
-      }
+      await refreshOpenResearcherDetail(r.id)
     } finally {
       setLoadingResDetail(false)
     }
+  }
+
+  const markResearcherActive = async (r: any, resolveEntriesToo = false) => {
+    const res = await fetch("/api/admin/karta/researchers", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: r.id,
+        status: "ACTIVE",
+        resolveEntriesToo,
+      }),
+    })
+    const d = await res.json()
+    if (!res.ok) {
+      toast.error(d?.error || "Promjena statusa istraživača nije uspjela.")
+      return
+    }
+    toast.success(
+      d.updatedEntries > 0
+        ? `${r.ir_code} i ${d.updatedEntries} upisa označeni kao ACTIVE.`
+        : `${r.ir_code} označen kao provjeren (ACTIVE).`
+    )
+    if (editResearcher && editResearcher.id === r.id) {
+      await refreshOpenResearcherDetail(r.id)
+    }
+    loadTab("podaci")
+  }
+
+  const resolveAllNeedsReviewResearchers = async () => {
+    const res = await fetch("/api/admin/karta/researchers", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "RESOLVE_ALL_NEEDS_REVIEW",
+        onlyWithoutPendingEntries: true,
+      }),
+    })
+    const d = await res.json()
+    if (!res.ok) {
+      toast.error(d?.error || "Skupno ažuriranje nije uspjelo.")
+      return
+    }
+    if ((d.updatedResearchers || 0) > 0) {
+      toast.success(`Označeno kao ACTIVE: ${d.updatedResearchers} provjerenih istraživača.`)
+      loadTab("podaci")
+      return
+    }
+    const ok = window.confirm(
+      "Svi preostali istraživači s oznakom NEEDS_REVIEW imaju i upise mjesta označene kao NEEDS_REVIEW.\n\nŽelite li svejedno sve istraživače označiti kao ACTIVE (bez promjene statusa upisa mjesta)?"
+    )
+    if (!ok) return
+    const res2 = await fetch("/api/admin/karta/researchers", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "RESOLVE_ALL_NEEDS_REVIEW",
+        onlyWithoutPendingEntries: false,
+        resolveEntriesToo: false,
+      }),
+    })
+    const d2 = await res2.json()
+    if (!res2.ok) {
+      toast.error(d2?.error || "Skupno ažuriranje nije uspjelo.")
+      return
+    }
+    toast.success(`Označeno kao ACTIVE: ${d2.updatedResearchers || 0} istraživača.`)
+    loadTab("podaci")
+  }
+
+  const markEntryActive = async (entryId: number, researcherId?: number) => {
+    const res = await fetch("/api/admin/karta/entries", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: entryId, status: "ACTIVE" }),
+    })
+    const d = await res.json()
+    if (!res.ok) {
+      toast.error(d?.error || "Promjena statusa upisa nije uspjela.")
+      return
+    }
+    toast.success("Upis označen kao provjeren (ACTIVE).")
+    const openId = researcherId || editResearcher?.id
+    if (openId && editResearcher?.id === openId) {
+      await refreshOpenResearcherDetail(openId)
+    }
+    loadTab("podaci")
   }
 
   const saveResearcherEdit = async () => {
@@ -253,8 +343,16 @@ export function AdminKartaDashboard() {
         toast.error(d?.error || "Greška pri spremanju.")
         return
       }
-      toast.success("Upis je ažuriran.")
+      toast.success(
+        d.status === "ACTIVE" && editEntry.status === "NEEDS_REVIEW"
+          ? "Upis je ažuriran i automatski označen kao ACTIVE."
+          : "Upis je ažuriran."
+      )
+      const openResId = editResearcher?.id || editEntry.researcher_id
       setEditEntry(null)
+      if (openResId && editResearcher?.id === openResId) {
+        await refreshOpenResearcherDetail(openResId)
+      }
       loadTab("podaci")
     } finally {
       setSavingEntry(false)
@@ -263,12 +361,17 @@ export function AdminKartaDashboard() {
 
   const deleteEntry = async (id: number) => {
     const res = await fetch(`/api/admin/karta/entries?id=${id}`, { method: "DELETE" })
+    const d = await res.json().catch(() => ({}))
     if (!res.ok) {
       toast.error("Brisanje nije uspjelo.")
       return
     }
     toast.success("Upis premješten u Smeće.")
     setEditEntry(null)
+    const openResId = editResearcher?.id || d?.researcherId
+    if (openResId && editResearcher?.id === openResId) {
+      await refreshOpenResearcherDetail(openResId)
+    }
     loadTab("podaci")
   }
 
@@ -419,13 +522,30 @@ export function AdminKartaDashboard() {
               <div className="text-[11px] text-muted-foreground">Bez koordinata</div>
             </CardContent>
           </Card>
-          <Card className="bg-amber-50/70 border-amber-200">
+          <Card
+            className="bg-amber-50/70 border-amber-200 cursor-pointer hover:border-amber-400 transition-colors"
+            onClick={() => {
+              setTab("podaci")
+              setDataSubView("entries")
+              setEntriesFilterReview(true)
+              setEntriesFilterMissing(false)
+            }}
+            title="Prikaži sve upise mjesta sa statusom NEEDS_REVIEW"
+          >
             <CardContent className="p-3.5 text-center">
               <div className="text-2xl font-serif font-bold text-red-700">{overview.needsReviewEntries}</div>
               <div className="text-[11px] text-red-800 font-semibold">Upisa NEEDS_REVIEW</div>
             </CardContent>
           </Card>
-          <Card className="bg-amber-50/70 border-amber-200">
+          <Card
+            className="bg-amber-50/70 border-amber-200 cursor-pointer hover:border-amber-400 transition-colors"
+            onClick={() => {
+              setTab("podaci")
+              setDataSubView("researchers")
+              setResearchersStatus("NEEDS_REVIEW")
+            }}
+            title="Prikaži sve istraživače sa statusom NEEDS_REVIEW"
+          >
             <CardContent className="p-3.5 text-center">
               <div className="text-2xl font-serif font-bold text-red-700">{overview.needsReviewResearchers}</div>
               <div className="text-[11px] text-red-800 font-semibold">Istraž. NEEDS_REVIEW</div>
@@ -706,6 +826,31 @@ export function AdminKartaDashboard() {
 
           {dataSubView === "researchers" ? (
             <>
+              {(overview?.needsReviewResearchers ?? 0) > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-start gap-2 text-amber-950">
+                    <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold">
+                        {overview.needsReviewResearchers} istraživač(a) ima status <code>NEEDS_REVIEW</code>.
+                      </span>{" "}
+                      <span className="text-amber-900">
+                        Status istraživača (npr. zbog duplog e-maila ili telefona iz uvoza) odvojen je od statusa upisa mjesta pa se ne miče automatski kad provjerite mjesta.
+                      </span>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shrink-0"
+                    onClick={resolveAllNeedsReviewResearchers}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                    Označi provjerene istraživače kao ACTIVE
+                  </Button>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-3 bg-white p-3.5 rounded-xl border border-border">
                 <Input
                   value={researchersQuery}
@@ -822,11 +967,24 @@ export function AdminKartaDashboard() {
                               )}
                             </td>
                             <td className="px-3 py-2">
-                              <Badge className={r.status === "NEEDS_REVIEW" ? "bg-red-100 text-red-800" : r.status === "ARCHIVED" ? "bg-slate-200 text-slate-700" : "bg-emerald-100 text-emerald-800"}>
-                                {r.status}
-                              </Badge>
+                              <div className="flex flex-col items-start gap-1">
+                                <Badge className={r.status === "NEEDS_REVIEW" ? "bg-red-100 text-red-800" : r.status === "ARCHIVED" ? "bg-slate-200 text-slate-700" : "bg-emerald-100 text-emerald-800"}>
+                                  {r.status}
+                                </Badge>
+                                {r.status === "NEEDS_REVIEW" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => markResearcherActive(r, false)}
+                                    className="inline-flex items-center gap-1 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white px-2 py-0.5 text-[10px] font-bold transition-colors"
+                                    title="Označi istraživača kao provjerenog (ACTIVE)"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    Provjereno
+                                  </button>
+                                )}
+                              </div>
                             </td>
-                            <td className="px-3 py-2 text-[11px] max-w-[180px] truncate text-muted-foreground" title={r.admin_note || ""}>
+                            <td className="px-3 py-2 text-[11px] max-w-[260px] text-muted-foreground whitespace-normal leading-snug" title={r.admin_note || ""}>
                               {r.admin_note || "—"}
                             </td>
                             <td className="px-3 py-2 text-right whitespace-nowrap">
@@ -909,9 +1067,22 @@ export function AdminKartaDashboard() {
                             <div className="text-muted-foreground">{e.coord_source}</div>
                           </td>
                           <td className="px-3 py-2">
-                            <Badge className={e.status === "NEEDS_REVIEW" ? "bg-red-100 text-red-800" : e.status === "HIDDEN" ? "bg-slate-200 text-slate-700" : "bg-emerald-100 text-emerald-800"}>
-                              {e.status}
-                            </Badge>
+                            <div className="flex flex-col items-start gap-1">
+                              <Badge className={e.status === "NEEDS_REVIEW" ? "bg-red-100 text-red-800" : e.status === "HIDDEN" ? "bg-slate-200 text-slate-700" : "bg-emerald-100 text-emerald-800"}>
+                                {e.status}
+                              </Badge>
+                              {e.status === "NEEDS_REVIEW" && (
+                                <button
+                                  type="button"
+                                  onClick={() => markEntryActive(e.id)}
+                                  className="inline-flex items-center gap-1 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white px-2 py-0.5 text-[10px] font-bold transition-colors"
+                                  title="Označi upis kao provjeren (ACTIVE)"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Provjereno
+                                </button>
+                              )}
+                            </div>
                           </td>
                           <td className="px-3 py-2 text-[11px] max-w-[220px] truncate" title={e.review_note || ""}>
                             {e.review_note || "—"}
@@ -1085,6 +1256,49 @@ export function AdminKartaDashboard() {
           {editResearcher && (
             <>
               <div className="p-5 space-y-5 max-h-[72vh] overflow-y-auto">
+                {editResearcher.status === "NEEDS_REVIEW" && (
+                  <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-3.5 space-y-2.5 text-xs">
+                    <div className="flex items-start gap-2 text-amber-950">
+                      <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                      <div className="space-y-0.5">
+                        <div className="font-bold">
+                          Razlog oznake <code>NEEDS_REVIEW</code> na ovom istraživaču:
+                        </div>
+                        <p className="text-amber-900">
+                          {editResearcher.admin_note || "Označen pri uvozu za ručnu provjeru."}
+                        </p>
+                        <p className="text-[11px] text-amber-800">
+                          Preostalih neprovjerenih upisa mjesta:{" "}
+                          <strong>{resDetailEntries.filter((e) => e.status === "NEEDS_REVIEW").length}</strong>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                        onClick={() => markResearcherActive(editResearcher, false)}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                        Označi istraživača kao ACTIVE
+                      </Button>
+                      {resDetailEntries.some((e) => e.status === "NEEDS_REVIEW") && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="rounded-full border-emerald-600 text-emerald-900 bg-white hover:bg-emerald-50 text-xs font-bold"
+                          onClick={() => markResearcherActive(editResearcher, true)}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" />
+                          Označi istraživača i sve njegove upise kao ACTIVE
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <Label className="text-xs">Ime</Label>
@@ -1209,15 +1423,27 @@ export function AdminKartaDashboard() {
                             </div>
                             {ent.review_note && <div className="text-amber-800 text-[11px]">Napomena: {ent.review_note}</div>}
                           </div>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 rounded-full text-[11px] shrink-0"
-                            onClick={() => setEditEntry({ ...ent, ir_code: editResearcher.ir_code })}
-                          >
-                            <MapPin className="h-3 w-3 mr-1" />
-                            Uredi / Pin
-                          </Button>
+                          <div className="flex flex-wrap sm:flex-col items-end gap-1.5 shrink-0">
+                            {ent.status === "NEEDS_REVIEW" && (
+                              <Button
+                                size="sm"
+                                className="h-7 rounded-full text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                                onClick={() => markEntryActive(ent.id, editResearcher.id)}
+                              >
+                                <CheckCircle2 className="h-3 w-3 mr-1" />
+                                Provjereno
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-7 rounded-full text-[11px]"
+                              onClick={() => setEditEntry({ ...ent, ir_code: editResearcher.ir_code })}
+                            >
+                              <MapPin className="h-3 w-3 mr-1" />
+                              Uredi / Pin
+                            </Button>
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1317,7 +1543,21 @@ export function AdminKartaDashboard() {
                   latitude={editEntry.latitude ?? null}
                   longitude={editEntry.longitude ?? null}
                   searchQuery={`${editEntry.place_name}, ${editEntry.country}`}
-                  onChange={(lat, lng) => setEditEntry({ ...editEntry, latitude: lat, longitude: lng })}
+                  onChange={(lat, lng) =>
+                    setEditEntry((prev: any) =>
+                      prev
+                        ? {
+                            ...prev,
+                            latitude: lat,
+                            longitude: lng,
+                            status:
+                              lat != null && lng != null && prev.status === "NEEDS_REVIEW"
+                                ? "ACTIVE"
+                                : prev.status,
+                          }
+                        : null
+                    )
+                  }
                   height={240}
                 />
               </div>

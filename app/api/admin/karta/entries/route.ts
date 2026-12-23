@@ -86,7 +86,18 @@ export async function PATCH(request: NextRequest) {
   const pinChanged = lat !== existing.latitude || lng !== existing.longitude
   const coordSource = pinChanged ? (lat !== null && lng !== null ? 'MANUAL_PIN' : 'MISSING') : existing.coord_source
   const geocodePrecision = pinChanged ? (lat !== null && lng !== null ? 'MANUAL' : 'MISSING') : existing.geocode_precision
-  const status = ['ACTIVE', 'HIDDEN', 'NEEDS_REVIEW'].includes(body.status) ? body.status : existing.status
+  let status = ['ACTIVE', 'HIDDEN', 'NEEDS_REVIEW'].includes(body.status) ? body.status : existing.status
+  if (
+    pinChanged &&
+    lat !== null &&
+    lng !== null &&
+    existing.status === 'NEEDS_REVIEW' &&
+    body.status !== 'HIDDEN' &&
+    body.keepNeedsReview !== true &&
+    body.autoResolveOnPin !== false
+  ) {
+    status = 'ACTIVE'
+  }
   const reviewNote = body.review_note !== undefined ? (cleanWs(body.review_note) || null) : existing.review_note
 
   let surnamesRaw = existing.surnames_raw
@@ -97,7 +108,7 @@ export async function PATCH(request: NextRequest) {
     tokens = parsed.tokens
   }
 
-  db.transaction(() => {
+  const remainingReviewEntries = db.transaction(() => {
     db.prepare(
       `UPDATE map_research_entries
        SET country = ?, place_name = ?, place_norm = ?, geocode_query = ?,
@@ -126,9 +137,16 @@ export async function PATCH(request: NextRequest) {
     if (tokens) {
       replaceEntrySurnames(db, id, tokens)
     }
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) as c FROM map_research_entries
+         WHERE researcher_id = ? AND status = 'NEEDS_REVIEW'`
+      )
+      .get(existing.researcher_id) as { c: number }
+    return Number(row?.c || 0)
   })()
 
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, status, remainingReviewEntries })
 }
 
 export async function DELETE(request: NextRequest) {
@@ -160,5 +178,5 @@ export async function DELETE(request: NextRequest) {
   }
 
   db.prepare('DELETE FROM map_research_entries WHERE id = ?').run(id)
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, researcherId: existing.researcher_id })
 }

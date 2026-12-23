@@ -158,6 +158,7 @@ export async function POST(
       db.prepare(
         `UPDATE map_researchers
          SET first_name = ?, last_name = ?, phone = ?, start_year = ?, share_phone_allowed = ?,
+             status = CASE WHEN status = 'NEEDS_REVIEW' THEN 'ACTIVE' ELSE status END,
              admin_note = CASE WHEN ? IS NOT NULL THEN COALESCE(admin_note || ' | ', '') || ? ELSE admin_note END,
              updated_at = datetime('now')
          WHERE id = ?`
@@ -186,6 +187,7 @@ export async function POST(
              SET country = ?, place_name = ?, place_norm = ?, geocode_query = ?, parish = ?, parish_norm = ?,
                  religions_json = ?, surnames_raw = ?, sources_json = ?,
                  latitude = COALESCE(?, latitude), longitude = COALESCE(?, longitude),
+                 status = CASE WHEN status = 'NEEDS_REVIEW' THEN 'ACTIVE' ELSE status END,
                  updated_at = datetime('now')
              WHERE id = ? AND researcher_id = ?`
           ).run(
