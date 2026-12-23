@@ -156,6 +156,8 @@ export function ProtectedRoute({ children, requiredRole, permission }: Protected
         ? 'DIGITALNA KNJIŽNICA'
         : permission === 'karta'
         ? 'KARTA RODOSLOVNIH ISTRAŽIVANJA'
+        : permission === 'metrics'
+        ? 'METRIKA I STATISTIKA'
         : permission === 'ai_library'
         ? 'AI KNJIŽNICA'
         : permission

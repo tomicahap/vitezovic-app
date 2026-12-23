@@ -6,6 +6,7 @@ import {
   getPhysicalLibraryDbPath,
   getDigitalLibraryDbPath,
   getKartaDbPath,
+  getAnalyticsDbPath,
 } from '@/lib/db-path'
 import { CHANGELOG_DATA } from '@/lib/changelog-data'
 import { extractActor } from '@/lib/trash'
@@ -127,6 +128,21 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    let analyticsData: any = {}
+    const aPath = getAnalyticsDbPath()
+    if (fs.existsSync(aPath)) {
+      try {
+        const aDb = new Database(aPath, { readonly: true })
+        analyticsData = {
+          analytics_visits: safeAll('analytics_visits', aDb),
+          analytics_events: safeAll('analytics_events', aDb),
+        }
+        aDb.close()
+      } catch (e) {
+        console.warn('Analytics export warning:', e)
+      }
+    }
+
     const data = {
       exportedAt: new Date().toISOString(),
       appVersion: CHANGELOG_DATA[0]?.version || "v23.12.2026",
@@ -163,6 +179,7 @@ export async function GET(request: NextRequest) {
       physicalLibrary: physicalLibraryData,
       digitalLibrary: digitalLibraryData,
       karta: kartaData,
+      analytics: analyticsData,
       donations: donationsData,
       companyScraper: scraperData,
     }

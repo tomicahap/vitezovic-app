@@ -233,6 +233,7 @@ export function BackupSimulationDialog({
                       { name: "physical_library.db (Fizička knjižnica)", info: report.databases.physicalLibrary },
                       { name: "digital_library.db (Digitalna knjižnica)", info: report.databases.digitalLibrary },
                       { name: "karta.db (Karta istraživanja)", info: report.databases.karta },
+                      { name: "analytics.db (Metrika i statistika)", info: report.databases.analytics },
                       { name: "mailcrawl.db (Donacije)", info: report.databases.mailcrawl },
                       { name: "company_scraper.db (Tvrtke)", info: report.databases.companyScraper },
                     ].filter((x): x is { name: string; info: NonNullable<typeof x.info> } => Boolean(x.info)).map(({ name, info }) => (

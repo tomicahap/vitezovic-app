@@ -19,6 +19,7 @@ import {
   sendAdminNewSubmissionNotification,
   sendResearcherSubmissionReceived,
 } from '@/lib/karta/emails'
+import { computeVisitorHash, recordAnalyticsEvent } from '@/lib/analytics/db'
 
 const currentYear = new Date().getFullYear()
 
@@ -127,6 +128,13 @@ export async function POST(request: NextRequest) {
       .run(JSON.stringify(payload), gdprAt)
 
     const submissionId = Number(info.lastInsertRowid)
+    recordAnalyticsEvent({
+      projectSlug: 'karta_istrazivanja',
+      eventType: 'submission_created',
+      eventLabel: `Prijava #${submissionId}`,
+      visitorHash: computeVisitorHash(ip, request.headers.get('user-agent') || ''),
+      meta: { placesCount: payload.entries.length },
+    })
     const adminUrl = `${getPublicBaseUrl(request)}/admin/karta?tab=prijave`
 
     await Promise.allSettled([

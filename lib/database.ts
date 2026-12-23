@@ -10,8 +10,10 @@ import {
   getPhysicalLibraryDbPath,
   getKartaDbPath,
   getKartaDataDir,
+  getAnalyticsDbPath,
 } from './db-path'
 import { closeKartaDb, reopenKartaDb } from './karta/db'
+import { closeAnalyticsDb, reopenAnalyticsDb } from './analytics/db'
 import { inferCityFromLocationOrTitle } from './croatia-cities'
 import {
   closePhysicalLibraryDb,
@@ -2421,6 +2423,26 @@ export class DatabaseService {
                 fs.mkdirSync(path.dirname(target), { recursive: true })
                 fs.writeFileSync(target, ae.getData())
               } catch {}
+            }
+          }
+
+          // Restore analytics.db ako je prisutna u backupu
+          const analyticsPathInZip = manifest.analyticsDatabase || 'database/analytics.db'
+          const analyticsEntry = zipEntries.find(
+            (e: any) => e.entryName === analyticsPathInZip || e.entryName === 'analytics.db'
+          )
+          if (analyticsEntry) {
+            try {
+              closeAnalyticsDb()
+              const analyticsDestPath = getAnalyticsDbPath()
+              const analyticsDir = path.dirname(analyticsDestPath)
+              if (!fs.existsSync(analyticsDir)) fs.mkdirSync(analyticsDir, { recursive: true })
+              removeDbAndSidecars(analyticsDestPath)
+              fs.writeFileSync(analyticsDestPath, analyticsEntry.getData())
+              reopenAnalyticsDb()
+              console.log('[DB] ZIP Restore: Baza metrike i statistike (analytics.db) uspješno vraćena.')
+            } catch (aErr) {
+              console.warn('[DB] Upozorenje pri vraćanju analytics.db:', aErr)
             }
           }
 

@@ -74,7 +74,7 @@ function ensureDirExists(dirPath: string) {
 function migrateExistingDatabasesIfNeeded(sourceDir: string, targetDir: string) {
   if (!fs.existsSync(sourceDir) || sourceDir === targetDir) return
 
-  const dbFiles = ['app.db', 'mailcrawl.db', 'company_scraper.db', 'physical_library.db', 'digital_library.db', 'karta.db']
+  const dbFiles = ['app.db', 'mailcrawl.db', 'company_scraper.db', 'physical_library.db', 'digital_library.db', 'karta.db', 'analytics.db']
   for (const file of dbFiles) {
     const srcFile = path.join(sourceDir, file)
     const destFile = path.join(targetDir, file)
@@ -190,4 +190,12 @@ export function getKartaImportsDir(): string {
   const dir = path.join(getKartaDataDir(), 'imports')
   ensureDirExists(dir)
   return dir
+}
+
+export function getAnalyticsDbPath(): string {
+  if (process.env.ANALYTICS_DATABASE_PATH) {
+    ensureDirExists(path.dirname(process.env.ANALYTICS_DATABASE_PATH))
+    return process.env.ANALYTICS_DATABASE_PATH
+  }
+  return path.join(getDatabaseDir(), 'analytics.db')
 }

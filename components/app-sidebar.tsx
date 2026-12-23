@@ -32,7 +32,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Euro,
-  Map as MapIcon
+  Map as MapIcon,
+  BarChart3
 } from "lucide-react"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { GlobalQuickSearch } from "@/components/global-quick-search"
@@ -99,6 +100,7 @@ const ALL_SIDEBAR_ITEMS: NavItemEntry[] = [
   { id: "drive", label: "GOOGLE DRIVE", icon: Cloud, href: "/drive", group: "komunikacija" },
 
   { id: "reports", label: "IZVJEŠĆA", icon: FileBarChart, href: "/reports", group: "sustav" },
+  { id: "metrics", label: "METRIKA I STATISTIKA", icon: BarChart3, href: "/metrics", group: "sustav" },
   { id: "chronicle", label: "LJETOPIS DRUŠTVA", icon: BookOpen, href: "/chronicle", group: "sustav" },
   { id: "logs", label: "DNEVNIK RADA", icon: Activity, href: "/logs", group: "sustav" },
   { id: "trash", label: "SMEĆE", icon: Trash2, href: "/trash", group: "sustav" },
@@ -278,7 +280,7 @@ export function AppSidebar({ activeItem = "dashboard" }: SidebarProps) {
         const rights = ar.members
         return Boolean(isMod || rights?.view === true || rights?.edit === true || canViewFunctionsExplicit)
       }
-      if (item.id === 'reports' || item.id === 'logs' || item.id === 'chronicle') {
+      if (item.id === 'reports' || item.id === 'metrics' || item.id === 'logs' || item.id === 'chronicle') {
         if (!user) return false
         const rights = ar[item.id]
         return Boolean(rights?.view === true || rights?.edit === true)

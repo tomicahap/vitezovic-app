@@ -15,6 +15,7 @@ import { SettingsProvider } from '@/contexts/settings-context'
 import { VotingOverlay } from '@/components/voting-overlay'
 import { AuthGate } from '@/components/auth-gate'
 import { GlobalConfirmDialog } from '@/components/ui/confirm-dialog'
+import { GlobalAnalyticsTracker } from '@/components/analytics/global-analytics-tracker'
 import { Toaster } from 'sonner'
 import './globals.css'
 
@@ -117,6 +118,7 @@ export default function RootLayout({
             </SettingsProvider>
           </AuthProvider>
         </ActivityLogProvider>
+        <GlobalAnalyticsTracker />
         <GlobalConfirmDialog />
         <Toaster position="bottom-right" richColors closeButton />
         {process.env.NODE_ENV === 'production' && process.env.VERCEL && <Analytics />}

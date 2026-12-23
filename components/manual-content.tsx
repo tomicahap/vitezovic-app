@@ -848,6 +848,36 @@ const MANUAL_SECTIONS: ManualSection[] = [
           "Zaštićena ovlašću can_manage_karta (Karta rodoslovnih istraživanja u Postavke -> Prava pristupa). Omogućuje odobravanje prijava (atomski brojač IR-0142+), usporedbu izmjena prije → poslije, ručni unos zahtjeva za kontakt, pregled NEEDS_REVIEW zapisa, ručni upis jedan po jedan, skupni uvoz (.xlsx/.xls/.csv do 10 MB) s dry-run pretpregledom i Rollbackom, osvježavanje KMZ/KML/GeoJSON slojeva i pozadinsko Nominatim geokodiranje."
       }
     ]
+  },
+  {
+    id: "metrika-statistika",
+    number: 20,
+    title: "Metrika i statistika posjeta (/metrics)",
+    subtitle: "Jedinstvena statistika za Digitalnu knjižnicu, Kartu rodoslovnih istraživanja i buduće projekte",
+    category: "uprava_sustav",
+    icon: FileBarChart,
+    badge: "Novo u v23.12.2026",
+    audience: "Moderator i Admin",
+    route: "/metrics",
+    summary:
+      "Centralni pregled posjeta, jedinstvenih posjetitelja, sesija, mjesečnih i dnevnih trendova, uređaja, izvora prometa (referrer), događaja i stvarnih domenskih podataka iz odvojenih baza digital_library.db i karta.db (pohrana posjeta u odvojenoj bazi analytics.db bez sirovih IP adresa).",
+    steps: [
+      {
+        title: "1. Kartice pregleda i filtriranje razdoblja",
+        description:
+          "Odaberite razdoblje (7/30/90 dana, 12 mjeseci, tekuća godina, sve ili proizvoljni raspon) i projekt za filtriranje grafikona. Pet kartica prikazuje: Pregled, Digitalnu knjižnicu (knjige, OCR stranice, pretrage, korisnici), Kartu istraživanja (istraživači, upisi, prijave, zahtjevi za kontakt), Posjetitelje (uređaji, preglednici, OS, referrer, zadnji posjeti) i Pravilo za buduće projekte."
+      },
+      {
+        title: "2. Izvoz izvješća (.xlsx i .csv) i zaštita privatnosti",
+        description:
+          "Gumbima u zaglavlju preuzmite višelinijski Excel (.xlsx) ili CSV izvještaj za odabrani period. Identitet jedinstvenih posjetitelja računa se kao anonimni salted SHA-256 hash — sirova IP adresa nikada se ne sprema u bazu, a botovi se automatski filtriraju."
+      },
+      {
+        title: "3. Uključivanje budućih projekata (pravilo iz AGENTS.md, Sekcija 11)",
+        description:
+          "Za dodavanje novog projekta dovoljno je upisati jedan objekt u registar lib/analytics/registry.ts (ANALYTICS_PROJECTS) s prefiksima ruta. Globalni pratitelj automatski počinje bilježiti sve posjete i uključivati projekt u sve grafikone, filtre i izvoze na stranici /metrics."
+      }
+    ]
   }
 ]
 
@@ -958,7 +988,7 @@ export function ManualContent() {
                   Sustav „Rodoslovac” • v23.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
-                  Cjeloviti edukacijski priručnik (19 poglavlja + FAQ)
+                  Cjeloviti edukacijski priručnik (20 poglavlja + FAQ)
                 </Badge>
               </div>
               <h1 className="font-serif text-3xl md:text-4xl font-bold tracking-tight text-slate-900">

@@ -43,8 +43,12 @@ export const CHANGELOG_DATA: ChangelogEntry[] = [
         text: "Potpuni popis istraživača sa svim dostupnim podacima za administratora i sve korisnike s ovlašću can_manage_karta (app/api/admin/karta/researchers/route.ts, components/karta/admin-karta-dashboard.tsx): kartica „Istraživači i upisi” sada kao zadani prikaz otvara pretraživi popis svih istraživača (IR- oznaka s linkom na kartu, ime i prezime, e-mail, telefon, dopuštenje dijeljenja telefona, godina početka, datum upisa, GDPR privola, broj mjesta/pinova/NEEDS_REVIEW, države, status i interna napomena) te detaljni modalni prozor za pregled/uređivanje svih polja, pripadajućih upisa mjesta i povijesti zahtjeva za kontakt."
       },
       {
+        type: "novo",
+        text: "Potpuno odvojena SQLite baza za metriku i statistiku posjeta analytics.db (lib/analytics/db.ts, lib/analytics/registry.ts, lib/analytics/client.ts, lib/analytics/domain-stats.ts, lib/analytics/query.ts, app/api/analytics/track/route.ts, components/analytics/global-analytics-tracker.tsx) i jedinstvena stranica /metrics (components/metrics/metrics-dashboard.tsx, components/metrics/metrics-charts.tsx, app/api/metrics/route.ts, app/api/metrics/export/route.ts): evidentira posjete, sesije, jedinstvene posjetitelje (salted SHA-256 hash bez spremanja sirovih IP adresa), dnevne i mjesečne serije, uređaje/preglednike/OS/referrere, najposjećenije stranice, događaje i stvarnu domensku statistiku za Digitalnu knjižnicu i Kartu rodoslovnih istraživanja, uz izvoz u Excel (.xlsx) i CSV te novo obvezno pravilo u AGENTS.md (Sekcija 11) za automatsko uključivanje budućih projekata putem jednog unosa u registar."
+      },
+      {
         type: "poboljsanje",
-        text: "Potpuna integracija s ostatkom Rodoslovca (lib/backup.ts, components/backup-simulation-dialog.tsx, lib/database.ts, app/api/admin/backup/route.ts, lib/storage-stats.ts, lib/trash.ts, lib/mail.ts): backup i Dry-Run simulacija sada obuhvaćaju svih 6 odvojenih baza (manifest v1.6) uključujući karta.db i karta_assets/, dodana je podrška u Smeću i Brojaču prostora te SMTP fallback preko .env varijabli i sigurni dev konzolni log."
+        text: "Potpuna integracija s ostatkom Rodoslovca (lib/backup.ts, components/backup-simulation-dialog.tsx, lib/database.ts, app/api/admin/backup/route.ts, lib/storage-stats.ts, lib/trash.ts, lib/mail.ts): backup i Dry-Run simulacija sada obuhvaćaju svih 7 odvojenih baza (manifest v1.7) uključujući karta.db (uz karta_assets/) i analytics.db, dodana je podrška u Smeću, pravima pristupa (metrics) i Brojaču prostora te SMTP fallback preko .env varijabli i sigurni dev konzolni log."
       }
     ]
   },

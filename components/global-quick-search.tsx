@@ -27,6 +27,7 @@ import {
   X,
   Euro,
   Map as MapIcon,
+  BarChart3,
 } from "lucide-react"
 import {
   Dialog,
@@ -92,6 +93,7 @@ const MODULE_ITEMS: Array<{
   { id: "drive", label: "Google Drive", href: "/drive", keywords: "datoteke oblak pohrana", icon: Cloud },
   { id: "donations", label: "Donacije i kampanje", href: "/admin/donations", keywords: "donacije uplatnice mailcrawl ai", icon: Sparkles, adminOnly: true },
   { id: "reports", label: "Izvješća", href: "/reports", keywords: "statistika pdf godišnja izvješća", icon: FileBarChart },
+  { id: "metrics", label: "Metrika i statistika", href: "/metrics", keywords: "analitika posjeti jedinstveni posjetitelji mjesečno digitalna knjižnica karta", icon: BarChart3 },
   { id: "logs", label: "Dnevnik rada", href: "/logs", keywords: "logovi aktivnosti evidencija prijave", icon: Activity },
   { id: "chronicle", label: "Ljetopis društva", href: "/chronicle", keywords: "povijest događaji kronika", icon: BookOpen },
   { id: "trash", label: "Smeće (Povrat obrisanog)", href: "/trash", keywords: "smeće kanta undelete povrat obrisano", icon: Trash2, adminOnly: true },
@@ -235,7 +237,7 @@ function GlobalQuickSearchDialog({
       if (item.id === "digital_library") return canViewDigitalLibrary
       if (item.id === "karta") return canManageKarta(user)
       if (item.id === "karta_javna") return true
-      if (item.id === "reports" || item.id === "logs" || item.id === "chronicle") {
+      if (item.id === "reports" || item.id === "metrics" || item.id === "logs" || item.id === "chronicle") {
         const right = ar[item.id]
         return right?.view === true || right?.edit === true
       }

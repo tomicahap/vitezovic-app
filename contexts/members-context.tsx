@@ -52,6 +52,7 @@ export type AccessCategory =
   | 'drive'
   | 'logs'
   | 'reports'
+  | 'metrics'
   | 'contacts'
   | 'library'
   | 'digital_library'

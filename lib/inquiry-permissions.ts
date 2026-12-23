@@ -434,6 +434,7 @@ export type AppModulePermissionKey =
   | 'drive'
   | 'links'
   | 'reports'
+  | 'metrics'
   | 'chronicle'
   | 'logs';
 
@@ -574,6 +575,12 @@ export const APP_MODULE_PERMISSIONS_LIST: AppModulePermissionItem[] = [
     key: 'reports',
     label: 'Izvješća',
     description: 'Statistike i generiranje PDF/Excel izvješća o radu za Skupštinu',
+    group: 'izvjesca_nadzor',
+  },
+  {
+    key: 'metrics',
+    label: 'Metrika i statistika',
+    description: 'Pregled posjeta, jedinstvenih posjetitelja, mjesečnih trendova i analitike za Digitalnu knjižnicu, Kartu istraživanja i buduće projekte',
     group: 'izvjesca_nadzor',
   },
   {

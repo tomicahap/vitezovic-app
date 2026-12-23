@@ -30,6 +30,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { formatIsoDateToDMY } from "@/lib/karta/normalize"
+import { trackAnalyticsEvent } from "@/lib/analytics/client"
 import type { PublicKartaStats, PublicLayerDto, PublicMapEntryDto } from "@/lib/karta/public-dto"
 import { ContactRequestModal } from "./contact-request-modal"
 
@@ -169,6 +170,7 @@ export function PublicKartaClient({ initialIr }: PublicKartaClientProps) {
     setSelectedIr(upper)
     setFIr(upper)
     setViewMode("map")
+    trackAnalyticsEvent("karta_istrazivanja", "ir_focus", upper)
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href)
       url.searchParams.set("ir", upper)
@@ -188,6 +190,7 @@ export function PublicKartaClient({ initialIr }: PublicKartaClientProps) {
   }
 
   const openContactModal = (irCode: string, entryId?: number | null, placeName?: string | null) => {
+    trackAnalyticsEvent("karta_istrazivanja", "contact_modal_open", irCode)
     setContactTarget({
       irCode,
       entryId: entryId ?? null,

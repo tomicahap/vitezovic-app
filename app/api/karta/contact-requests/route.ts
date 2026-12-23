@@ -14,6 +14,7 @@ import {
   sendContactRequestRequesterConfirmation,
   sendContactRequestResearcherApproval,
 } from '@/lib/karta/emails'
+import { computeVisitorHash, recordAnalyticsEvent } from '@/lib/analytics/db'
 
 const reqSchema = z.object({
   ir_code: z.string().min(3).max(20),
@@ -127,6 +128,12 @@ export async function POST(request: NextRequest) {
     })()
 
     const approvalUrl = `${getPublicBaseUrl(request)}/karta/zahtjev/${created.rawToken}`
+    recordAnalyticsEvent({
+      projectSlug: 'karta_istrazivanja',
+      eventType: 'contact_request_created',
+      eventLabel: researcher.ir_code,
+      visitorHash: computeVisitorHash(ip, request.headers.get('user-agent') || ''),
+    })
 
     await Promise.allSettled([
       sendContactRequestResearcherApproval({

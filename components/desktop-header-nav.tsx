@@ -54,6 +54,7 @@ import {
   History,
   Euro,
   Map as MapIcon,
+  BarChart3,
 } from "lucide-react"
 
 interface DesktopHeaderNavProps {
@@ -106,6 +107,7 @@ const ALL_DESKTOP_ITEMS: NavItemConfig[] = [
   { id: "drive", label: "Google Drive", shortLabel: "Drive", icon: Cloud, href: "/drive", group: "komunikacija" },
 
   { id: "reports", label: "Izvješća", shortLabel: "Izvješća", icon: FileBarChart, href: "/reports", group: "sustav" },
+  { id: "metrics", label: "Metrika i statistika", shortLabel: "Metrika", icon: BarChart3, href: "/metrics", group: "sustav" },
   { id: "chronicle", label: "Ljetopis društva", shortLabel: "Ljetopis", icon: BookOpen, href: "/chronicle", group: "sustav" },
   { id: "logs", label: "Dnevnik rada", shortLabel: "Dnevnik", icon: Activity, href: "/logs", group: "sustav" },
   { id: "trash", label: "Smeće", shortLabel: "Smeće", icon: Trash2, href: "/trash", group: "sustav", adminOnly: true },
@@ -213,7 +215,7 @@ export function DesktopHeaderNav({ activeItem, className, showBar = false }: Des
         return Boolean(isMod || rights?.view === true || rights?.edit === true || canViewFunctionsExplicit)
       }
 
-      if (item.id === "reports" || item.id === "logs" || item.id === "chronicle") {
+      if (item.id === "reports" || item.id === "metrics" || item.id === "logs" || item.id === "chronicle") {
         const rights = ar[item.id]
         return Boolean(rights?.view === true || rights?.edit === true)
       }

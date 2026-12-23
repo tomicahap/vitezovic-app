@@ -220,5 +220,28 @@ Svi izbornici sekcija u detaljnim prikazima (predmeti istraživanja, predavanja,
    - Predavanja/gostovanja i Sjednice: `Detalji` / `Detalji i zapisnik`, `Prisutnost` (s brojačem), `Prilozi` (s brojačem), `Glasanja` (samo sjednice), `Obavijesti` (uz statusnu točkicu kad je poslano).
    - Predmeti istraživanja (`InquiryDetailModal`): `Detalji i upit`, `Obrada i nalazi`, `Prilozi` (s brojačem), `Obavijesti i e-pošta` (s brojačem i oznakom neriješene provjere statusa).
 
+---
+
+## 11. Obavezno pravilo za metriku i statistiku posjeta (`/metrics` i `analytics.db`)
+
+Svi javni i korisnički projekti u sustavu Rodoslovac (trenutno **Digitalna knjižnica** i **Karta rodoslovnih istraživanja**, te svaki budući modul/projekt) MORAJU biti uključeni u centralnu metriku na ruti `/metrics` putem odvojene SQLite baze `analytics.db` (`getAnalyticsDbPath()`).
+
+1. **Jedinstveni registar projekata (`lib/analytics/registry.ts`):**
+   - Za uključivanje novog projekta dovoljno je dodati **jedan unos** u `ANALYTICS_PROJECTS` (`slug`, `label`, `shortLabel`, `description`, `pathPrefixes`, `accentColor`, `icon`, `isPublic`, `trackedEvents`).
+   - Globalni pratitelj `<GlobalAnalyticsTracker />` (ugrađen u `app/layout.tsx`) automatski prepoznaje svaku rutu prema `pathPrefixes` putem `matchProjectByPath()` (ignorirajući `/api/*` i `/admin/*`) i šalje posjet na `POST /api/analytics/track` bez blokiranja sučelja.
+
+2. **Privatnost i tehnički standardi (`lib/analytics/db.ts`):**
+   - Zabranjeno je spremati sirovu IP adresu u bazu — identitet jedinstvenog posjetitelja računa se isključivo kao slani SHA-256 hash (`computeVisitorHash`, sol `.analytics-salt` unutar `getDatabaseDir()`).
+   - Automatski se filtriraju botovi (`parseUserAgentMeta`), provodi 30-sekundna deduplikacija istog `session_id + path` i primjenjuje rate-limit na `POST /api/analytics/track`.
+
+3. **Neobavezna proširenja za novi projekt:**
+   - Interakcije i konverzije (npr. pretrage, preuzimanja, prijave, zahtjevi za kontakt) mogu se bilježiti klijentski putem `trackAnalyticsEvent(projectSlug, eventName, metadata)` (`lib/analytics/client.ts`) ili poslužiteljski putem `recordAnalyticsEvent()` (`lib/analytics/db.ts`).
+   - Ako projekt ima vlastitu domensku bazu s dodatnim pokazateljima, adapter se dodaje u `lib/analytics/domain-stats.ts` i uključuje u `queryUnifiedMetrics()` (`lib/analytics/query.ts`).
+
+4. **Prava pristupa, backup i pohrana:**
+   - Pristup stranici `/metrics` i API-jima `/api/metrics*` zaštićen je zasebnom ovlašću `metrics` (`lib/inquiry-permissions.ts`).
+   - Baza `analytics.db` (tablice `analytics_visits`, `analytics_events`) mora ostati strogo odvojena u `getDatabaseDir()` te biti uključena u `createBackupZip()`, `simulateBackupRestore()` (Dry-Run), `restoreDatabase()`, JSON izvoz (`/api/admin/backup`) i Brojač prostora (`lib/storage-stats.ts`).
+
+
 
 
