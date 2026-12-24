@@ -40,9 +40,20 @@ import {
   SaveActionButton,
 } from "@/components/ui/action-bar"
 import { formatDateDMY } from "@/lib/utils"
-import { formatIsoDateToDMY } from "@/lib/karta/normalize"
+import {
+  SINGLE_PLACE_ERROR_MESSAGE,
+  cleanCountry,
+  formatIsoDateToDMY,
+  normalizeHr,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
+  normalizeSurnamesRaw,
+  validateSinglePlaceName,
+} from "@/lib/karta/normalize"
 import type { PublicLayerDto } from "@/lib/karta/public-dto"
 import { AdminKartaLayersPanel } from "./admin-karta-layers-panel"
+import { KartaCountrySelect } from "./karta-country-select"
 
 const MiniPinPickerMap = dynamic(() => import("./mini-pin-picker-map"), { ssr: false })
 
@@ -258,8 +269,8 @@ export function AdminKartaDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: editResearcher.id,
-          first_name: editResearcher.first_name,
-          last_name: editResearcher.last_name,
+          first_name: normalizePersonName(editResearcher.first_name),
+          last_name: normalizePersonName(editResearcher.last_name),
           email: editResearcher.email,
           phone: editResearcher.phone,
           start_year: Number(editResearcher.start_year),
@@ -321,6 +332,12 @@ export function AdminKartaDashboard() {
 
   const saveEntryEdit = async () => {
     if (!editEntry) return
+    const placeChanged =
+      normalizeHr(editEntry.place_name) !== normalizeHr(editEntry.original_place_name ?? editEntry.place_name)
+    if (placeChanged && !validateSinglePlaceName(editEntry.place_name).valid) {
+      toast.error(SINGLE_PLACE_ERROR_MESSAGE)
+      return
+    }
     setSavingEntry(true)
     try {
       const res = await fetch("/api/admin/karta/entries", {
@@ -328,10 +345,10 @@ export function AdminKartaDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: editEntry.id,
-          country: editEntry.country,
-          place_name: editEntry.place_name,
-          parish: editEntry.parish,
-          surnames_raw: editEntry.surnames_raw,
+          country: cleanCountry(editEntry.country),
+          place_name: normalizePlaceName(editEntry.place_name),
+          parish: normalizeParishName(editEntry.parish),
+          surnames_raw: normalizeSurnamesRaw(editEntry.surnames_raw),
           latitude: editEntry.latitude,
           longitude: editEntry.longitude,
           status: editEntry.status,
@@ -1088,7 +1105,7 @@ export function AdminKartaDashboard() {
                             {e.review_note || "—"}
                           </td>
                           <td className="px-3 py-2 text-right">
-                            <Button size="sm" variant="outline" className="h-7 rounded-full text-xs" onClick={() => setEditEntry({ ...e })}>
+                            <Button size="sm" variant="outline" className="h-7 rounded-full text-xs" onClick={() => setEditEntry({ ...e, original_place_name: e.place_name })}>
                               <MapPin className="h-3 w-3 mr-1" />
                               Uredi / Pin
                             </Button>
@@ -1302,11 +1319,19 @@ export function AdminKartaDashboard() {
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <Label className="text-xs">Ime</Label>
-                    <Input value={editResearcher.first_name || ""} onChange={(e) => setEditResearcher({ ...editResearcher, first_name: e.target.value })} />
+                    <Input
+                      value={editResearcher.first_name || ""}
+                      onChange={(e) => setEditResearcher({ ...editResearcher, first_name: e.target.value })}
+                      onBlur={() => setEditResearcher((prev: any) => prev ? { ...prev, first_name: normalizePersonName(prev.first_name) } : null)}
+                    />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">Prezime</Label>
-                    <Input value={editResearcher.last_name || ""} onChange={(e) => setEditResearcher({ ...editResearcher, last_name: e.target.value })} />
+                    <Input
+                      value={editResearcher.last_name || ""}
+                      onChange={(e) => setEditResearcher({ ...editResearcher, last_name: e.target.value })}
+                      onBlur={() => setEditResearcher((prev: any) => prev ? { ...prev, last_name: normalizePersonName(prev.last_name) } : null)}
+                    />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">E-mail</Label>
@@ -1438,7 +1463,7 @@ export function AdminKartaDashboard() {
                               size="sm"
                               variant="outline"
                               className="h-7 rounded-full text-[11px]"
-                              onClick={() => setEditEntry({ ...ent, ir_code: editResearcher.ir_code })}
+                              onClick={() => setEditEntry({ ...ent, ir_code: editResearcher.ir_code, original_place_name: ent.place_name })}
                             >
                               <MapPin className="h-3 w-3 mr-1" />
                               Uredi / Pin
@@ -1500,26 +1525,56 @@ export function AdminKartaDashboard() {
               Uređivanje upisa: {editEntry?.ir_code} — {editEntry?.place_name}
             </DialogTitle>
           </DialogHeader>
-          {editEntry && (
+          {editEntry && (() => {
+            const placeCheck = validateSinglePlaceName(editEntry.place_name)
+            return (
             <>
               <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
                 <div className="grid sm:grid-cols-3 gap-3">
                   <div className="space-y-1">
                     <Label className="text-xs">Država</Label>
-                    <Input value={editEntry.country} onChange={(e) => setEditEntry({ ...editEntry, country: e.target.value })} />
+                    <KartaCountrySelect
+                      value={editEntry.country}
+                      onChange={(val) => setEditEntry({ ...editEntry, country: val })}
+                    />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">Mjesto</Label>
-                    <Input value={editEntry.place_name} onChange={(e) => setEditEntry({ ...editEntry, place_name: e.target.value })} />
+                    <Input
+                      value={editEntry.place_name}
+                      onChange={(e) => setEditEntry({ ...editEntry, place_name: e.target.value })}
+                      onBlur={() => {
+                        if (validateSinglePlaceName(editEntry.place_name).valid) {
+                          setEditEntry((prev: any) => prev ? { ...prev, place_name: normalizePlaceName(prev.place_name) } : null)
+                        }
+                      }}
+                      className={!placeCheck.valid ? "border-red-500 focus-visible:ring-red-500" : undefined}
+                    />
+                    {placeCheck.valid ? (
+                      <p className="text-[11px] text-muted-foreground">Unesite samo jedno mjesto po unosu.</p>
+                    ) : (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900 flex items-start gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-amber-600" />
+                        <span>{placeCheck.error}</span>
+                      </div>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">Župa</Label>
-                    <Input value={editEntry.parish || ""} onChange={(e) => setEditEntry({ ...editEntry, parish: e.target.value })} />
+                    <Input
+                      value={editEntry.parish || ""}
+                      onChange={(e) => setEditEntry({ ...editEntry, parish: e.target.value })}
+                      onBlur={() => setEditEntry((prev: any) => prev ? { ...prev, parish: normalizeParishName(prev.parish) } : null)}
+                    />
                   </div>
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Prezimena</Label>
-                  <Input value={editEntry.surnames_raw || ""} onChange={(e) => setEditEntry({ ...editEntry, surnames_raw: e.target.value })} />
+                  <Input
+                    value={editEntry.surnames_raw || ""}
+                    onChange={(e) => setEditEntry({ ...editEntry, surnames_raw: e.target.value })}
+                    onBlur={() => setEditEntry((prev: any) => prev ? { ...prev, surnames_raw: normalizeSurnamesRaw(prev.surnames_raw) } : null)}
+                  />
                 </div>
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
@@ -1542,7 +1597,10 @@ export function AdminKartaDashboard() {
                 <MiniPinPickerMap
                   latitude={editEntry.latitude ?? null}
                   longitude={editEntry.longitude ?? null}
-                  searchQuery={`${editEntry.place_name}, ${editEntry.country}`}
+                  placeName={editEntry.place_name}
+                  country={editEntry.country}
+                  autoLocate={true}
+                  placeInvalid={!placeCheck.valid}
                   onChange={(lat, lng) =>
                     setEditEntry((prev: any) =>
                       prev
@@ -1573,7 +1631,8 @@ export function AdminKartaDashboard() {
                 }
               />
             </>
-          )}
+            )
+          })()}
         </DialogContent>
       </Dialog>
     </div>

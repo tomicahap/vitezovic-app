@@ -3,14 +3,25 @@
 import React, { useEffect, useState } from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
-import { ArrowLeft, CheckCircle2, Loader2, MapPin, Plus, ShieldCheck, Trash2 } from "lucide-react"
+import { AlertTriangle, ArrowLeft, CheckCircle2, Loader2, MapPin, Plus, ShieldCheck, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
-import { KARTA_RELIGION_OPTIONS, KARTA_SOURCE_OPTIONS } from "@/lib/karta/normalize"
+import {
+  KARTA_RELIGION_OPTIONS,
+  KARTA_SOURCE_OPTIONS,
+  SINGLE_PLACE_ERROR_MESSAGE,
+  cleanCountry,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
+  normalizeSurnamesRaw,
+  validateSinglePlaceName,
+} from "@/lib/karta/normalize"
+import { KartaCountrySelect } from "@/components/karta/karta-country-select"
 import { TurnstileWidget } from "@/components/karta/turnstile-widget"
 
 const MiniPinPickerMap = dynamic(() => import("@/components/karta/mini-pin-picker-map"), {
@@ -80,25 +91,34 @@ export default function KartaPrijavaPage() {
       toast.error("Morate potvrditi GDPR privolu za obradu osobnih podataka.")
       return
     }
+    const invalidIdx = entries.findIndex((en) => !validateSinglePlaceName(en.place_name).valid)
+    if (invalidIdx !== -1) {
+      toast.error(`Mjesto #${invalidIdx + 1}: ${SINGLE_PLACE_ERROR_MESSAGE}`)
+      return
+    }
+    const normFirst = normalizePersonName(firstName)
+    const normLast = normalizePersonName(lastName)
+    setFirstName(normFirst)
+    setLastName(normLast)
     setSubmitting(true)
     try {
       const res = await fetch("/api/karta/submissions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          first_name: firstName,
-          last_name: lastName,
+          first_name: normFirst,
+          last_name: normLast,
           email,
           phone: phone || null,
           start_year: Number(startYear),
           share_phone_allowed: phone.trim() ? sharePhoneAllowed : false,
           gdpr_consent: gdprConsent,
           entries: entries.map((en) => ({
-            country: en.country,
-            place_name: en.place_name,
-            parish: en.parish || null,
+            country: cleanCountry(en.country),
+            place_name: normalizePlaceName(en.place_name),
+            parish: normalizeParishName(en.parish) || null,
             religions: en.religions,
-            surnames_raw: en.surnames_raw || null,
+            surnames_raw: normalizeSurnamesRaw(en.surnames_raw) || null,
             sources: en.sources,
             latitude: en.latitude,
             longitude: en.longitude,
@@ -174,11 +194,23 @@ export default function KartaPrijavaPage() {
               <CardContent className="p-5 grid sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label htmlFor="p-fname">Ime *</Label>
-                  <Input id="p-fname" required value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+                  <Input
+                    id="p-fname"
+                    required
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    onBlur={() => setFirstName((v) => normalizePersonName(v))}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="p-lname">Prezime *</Label>
-                  <Input id="p-lname" required value={lastName} onChange={(e) => setLastName(e.target.value)} />
+                  <Input
+                    id="p-lname"
+                    required
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    onBlur={() => setLastName((v) => normalizePersonName(v))}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="p-email">E-mail adresa *</Label>
@@ -227,7 +259,9 @@ export default function KartaPrijavaPage() {
                 </Button>
               </div>
 
-              {entries.map((en, idx) => (
+              {entries.map((en, idx) => {
+                const placeCheck = validateSinglePlaceName(en.place_name)
+                return (
                 <Card key={en.id} className="bg-white border-border shadow-sm">
                   <CardHeader className="py-3 px-5 bg-[#FBF9F6] border-b border-border/60 flex flex-row items-center justify-between space-y-0">
                     <CardTitle className="text-sm font-bold flex items-center gap-2">
@@ -251,11 +285,10 @@ export default function KartaPrijavaPage() {
                     <div className="grid sm:grid-cols-3 gap-3">
                       <div className="space-y-1.5">
                         <Label>Država *</Label>
-                        <Input
+                        <KartaCountrySelect
                           required
                           value={en.country}
-                          onChange={(e) => updateEntry(en.id, { country: e.target.value })}
-                          placeholder="Hrvatska"
+                          onChange={(val) => updateEntry(en.id, { country: val })}
                         />
                       </div>
                       <div className="space-y-1.5">
@@ -264,14 +297,41 @@ export default function KartaPrijavaPage() {
                           required
                           value={en.place_name}
                           onChange={(e) => updateEntry(en.id, { place_name: e.target.value })}
+                          onBlur={() => {
+                            if (validateSinglePlaceName(en.place_name).valid) {
+                              updateEntry(en.id, { place_name: normalizePlaceName(en.place_name) })
+                            }
+                          }}
                           placeholder="npr. Samobor"
+                          className={!placeCheck.valid ? "border-red-500 focus-visible:ring-red-500" : undefined}
                         />
+                        {placeCheck.valid ? (
+                          <p className="text-[11px] text-muted-foreground">Unesite samo jedno mjesto po unosu.</p>
+                        ) : (
+                          <div className="rounded-lg border border-red-300 bg-red-50 p-2 text-[11px] text-red-800 space-y-1.5">
+                            <div className="flex items-start gap-1.5">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-red-600" />
+                              <span>{placeCheck.error}</span>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setEntries((prev) => [...prev, makeEmptyEntry()])}
+                              className="h-6 rounded-full border-red-300 bg-white text-red-800 hover:bg-red-100 text-[11px] px-2.5"
+                            >
+                              <Plus className="h-3 w-3 mr-1" />
+                              Dodaj još jedno mjesto
+                            </Button>
+                          </div>
+                        )}
                       </div>
                       <div className="space-y-1.5">
                         <Label>Župa (opcionalno)</Label>
                         <Input
                           value={en.parish}
                           onChange={(e) => updateEntry(en.id, { parish: e.target.value })}
+                          onBlur={() => updateEntry(en.id, { parish: normalizeParishName(en.parish) })}
                           placeholder="npr. Sv. Anastazije"
                         />
                       </div>
@@ -308,6 +368,7 @@ export default function KartaPrijavaPage() {
                       <Input
                         value={en.surnames_raw}
                         onChange={(e) => updateEntry(en.id, { surnames_raw: e.target.value })}
+                        onBlur={() => updateEntry(en.id, { surnames_raw: normalizeSurnamesRaw(en.surnames_raw) })}
                         placeholder="npr. Horvat, Kovač, Šikić"
                       />
                     </div>
@@ -339,17 +400,21 @@ export default function KartaPrijavaPage() {
                     </div>
 
                     <div className="pt-2 border-t border-border/60">
-                      <Label className="block mb-2">Točna lokacija na karti (opcionalno — možete povući pin)</Label>
+                      <Label className="block mb-2">Točna lokacija na karti (automatski se pronalazi po mjestu — pin možete povući)</Label>
                       <MiniPinPickerMap
                         latitude={en.latitude}
                         longitude={en.longitude}
-                        searchQuery={[en.place_name, en.country].filter(Boolean).join(", ")}
+                        placeName={en.place_name}
+                        country={en.country}
+                        autoLocate={true}
+                        placeInvalid={!placeCheck.valid}
                         onChange={(lat, lng) => updateEntry(en.id, { latitude: lat, longitude: lng })}
                       />
                     </div>
                   </CardContent>
                 </Card>
-              ))}
+                )
+              })}
             </div>
 
             <Card className="bg-[#FEFCE8] border-2 border-[#D97706]/50">

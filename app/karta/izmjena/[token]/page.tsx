@@ -1,9 +1,10 @@
 "use client"
 
 import React, { useEffect, useState } from "react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useParams } from "next/navigation"
-import { ArrowLeft, CheckCircle2, Loader2, Plus, Trash2, Undo2 } from "lucide-react"
+import { AlertTriangle, ArrowLeft, CheckCircle2, Loader2, Plus, Trash2, Undo2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -11,7 +12,22 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Textarea } from "@/components/ui/textarea"
-import { KARTA_RELIGION_OPTIONS, KARTA_SOURCE_OPTIONS } from "@/lib/karta/normalize"
+import {
+  KARTA_RELIGION_OPTIONS,
+  KARTA_SOURCE_OPTIONS,
+  SINGLE_PLACE_ERROR_MESSAGE,
+  cleanCountry,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
+  normalizeSurnamesRaw,
+  validateSinglePlaceName,
+} from "@/lib/karta/normalize"
+import { KartaCountrySelect } from "@/components/karta/karta-country-select"
+
+const MiniPinPickerMap = dynamic(() => import("@/components/karta/mini-pin-picker-map"), {
+  ssr: false,
+})
 
 interface EditableEntry {
   key: string
@@ -91,20 +107,37 @@ export default function KartaIzmjenaTokenPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    const invalidEntry = entries.find(
+      (en) => en.action !== "DELETE" && !validateSinglePlaceName(en.place_name).valid
+    )
+    if (invalidEntry) {
+      toast.error(SINGLE_PLACE_ERROR_MESSAGE)
+      return
+    }
+    const normFirst = normalizePersonName(firstName)
+    const normLast = normalizePersonName(lastName)
+    setFirstName(normFirst)
+    setLastName(normLast)
     setSubmitting(true)
     try {
       const res = await fetch(`/api/karta/self-edit/${encodeURIComponent(token)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          first_name: firstName,
-          last_name: lastName,
+          first_name: normFirst,
+          last_name: normLast,
           requested_email_change: requestedEmailChange || null,
           phone: phone || null,
           start_year: Number(startYear),
           share_phone_allowed: sharePhoneAllowed,
           note: note || null,
-          entries: entries.map(({ key: _k, ...rest }) => rest),
+          entries: entries.map(({ key: _k, ...rest }) => ({
+            ...rest,
+            country: cleanCountry(rest.country),
+            place_name: rest.action === "DELETE" ? rest.place_name : normalizePlaceName(rest.place_name),
+            parish: normalizeParishName(rest.parish),
+            surnames_raw: normalizeSurnamesRaw(rest.surnames_raw),
+          })),
         }),
       })
       const data = await res.json()
@@ -179,11 +212,19 @@ export default function KartaIzmjenaTokenPage() {
               <CardContent className="p-5 grid sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <Label>Ime</Label>
-                  <Input value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+                  <Input
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    onBlur={() => setFirstName((v) => normalizePersonName(v))}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label>Prezime</Label>
-                  <Input value={lastName} onChange={(e) => setLastName(e.target.value)} />
+                  <Input
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    onBlur={() => setLastName((v) => normalizePersonName(v))}
+                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label>Trenutni e-mail (zaključan)</Label>
@@ -256,6 +297,7 @@ export default function KartaIzmjenaTokenPage() {
 
             {entries.map((en) => {
               const isDeleted = en.action === "DELETE"
+              const placeCheck = validateSinglePlaceName(en.place_name)
               return (
                 <Card
                   key={en.key}
@@ -309,20 +351,79 @@ export default function KartaIzmjenaTokenPage() {
                       <div className="grid sm:grid-cols-3 gap-3">
                         <div className="space-y-1">
                           <Label className="text-xs">Država *</Label>
-                          <Input value={en.country} onChange={(e) => updateEntry(en.key, { country: e.target.value })} />
+                          <KartaCountrySelect
+                            required
+                            value={en.country}
+                            onChange={(val) => updateEntry(en.key, { country: val })}
+                          />
                         </div>
                         <div className="space-y-1">
                           <Label className="text-xs">Mjesto *</Label>
-                          <Input value={en.place_name} onChange={(e) => updateEntry(en.key, { place_name: e.target.value })} />
+                          <Input
+                            required
+                            value={en.place_name}
+                            onChange={(e) => updateEntry(en.key, { place_name: e.target.value })}
+                            onBlur={() => {
+                              if (validateSinglePlaceName(en.place_name).valid) {
+                                updateEntry(en.key, { place_name: normalizePlaceName(en.place_name) })
+                              }
+                            }}
+                            className={!placeCheck.valid ? "border-red-500 focus-visible:ring-red-500" : undefined}
+                          />
+                          {placeCheck.valid ? (
+                            <p className="text-[11px] text-muted-foreground">Unesite samo jedno mjesto po unosu.</p>
+                          ) : (
+                            <div className="rounded-lg border border-red-300 bg-red-50 p-2 text-[11px] text-red-800 space-y-1.5">
+                              <div className="flex items-start gap-1.5">
+                                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-red-600" />
+                                <span>{placeCheck.error}</span>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-6 rounded-full border-red-300 bg-white text-red-800 hover:bg-red-100 text-[11px] px-2.5"
+                                onClick={() =>
+                                  setEntries((prev) => [
+                                    ...prev,
+                                    {
+                                      key: `new-${Date.now()}`,
+                                      id: null,
+                                      action: "ADD",
+                                      country: "Hrvatska",
+                                      place_name: "",
+                                      parish: "",
+                                      religions: ["Rimokatolička"],
+                                      surnames_raw: "",
+                                      sources: [],
+                                      latitude: null,
+                                      longitude: null,
+                                    },
+                                  ])
+                                }
+                              >
+                                <Plus className="h-3 w-3 mr-1" />
+                                Dodaj još jedno mjesto
+                              </Button>
+                            </div>
+                          )}
                         </div>
                         <div className="space-y-1">
                           <Label className="text-xs">Župa</Label>
-                          <Input value={en.parish} onChange={(e) => updateEntry(en.key, { parish: e.target.value })} />
+                          <Input
+                            value={en.parish}
+                            onChange={(e) => updateEntry(en.key, { parish: e.target.value })}
+                            onBlur={() => updateEntry(en.key, { parish: normalizeParishName(en.parish) })}
+                          />
                         </div>
                       </div>
                       <div className="space-y-1">
                         <Label className="text-xs">Prezimena</Label>
-                        <Input value={en.surnames_raw} onChange={(e) => updateEntry(en.key, { surnames_raw: e.target.value })} />
+                        <Input
+                          value={en.surnames_raw}
+                          onChange={(e) => updateEntry(en.key, { surnames_raw: e.target.value })}
+                          onBlur={() => updateEntry(en.key, { surnames_raw: normalizeSurnamesRaw(en.surnames_raw) })}
+                        />
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {KARTA_RELIGION_OPTIONS.map((rel) => (
@@ -367,6 +468,19 @@ export default function KartaIzmjenaTokenPage() {
                             {src}
                           </label>
                         ))}
+                      </div>
+                      <div className="pt-2 border-t border-border/60">
+                        <Label className="block mb-2 text-xs">Točna lokacija na karti (automatski se pronalazi po mjestu — pin možete povući)</Label>
+                        <MiniPinPickerMap
+                          latitude={en.latitude}
+                          longitude={en.longitude}
+                          placeName={en.place_name}
+                          country={en.country}
+                          autoLocate={true}
+                          placeInvalid={!placeCheck.valid}
+                          onChange={(lat, lng) => updateEntry(en.key, { latitude: lat, longitude: lng })}
+                          height={210}
+                        />
                       </div>
                     </CardContent>
                   )}

@@ -191,7 +191,7 @@ export function AppFooter() {
               title="Kliknite za pregled svih promjena u verzijama (Changelog)"
               className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 text-xs font-mono font-bold text-[#b58442] dark:text-[#CEA369] hover:bg-amber-500/20 hover:underline transition-colors"
             >
-              v23.12.2026
+              v24.12.2026
             </Link>
           </div>
           <span className="hidden sm:inline text-border">•</span>

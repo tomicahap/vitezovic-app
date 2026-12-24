@@ -14,10 +14,14 @@ import {
   cleanEmailInput,
   cleanWs,
   normalizeHr,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
   parseHrDate,
   parseReligions,
   parseSources,
   parseSurnames,
+  validateSinglePlaceName,
   type SurnameToken,
 } from './normalize'
 
@@ -276,17 +280,17 @@ export function parseTabularBuffer(
     if (!anyVal) return
 
     const email = cleanEmailInput(get('email'))
-    const first_name = cleanWs(get('first_name'))
-    const last_name = cleanWs(get('last_name'))
+    const first_name = normalizePersonName(get('first_name'))
+    const last_name = normalizePersonName(get('last_name'))
     const country = cleanCountry(get('country'))
-    const place_name = cleanWs(get('place_name'))
+    const place_name = normalizePlaceName(get('place_name'))
     const irRaw = cleanWs(get('ir_code')).toUpperCase()
     const ir_code = irRaw || null
     let phone = cleanWs(get('phone')) || null
     if (phone && /^\d+$/.test(phone) && /^9\d{7,9}$/.test(phone)) {
       // Čuvamo izvornu vrijednost ali dajemo upozorenje
     }
-    const parish = cleanWs(get('parish')) || null
+    const parish = normalizeParishName(get('parish')) || null
     const religions = parseReligions(get('religion'))
     const { raw: surnamesRaw, tokens: surnames_tokens } = parseSurnames(get('surnames'))
     const sources = parseSources(get('sources'))
@@ -386,8 +390,19 @@ export function parseTabularBuffer(
       }
     }
 
-    const isAmbig = Boolean(place_name && AMBIG_PLACE_RE.test(place_name) && latitude === null)
-    if (isAmbig) {
+    const singlePlaceCheck = validateSinglePlaceName(place_name)
+    const isAmbig = Boolean(
+      place_name &&
+      (!singlePlaceCheck.valid || AMBIG_PLACE_RE.test(place_name)) &&
+      latitude === null
+    )
+    if (!singlePlaceCheck.valid) {
+      rowErrors.push({
+        severity: 'WARNING',
+        field: 'place_name',
+        message: 'Otkriveno je više naziva mjesta ili opisni unos — preporuča se svako mjesto unijeti zasebno i ručno provjeriti pin',
+      })
+    } else if (isAmbig) {
       rowErrors.push({
         severity: 'WARNING',
         field: 'place_name',

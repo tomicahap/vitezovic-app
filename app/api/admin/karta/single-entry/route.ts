@@ -6,9 +6,13 @@ import {
   cleanEmailInput,
   cleanWs,
   normalizeHr,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
   parseReligions,
   parseSources,
   parseSurnames,
+  validateSinglePlaceName,
 } from '@/lib/karta/normalize'
 import { getPublicBaseUrl } from '@/lib/karta/security'
 import { sendResearcherSubmissionApproved } from '@/lib/karta/emails'
@@ -60,6 +64,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Dodajte barem jedno mjesto istraživanja.' }, { status: 400 })
   }
 
+  for (let i = 0; i < entries.length; i++) {
+    const placeCheck = validateSinglePlaceName(entries[i]?.place_name)
+    if (!placeCheck.valid) {
+      return NextResponse.json(
+        { error: `Mjesto #${i + 1}: ${placeCheck.error}` },
+        { status: 400 }
+      )
+    }
+  }
+
   const db = getKartaDb()
   const todayIso = new Date().toISOString().slice(0, 10)
 
@@ -89,8 +103,8 @@ export async function POST(request: NextRequest) {
       researcherEmail = existing.email
       researcherName = `${existing.first_name} ${existing.last_name}`.trim()
     } else {
-      const firstName = cleanWs(body.first_name)
-      const lastName = cleanWs(body.last_name)
+      const firstName = normalizePersonName(body.first_name)
+      const lastName = normalizePersonName(body.last_name)
       const email = cleanEmailInput(body.email)
       if (!firstName || !lastName || !email) {
         throw new Error('Ime, prezime i e-mail novog istraživača su obavezni.')
@@ -133,9 +147,9 @@ export async function POST(request: NextRequest) {
     let insertedEntries = 0
     for (const e of entries) {
       const country = cleanCountry(e.country)
-      const placeName = cleanWs(e.place_name)
+      const placeName = normalizePlaceName(e.place_name)
       if (!country || !placeName) continue
-      const parish = cleanWs(e.parish || '') || null
+      const parish = normalizeParishName(e.parish || '') || null
       const { raw: surnamesRaw, tokens } = parseSurnames(e.surnames_raw)
       const hasPin = typeof e.latitude === 'number' && typeof e.longitude === 'number'
       const status = ['ACTIVE', 'NEEDS_REVIEW', 'HIDDEN'].includes(e.status) ? e.status : 'ACTIVE'

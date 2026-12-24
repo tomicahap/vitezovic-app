@@ -2,10 +2,19 @@ import 'server-only'
 import DatabaseConstructor from 'better-sqlite3'
 import type Database from 'better-sqlite3'
 import { getKartaDbPath } from '@/lib/db-path'
+import {
+  cleanCountry,
+  normalizeHr,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
+  normalizeSurnamesRaw,
+  parseSurnames,
+} from './normalize'
 
 const SqliteDatabase = (DatabaseConstructor as any).default || DatabaseConstructor
 
-export const KARTA_SCHEMA_VERSION = 2
+export const KARTA_SCHEMA_VERSION = 3
 
 const globalForKarta = globalThis as unknown as {
   __hrdKartaDb?: Database.Database
@@ -220,6 +229,106 @@ export function ensureKartaSchema(conn: Database.Database): void {
   ensureColumn(conn, 'map_layers', 'unmappable_json', "TEXT NOT NULL DEFAULT '[]'")
   ensureColumn(conn, 'map_researchers', 'is_deceased', 'INTEGER NOT NULL DEFAULT 0')
   ensureColumn(conn, 'map_researchers', 'deceased_note', 'TEXT')
+
+  let currentVersion = 0
+  try {
+    currentVersion = Number(conn.pragma('user_version', { simple: true }) || 0)
+  } catch {}
+
+  // Idempotentna migracija v3: standardizacija velikih/malih slova, razmaka i naziva država na postojećim zapisima
+  if (currentVersion < 3) {
+    try {
+      conn.transaction(() => {
+        const resRows = conn
+          .prepare('SELECT id, first_name, last_name FROM map_researchers')
+          .all() as Array<{ id: number; first_name: string; last_name: string }>
+        const updRes = conn.prepare(
+          'UPDATE map_researchers SET first_name = ?, last_name = ? WHERE id = ?'
+        )
+        for (const r of resRows) {
+          const fn = normalizePersonName(r.first_name) || r.first_name
+          const ln = normalizePersonName(r.last_name) || r.last_name
+          if (fn !== r.first_name || ln !== r.last_name) {
+            updRes.run(fn, ln, r.id)
+          }
+        }
+
+        const entryRows = conn
+          .prepare(
+            'SELECT id, country, place_name, place_norm, geocode_query, parish, parish_norm, surnames_raw FROM map_research_entries'
+          )
+          .all() as Array<{
+          id: number
+          country: string
+          place_name: string
+          place_norm: string
+          geocode_query: string | null
+          parish: string | null
+          parish_norm: string | null
+          surnames_raw: string | null
+        }>
+        const updEntry = conn.prepare(
+          `UPDATE map_research_entries
+           SET country = ?, place_name = ?, place_norm = ?, geocode_query = ?,
+               parish = ?, parish_norm = ?, surnames_raw = ?
+           WHERE id = ?`
+        )
+        const delSurnames = conn.prepare('DELETE FROM map_entry_surnames WHERE entry_id = ?')
+        const insSurname = conn.prepare(
+          'INSERT OR IGNORE INTO map_entry_surnames (entry_id, surname_display, surname_norm) VALUES (?, ?, ?)'
+        )
+
+        for (const e of entryRows) {
+          const country = cleanCountry(e.country) || e.country
+          const placeName = normalizePlaceName(e.place_name) || e.place_name
+          const placeNorm = normalizeHr(placeName)
+          const geocodeQuery =
+            country.toLowerCase() === 'ostale zemlje' ? placeName : `${placeName}, ${country}`
+          const parish = e.parish ? normalizeParishName(e.parish) || e.parish : null
+          const parishNorm = parish ? normalizeHr(parish) : null
+          const surnamesRaw = e.surnames_raw
+            ? normalizeSurnamesRaw(e.surnames_raw) || e.surnames_raw
+            : null
+
+          if (
+            country !== e.country ||
+            placeName !== e.place_name ||
+            placeNorm !== e.place_norm ||
+            geocodeQuery !== (e.geocode_query || '') ||
+            parish !== e.parish ||
+            parishNorm !== e.parish_norm ||
+            surnamesRaw !== e.surnames_raw
+          ) {
+            updEntry.run(
+              country,
+              placeName,
+              placeNorm,
+              geocodeQuery,
+              parish,
+              parishNorm,
+              surnamesRaw,
+              e.id
+            )
+          }
+
+          if (surnamesRaw) {
+            const { tokens } = parseSurnames(surnamesRaw)
+            if (tokens.length > 0) {
+              delSurnames.run(e.id)
+              for (const t of tokens) {
+                if (t.norm && t.display) {
+                  insSurname.run(e.id, t.display, t.norm)
+                }
+              }
+            }
+          }
+        }
+      })()
+    } catch (err) {
+      console.warn('[KartaDB] Upozorenje pri migraciji v3 (standardizacija zapisa):', err)
+    }
+  }
+
   try {
     conn.pragma(`user_version = ${KARTA_SCHEMA_VERSION}`)
   } catch {}

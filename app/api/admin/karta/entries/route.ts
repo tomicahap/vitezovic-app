@@ -5,9 +5,12 @@ import {
   cleanCountry,
   cleanWs,
   normalizeHr,
+  normalizeParishName,
+  normalizePlaceName,
   parseReligions,
   parseSources,
   parseSurnames,
+  validateSinglePlaceName,
 } from '@/lib/karta/normalize'
 import { TrashService } from '@/lib/trash'
 
@@ -76,9 +79,19 @@ export async function PATCH(request: NextRequest) {
   const existing = db.prepare('SELECT * FROM map_research_entries WHERE id = ?').get(id) as any
   if (!existing) return NextResponse.json({ error: 'Upis nije pronađen.' }, { status: 404 })
 
-  const country = body.country !== undefined ? cleanCountry(body.country) : existing.country
-  const placeName = body.place_name !== undefined ? cleanWs(body.place_name) : existing.place_name
-  const parish = body.parish !== undefined ? (cleanWs(body.parish) || null) : existing.parish
+  if (
+    body.place_name !== undefined &&
+    normalizeHr(body.place_name) !== normalizeHr(existing.place_name)
+  ) {
+    const placeCheck = validateSinglePlaceName(body.place_name)
+    if (!placeCheck.valid) {
+      return NextResponse.json({ error: placeCheck.error }, { status: 400 })
+    }
+  }
+
+  const country = body.country !== undefined ? cleanCountry(body.country) : cleanCountry(existing.country)
+  const placeName = body.place_name !== undefined ? normalizePlaceName(body.place_name) : normalizePlaceName(existing.place_name)
+  const parish = body.parish !== undefined ? (normalizeParishName(body.parish) || null) : (normalizeParishName(existing.parish) || null)
   const religions = body.religions !== undefined ? parseReligions(body.religions) : JSON.parse(existing.religions_json || '[]')
   const sources = body.sources !== undefined ? parseSources(body.sources) : JSON.parse(existing.sources_json || '[]')
   const lat = body.latitude !== undefined ? (body.latitude === null || body.latitude === '' ? null : Number(body.latitude)) : existing.latitude

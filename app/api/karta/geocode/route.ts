@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest) {
   const ip = getClientIp(request)
-  const rl = checkRateLimit(`karta_geo:${ip}`, 30, 60 * 1000)
+  const rl = checkRateLimit(`karta_geo:${ip}`, 45, 60 * 1000)
   if (!rl.allowed) {
     return NextResponse.json(
       { error: `Previše upita za geokodiranje. Pokušajte za ${rl.retryAfterSec} s.` },

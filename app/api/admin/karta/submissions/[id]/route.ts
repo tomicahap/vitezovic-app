@@ -6,6 +6,9 @@ import {
   cleanEmailInput,
   cleanWs,
   normalizeHr,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
   parseReligions,
   parseSources,
   parseSurnames,
@@ -92,8 +95,8 @@ export async function POST(
         )
         .run(
           irCode,
-          cleanWs(payload.first_name),
-          cleanWs(payload.last_name),
+          normalizePersonName(payload.first_name),
+          normalizePersonName(payload.last_name),
           cleanEmailInput(payload.email),
           cleanWs(payload.phone || '') || null,
           Number(payload.start_year) || new Date().getFullYear(),
@@ -114,8 +117,8 @@ export async function POST(
       const entries: any[] = Array.isArray(payload.entries) ? payload.entries : []
       entries.forEach((e, idx) => {
         const country = cleanCountry(e.country)
-        const placeName = cleanWs(e.place_name)
-        const parish = cleanWs(e.parish || '') || null
+        const placeName = normalizePlaceName(e.place_name)
+        const parish = normalizeParishName(e.parish || '') || null
         const { raw: surnamesRaw, tokens } = parseSurnames(e.surnames_raw)
         const ov = overrides[idx]
         const lat = ov?.latitude !== undefined ? ov.latitude : (typeof e.latitude === 'number' ? e.latitude : null)
@@ -163,8 +166,8 @@ export async function POST(
              updated_at = datetime('now')
          WHERE id = ?`
       ).run(
-        cleanWs(payload.first_name) || existing.first_name,
-        cleanWs(payload.last_name) || existing.last_name,
+        normalizePersonName(payload.first_name) || existing.first_name,
+        normalizePersonName(payload.last_name) || existing.last_name,
         cleanWs(payload.phone || '') || null,
         Number(payload.start_year) || existing.start_year,
         payload.share_phone_allowed ? 1 : 0,
@@ -179,8 +182,8 @@ export async function POST(
           db.prepare("UPDATE map_research_entries SET status = 'HIDDEN', updated_at = datetime('now') WHERE id = ? AND researcher_id = ?").run(Number(e.id), resId)
         } else if (e.action === 'UPDATE' && e.id) {
           const country = cleanCountry(e.country)
-          const placeName = cleanWs(e.place_name)
-          const parish = cleanWs(e.parish || '') || null
+          const placeName = normalizePlaceName(e.place_name)
+          const parish = normalizeParishName(e.parish || '') || null
           const { raw: surnamesRaw, tokens } = parseSurnames(e.surnames_raw)
           db.prepare(
             `UPDATE map_research_entries
@@ -194,7 +197,7 @@ export async function POST(
             country,
             placeName,
             normalizeHr(placeName),
-            `${placeName}, ${country}`,
+            country.toLowerCase() === 'ostale zemlje' ? placeName : `${placeName}, ${country}`,
             parish,
             parish ? normalizeHr(parish) : null,
             JSON.stringify(parseReligions(e.religions)),
@@ -208,8 +211,8 @@ export async function POST(
           replaceEntrySurnames(db, Number(e.id), tokens)
         } else if (e.action === 'ADD') {
           const country = cleanCountry(e.country)
-          const placeName = cleanWs(e.place_name)
-          const parish = cleanWs(e.parish || '') || null
+          const placeName = normalizePlaceName(e.place_name)
+          const parish = normalizeParishName(e.parish || '') || null
           const { raw: surnamesRaw, tokens } = parseSurnames(e.surnames_raw)
           const hasPin = typeof e.latitude === 'number' && typeof e.longitude === 'number'
           const info = db
@@ -225,7 +228,7 @@ export async function POST(
               country,
               placeName,
               normalizeHr(placeName),
-              `${placeName}, ${country}`,
+              country.toLowerCase() === 'ostale zemlje' ? placeName : `${placeName}, ${country}`,
               parish,
               parish ? normalizeHr(parish) : null,
               JSON.stringify(parseReligions(e.religions)),

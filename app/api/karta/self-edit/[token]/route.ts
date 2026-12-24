@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getKartaDb } from '@/lib/karta/db'
 import { consumeActionToken, lookupActionToken } from '@/lib/karta/tokens'
-import { cleanCountry, cleanWs, parseReligions, parseSources } from '@/lib/karta/normalize'
+import {
+  cleanCountry,
+  cleanWs,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
+  normalizeSurnamesRaw,
+  parseReligions,
+  parseSources,
+  validateSinglePlaceName,
+} from '@/lib/karta/normalize'
 import { getPublicBaseUrl, isHoneypotTriggered } from '@/lib/karta/security'
 import { sendAdminNewSubmissionNotification } from '@/lib/karta/emails'
 
@@ -117,28 +127,40 @@ export async function POST(
 
     const currentYear = new Date().getFullYear()
     const startYear = Math.min(currentYear, Math.max(1940, Number(body.start_year) || researcher.start_year))
-    const cleanedEntries = Array.isArray(body.entries)
-      ? body.entries
-          .filter((e: any) => e && cleanWs(e.place_name) && cleanWs(e.country))
-          .slice(0, 80)
-          .map((e: any) => ({
-            id: e.id ? Number(e.id) : null,
-            action: e.action === 'DELETE' ? 'DELETE' : e.id ? 'UPDATE' : 'ADD',
-            country: cleanCountry(e.country),
-            place_name: cleanWs(e.place_name),
-            parish: cleanWs(e.parish || '') || null,
-            religions: parseReligions(e.religions),
-            surnames_raw: cleanWs(e.surnames_raw || '') || null,
-            sources: parseSources(e.sources || []),
-            latitude: typeof e.latitude === 'number' && Number.isFinite(e.latitude) ? e.latitude : null,
-            longitude: typeof e.longitude === 'number' && Number.isFinite(e.longitude) ? e.longitude : null,
-          }))
+    const rawEntries = Array.isArray(body.entries)
+      ? body.entries.filter((e: any) => e && cleanWs(e.place_name) && cleanWs(e.country)).slice(0, 80)
       : []
+
+    for (let i = 0; i < rawEntries.length; i++) {
+      const e = rawEntries[i]
+      if (e.action !== 'DELETE') {
+        const placeCheck = validateSinglePlaceName(e.place_name)
+        if (!placeCheck.valid) {
+          return NextResponse.json(
+            { error: `Mjesto #${i + 1}: ${placeCheck.error}` },
+            { status: 400 }
+          )
+        }
+      }
+    }
+
+    const cleanedEntries = rawEntries.map((e: any) => ({
+      id: e.id ? Number(e.id) : null,
+      action: e.action === 'DELETE' ? 'DELETE' : e.id ? 'UPDATE' : 'ADD',
+      country: cleanCountry(e.country),
+      place_name: e.action === 'DELETE' ? cleanWs(e.place_name) : normalizePlaceName(e.place_name),
+      parish: normalizeParishName(e.parish || '') || null,
+      religions: parseReligions(e.religions),
+      surnames_raw: normalizeSurnamesRaw(e.surnames_raw || '') || null,
+      sources: parseSources(e.sources || []),
+      latitude: typeof e.latitude === 'number' && Number.isFinite(e.latitude) ? e.latitude : null,
+      longitude: typeof e.longitude === 'number' && Number.isFinite(e.longitude) ? e.longitude : null,
+    }))
 
     const payload = {
       ir_code: researcher.ir_code,
-      first_name: cleanWs(body.first_name) || researcher.first_name,
-      last_name: cleanWs(body.last_name) || researcher.last_name,
+      first_name: normalizePersonName(body.first_name) || researcher.first_name,
+      last_name: normalizePersonName(body.last_name) || researcher.last_name,
       email: researcher.email,
       requested_email_change: cleanWs(body.requested_email_change || '') || null,
       phone: cleanWs(body.phone || '') || null,

@@ -5,8 +5,13 @@ import {
   cleanCountry,
   cleanEmailInput,
   cleanWs,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
+  normalizeSurnamesRaw,
   parseReligions,
   parseSources,
+  validateSinglePlaceName,
 } from '@/lib/karta/normalize'
 import {
   checkRateLimit,
@@ -96,20 +101,29 @@ export async function POST(request: NextRequest) {
     }
 
     const cleanedPhone = cleanWs(data.phone || '') || null
+    for (let i = 0; i < data.entries.length; i++) {
+      const placeCheck = validateSinglePlaceName(data.entries[i].place_name)
+      if (!placeCheck.valid) {
+        return NextResponse.json(
+          { error: `Mjesto #${i + 1}: ${placeCheck.error}` },
+          { status: 400 }
+        )
+      }
+    }
     const cleanedEntries = data.entries.map((e) => ({
       country: cleanCountry(e.country),
-      place_name: cleanWs(e.place_name),
-      parish: cleanWs(e.parish || '') || null,
+      place_name: normalizePlaceName(e.place_name),
+      parish: normalizeParishName(e.parish || '') || null,
       religions: parseReligions(e.religions),
-      surnames_raw: cleanWs(e.surnames_raw || '') || null,
+      surnames_raw: normalizeSurnamesRaw(e.surnames_raw || '') || null,
       sources: parseSources(e.sources || []),
       latitude: typeof e.latitude === 'number' && Number.isFinite(e.latitude) ? e.latitude : null,
       longitude: typeof e.longitude === 'number' && Number.isFinite(e.longitude) ? e.longitude : null,
     }))
 
     const payload = {
-      first_name: cleanWs(data.first_name),
-      last_name: cleanWs(data.last_name),
+      first_name: normalizePersonName(data.first_name),
+      last_name: normalizePersonName(data.last_name),
       email: cleanEmail,
       phone: cleanedPhone,
       start_year: data.start_year,

@@ -12,11 +12,35 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_DATA: ChangelogEntry[] = [
   {
+    version: "v24.12.2026",
+    dateLabel: "24/12/2026",
+    title: "Karta rodoslovnih istraživanja — padajući izbornik država, standardizacija upisa, kontrola jednog mjesta i automatsko lociranje na karti (shema karta.db v3)",
+    badge: "Najnovije izdanje",
+    isLatest: true,
+    changes: [
+      {
+        type: "novo",
+        text: "Padajući izbornik država za sve obrasce Karte (components/karta/karta-country-select.tsx, lib/karta/normalize.ts): ručni unos države zamijenjen je ujednačenim dropdown izbornikom s grupiranim popisom najčešćih država (Hrvatska, BiH, Slovenija, Srbija, Crna Gora, Austrija, Mađarska, Italija, Njemačka, Češka, Slovačka) i ostalih europskih i svjetskih država na hrvatskom jeziku (uz mapiranje uobičajenih skraćenica poput „hr”, „bih”, „sad”, „croatia”)."
+      },
+      {
+        type: "poboljsanje",
+        text: "Automatska standardizacija i ispravljanje svih upisa (lib/karta/normalize.ts, lib/karta/import-parser.ts, lib/karta/db.ts shema v3): imena i prezimena istraživača, države, mjesta, župe i prezimena automatski se ujednačavaju na klijentu (pri izlazu iz polja i prije slanja), na svim API rutama i pri skupnom uvozu (hrvatski pravopis malih/velikih slova, prijedlozi i kratice poput „Biograd na Moru”, „Ivanić-Grad”, „Sv. Anastazije”, „BDM od sv. Krunice”, čišćenje razmaka oko zareza i zagrada). Dodana je jednokratna idempotentna migracija karta.db v3 za usklađivanje postojećih zapisa."
+      },
+      {
+        type: "novo",
+        text: "Stroža kontrola unosa jednog mjesta po zapisu (validateSinglePlaceName u lib/karta/normalize.ts, UI obrasci i API rute): sustav prepoznaje pokušaj unosa više mjesta u jedno polje (zarez, točka-zarez, kosa crta, „&”, „+”, novi red, razmaknuta crtica, veznici „i/ili/te” izvan parova svetaca poput „Sveti Filip i Jakov” te opisne fraze poput „okolica”, „više mjesta”, „itd.”), prikazuje jasnu poruku da se za svako mjesto unosi zaseban unos uz brzi gumb „Dodaj još jedno mjesto” i blokira neispravan unos na klijentu i poslužitelju."
+      },
+      {
+        type: "poboljsanje",
+        text: "Automatsko pronalaženje upisanog mjesta na karti (components/karta/mini-pin-picker-map.tsx, app/api/karta/geocode/route.ts): nakon upisa mjesta i odabira države u svim obrascima (samoupis, samoposlužna izmjena, ručni unos i uređivanje upisa), karta s kratkom odgodom (650 ms) automatski geokodira lokaciju, postavlja pin i centrira prikaz (bez prepisivanja već postojećih pinova kod otvaranja uređivanja), uz mogućnost ručnog pomicanja pina i podignut rate-limit na 45 upita/min."
+      }
+    ]
+  },
+  {
     version: "v23.12.2026",
     dateLabel: "23/12/2026",
     title: "Novi modul „Karta rodoslovnih istraživanja” (odvojena baza karta.db, javna karta, samoupis, dvostupanjski kontakt i skupni uvoz)",
-    badge: "Najnovije izdanje",
-    isLatest: true,
+    badge: "Prethodno izdanje",
     changes: [
       {
         type: "novo",

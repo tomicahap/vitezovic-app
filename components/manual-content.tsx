@@ -780,7 +780,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
       {
         title: "Praćenje verzije i Popis promjena (/changelog)",
         description:
-          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v23.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
+          "Svaka nadogradnja sustava označena je verzijom u formatu datuma (npr. v24.12.2026) u podnožju ekrana. Klikom na oznaku verzije ili na „Popis promjena (Changelog)” otvara se kronološki pregled svih novih funkcionalnosti, poboljšanja i ispravaka."
       }
     ]
   },
@@ -826,7 +826,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
     subtitle: "Javna interaktivna karta istraživača, FamilySearch slojevi, samoupis i administracija",
     category: "rad_drustva",
     icon: Sparkles,
-    badge: "Novo u v23.12.2026",
+    badge: "Dopunjeno u v24.12.2026",
     audience: "Svi članovi",
     route: "/admin/karta",
     summary:
@@ -840,7 +840,7 @@ const MANUAL_SECTIONS: ManualSection[] = [
       {
         title: "2. Samoupis (/karta/prijava), izmjena (/karta/izmjena) i kontakt (/karta/zahtjev/[token])",
         description:
-          "Novi istraživači mogu prijaviti više mjesta s kartom i povlačivim pinom (IR oznaka dodjeljuje se tek nakon odobrenja admina). Postojeći istraživači putem e-maila primaju jednokratnu poveznicu za izmjenu (vrijedi 24 h). Posjetitelji kontaktiraju istraživače isključivo putem dvostupanjskog odobrenja gdje istraživač klikom odobrava dijeljenje samo e-maila ili e-maila i telefona."
+          "Novi istraživači mogu prijaviti više mjesta (svako mjesto kao zaseban unos — uz padajući izbornik država, automatsku standardizaciju teksta i automatsko pronalaženje upisanog mjesta na karti s povlačivim pinom; IR oznaka dodjeljuje se tek nakon odobrenja admina). Postojeći istraživači putem e-maila primaju jednokratnu poveznicu za izmjenu (vrijedi 24 h). Posjetitelji kontaktiraju istraživače isključivo putem dvostupanjskog odobrenja gdje istraživač klikom odobrava dijeljenje samo e-maila ili e-maila i telefona."
       },
       {
         title: "3. Administracija (/admin/karta, /admin/karta/unos, /admin/karta/uvoz)",
@@ -1010,7 +1010,7 @@ export function ManualContent() {
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-1">
                 <Badge className="bg-blue-600 text-white hover:bg-blue-700 font-mono text-xs">
-                  Sustav „Rodoslovac” • v23.12.2026
+                  Sustav „Rodoslovac” • v24.12.2026
                 </Badge>
                 <Badge variant="outline" className="border-amber-500/40 text-amber-800 bg-amber-50 text-xs">
                   Cjeloviti edukacijski priručnik (21 poglavlja + FAQ)
@@ -1407,14 +1407,14 @@ export function ManualContent() {
           </div>
           <Link href="/changelog" className="shrink-0 print:hidden">
             <Button size="sm" className="bg-emerald-700 hover:bg-emerald-800 text-white">
-              Pregledaj Changelog (v23.12.2026)
+              Pregledaj Changelog (v24.12.2026)
             </Button>
           </Link>
         </CardContent>
       </Card>
 
       <footer className="pt-6 border-t border-border flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-muted-foreground">
-        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v23.12.2026</p>
+        <p>© {new Date().getFullYear()} Sustav „Rodoslovac” • Hrvatsko rodoslovno društvo „Pavao Ritter Vitezović” • Verzija v24.12.2026</p>
         <div className="flex gap-5 font-medium text-blue-600">
           <span className="flex items-center gap-1">
             <Check className="h-3.5 w-3.5" /> Centralizirana baza /var/data/prv_data/db/

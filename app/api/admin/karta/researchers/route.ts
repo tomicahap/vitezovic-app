@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireKartaAdminAccess } from '@/lib/module-auth-server'
 import { getKartaDb } from '@/lib/karta/db'
 import { DatabaseService } from '@/lib/database'
-import { cleanEmailInput, cleanWs } from '@/lib/karta/normalize'
+import { cleanEmailInput, cleanWs, normalizePersonName } from '@/lib/karta/normalize'
 import { TrashService } from '@/lib/trash'
 
 export const dynamic = 'force-dynamic'
@@ -206,8 +206,8 @@ export async function PATCH(request: NextRequest) {
            admin_note = ?, updated_at = datetime('now')
        WHERE id = ?`
     ).run(
-      cleanWs(body.first_name ?? existing.first_name),
-      cleanWs(body.last_name ?? existing.last_name),
+      normalizePersonName(body.first_name ?? existing.first_name),
+      normalizePersonName(body.last_name ?? existing.last_name),
       nextEmail,
       cleanWs(body.phone ?? existing.phone ?? '') || null,
       startYear,

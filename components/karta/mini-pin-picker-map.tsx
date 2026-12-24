@@ -1,20 +1,47 @@
 "use client"
 
-import React, { useEffect, useRef, useState } from "react"
+import React, { useCallback, useEffect, useRef, useState } from "react"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 import { Loader2, MapPin, Search, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { cleanCountry, cleanWs, normalizePlaceName } from "@/lib/karta/normalize"
 
 interface MiniPinPickerMapProps {
   latitude: number | null
   longitude: number | null
   searchQuery?: string
+  placeName?: string
+  country?: string
+  autoLocate?: boolean
+  placeInvalid?: boolean
   onChange: (lat: number | null, lng: number | null) => void
   height?: number
 }
 
 const DEFAULT_CENTER: [number, number] = [45.1, 15.8]
+
+function normQueryKey(q: string): string {
+  return cleanWs(q).toLocaleLowerCase("hr-HR")
+}
+
+function buildEffectiveQuery(placeName?: string, country?: string, searchQuery?: string): {
+  query: string
+  placeOnly: string
+} {
+  if (placeName !== undefined) {
+    const cleanPlace = normalizePlaceName(placeName)
+    const cleanCountryVal = cleanCountry(country || "")
+    if (!cleanPlace) return { query: "", placeOnly: "" }
+    const query =
+      cleanCountryVal && cleanCountryVal.toLowerCase() !== "ostale zemlje"
+        ? `${cleanPlace}, ${cleanCountryVal}`
+        : cleanPlace
+    return { query, placeOnly: cleanPlace }
+  }
+  const sq = cleanWs(searchQuery || "")
+  return { query: sq, placeOnly: sq }
+}
 
 function createPinIcon() {
   return L.divIcon({
@@ -29,6 +56,10 @@ export default function MiniPinPickerMap({
   latitude,
   longitude,
   searchQuery,
+  placeName,
+  country,
+  autoLocate = false,
+  placeInvalid = false,
   onChange,
   height = 220,
 }: MiniPinPickerMapProps) {
@@ -38,8 +69,26 @@ export default function MiniPinPickerMap({
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
 
+  const { query: effectiveQuery, placeOnly } = buildEffectiveQuery(placeName, country, searchQuery)
+  const effectiveQueryKey = normQueryKey(effectiveQuery)
+  const effectiveQueryKeyRef = useRef(effectiveQueryKey)
+  effectiveQueryKeyRef.current = effectiveQueryKey
+
+  const initializedRef = useRef(false)
+  const lastLocatedQueryRef = useRef("")
+  const abortRef = useRef<AbortController | null>(null)
+
   const [searching, setSearching] = useState(false)
+  const [searchStatus, setSearchStatus] = useState<"idle" | "ok" | "not_found" | "error">("idle")
   const [searchMessage, setSearchMessage] = useState<string | null>(null)
+
+  // Na prvom mountu, ako pin već postoji, zapamti trenutni upit kako ga autoLocate ne bi prepisao
+  if (!initializedRef.current) {
+    initializedRef.current = true
+    if (latitude !== null && longitude !== null && effectiveQueryKey) {
+      lastLocatedQueryRef.current = effectiveQueryKey
+    }
+  }
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
@@ -61,6 +110,7 @@ export default function MiniPinPickerMap({
     map.on("click", (e: L.LeafletMouseEvent) => {
       const lat = Math.round(e.latlng.lat * 1e7) / 1e7
       const lng = Math.round(e.latlng.lng * 1e7) / 1e7
+      lastLocatedQueryRef.current = effectiveQueryKeyRef.current
       onChangeRef.current(lat, lng)
     })
 
@@ -68,6 +118,7 @@ export default function MiniPinPickerMap({
     setTimeout(() => map.invalidateSize(), 150)
 
     return () => {
+      abortRef.current?.abort()
       map.remove()
       mapRef.current = null
       markerRef.current = null
@@ -86,6 +137,7 @@ export default function MiniPinPickerMap({
         }).addTo(map)
         m.on("dragend", () => {
           const pos = m.getLatLng()
+          lastLocatedQueryRef.current = effectiveQueryKeyRef.current
           onChangeRef.current(
             Math.round(pos.lat * 1e7) / 1e7,
             Math.round(pos.lng * 1e7) / 1e7
@@ -102,45 +154,115 @@ export default function MiniPinPickerMap({
     }
   }, [latitude, longitude])
 
-  const handleFindOnMap = async () => {
-    const q = String(searchQuery || "").trim()
+  const executeGeocode = useCallback(async (q: string, isAuto: boolean) => {
+    const key = normQueryKey(q)
     if (q.length < 2) {
-      setSearchMessage("Prvo upišite naziv mjesta i državu.")
+      if (!isAuto) {
+        setSearchStatus("error")
+        setSearchMessage("Prvo upišite naziv mjesta i odaberite državu.")
+      }
       return
     }
+
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
     setSearching(true)
-    setSearchMessage(null)
+    setSearchStatus("idle")
+    setSearchMessage(isAuto ? `Tražim mjesto „${q}” na karti…` : null)
     try {
-      const res = await fetch(`/api/karta/geocode?q=${encodeURIComponent(q)}`)
+      const res = await fetch(`/api/karta/geocode?q=${encodeURIComponent(q)}`, {
+        signal: controller.signal,
+      })
       const data = await res.json()
+      if (controller.signal.aborted) return
+
       if (!res.ok) {
+        setSearchStatus("error")
         setSearchMessage(data?.error || "Greška pri traženju lokacije.")
         return
       }
+      lastLocatedQueryRef.current = key
       if (data.status === "OK" && data.latitude !== null && data.longitude !== null) {
-        onChange(Number(data.latitude), Number(data.longitude))
-        setSearchMessage(`Pronađeno: ${data.displayName || q} (pin možete ručno povući).`)
+        onChangeRef.current(Number(data.latitude), Number(data.longitude))
+        setSearchStatus("ok")
+        setSearchMessage(
+          isAuto
+            ? `Automatski pronađeno: ${data.displayName || q} (pin možete ručno povući).`
+            : `Pronađeno: ${data.displayName || q} (pin možete ručno povući).`
+        )
       } else {
-        setSearchMessage("Lokacija nije pronađena automatski — kliknite na kartu za ručni odabir.")
+        setSearchStatus("not_found")
+        setSearchMessage(
+          isAuto
+            ? `Mjesto „${q}” nije automatski pronađeno — kliknite na kartu za ručni odabir pina.`
+            : "Lokacija nije pronađena automatski — kliknite na kartu za ručni odabir."
+        )
       }
-    } catch {
+    } catch (err: any) {
+      if (err?.name === "AbortError") return
+      setSearchStatus("error")
       setSearchMessage("Greška pri spajanju na geokoder.")
     } finally {
-      setSearching(false)
+      if (!controller.signal.aborted) {
+        setSearching(false)
+      }
     }
+  }, [])
+
+  // Automatsko lociranje upisanog mjesta uz debounce
+  useEffect(() => {
+    if (!autoLocate) return
+    if (placeInvalid) {
+      abortRef.current?.abort()
+      setSearching(false)
+      setSearchStatus("idle")
+      setSearchMessage(null)
+      return
+    }
+    if (placeOnly.length < 2 || !effectiveQueryKey) {
+      return
+    }
+    if (effectiveQueryKey === lastLocatedQueryRef.current) {
+      return
+    }
+
+    const timer = setTimeout(() => {
+      executeGeocode(effectiveQuery, true)
+    }, 650)
+
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [autoLocate, placeInvalid, placeOnly, effectiveQuery, effectiveQueryKey, executeGeocode])
+
+  const handleFindOnMap = async () => {
+    if (placeInvalid) {
+      setSearchStatus("error")
+      setSearchMessage("Prvo ispravite polje „Mjesto” tako da sadrži samo jedan naziv mjesta.")
+      return
+    }
+    await executeGeocode(effectiveQuery, false)
   }
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <MapPin className="h-3.5 w-3.5 text-[#0288D1]" />
-          {latitude !== null && longitude !== null ? (
+          {searching ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0288D1]" />
+          ) : (
+            <MapPin className="h-3.5 w-3.5 text-[#0288D1]" />
+          )}
+          {searching ? (
+            <span className="text-[#1E3A5F] font-medium">Tražim mjesto na karti…</span>
+          ) : latitude !== null && longitude !== null ? (
             <span className="font-mono text-[11px] text-foreground">
               {latitude.toFixed(6)}, {longitude.toFixed(6)}
             </span>
           ) : (
-            <span>Kliknite na kartu ili potražite mjesto za postavljanje pina</span>
+            <span>Upišite mjesto za automatsko lociranje ili kliknite na kartu</span>
           )}
         </div>
         <div className="flex items-center gap-1.5">
@@ -164,7 +286,10 @@ export default function MiniPinPickerMap({
               type="button"
               size="sm"
               variant="outline"
-              onClick={() => onChange(null, null)}
+              onClick={() => {
+                lastLocatedQueryRef.current = effectiveQueryKeyRef.current
+                onChange(null, null)
+              }}
               className="h-8 px-2 text-xs border-red-200 text-red-700 hover:bg-red-50"
               title="Ukloni pin"
             >
@@ -181,7 +306,19 @@ export default function MiniPinPickerMap({
       />
 
       {searchMessage && (
-        <p className="text-[11px] text-muted-foreground">{searchMessage}</p>
+        <p
+          className={`text-[11px] ${
+            searchStatus === "ok"
+              ? "text-emerald-700 font-medium"
+              : searchStatus === "not_found"
+                ? "text-amber-700"
+                : searchStatus === "error"
+                  ? "text-red-700"
+                  : "text-muted-foreground"
+          }`}
+        >
+          {searchMessage}
+        </p>
       )}
     </div>
   )

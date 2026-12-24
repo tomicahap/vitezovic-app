@@ -11,7 +11,18 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { SaveActionButton } from "@/components/ui/action-bar"
-import { KARTA_RELIGION_OPTIONS, KARTA_SOURCE_OPTIONS } from "@/lib/karta/normalize"
+import {
+  KARTA_RELIGION_OPTIONS,
+  KARTA_SOURCE_OPTIONS,
+  SINGLE_PLACE_ERROR_MESSAGE,
+  cleanCountry,
+  normalizeParishName,
+  normalizePersonName,
+  normalizePlaceName,
+  normalizeSurnamesRaw,
+  validateSinglePlaceName,
+} from "@/lib/karta/normalize"
+import { KartaCountrySelect } from "./karta-country-select"
 
 const MiniPinPickerMap = dynamic(() => import("./mini-pin-picker-map"), { ssr: false })
 
@@ -97,6 +108,17 @@ export function AdminKartaSingleEntry() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    const invalidIdx = entries.findIndex((en) => !validateSinglePlaceName(en.place_name).valid)
+    if (invalidIdx !== -1) {
+      toast.error(`Mjesto #${invalidIdx + 1}: ${SINGLE_PLACE_ERROR_MESSAGE}`)
+      return
+    }
+    const normFirst = mode === "new" ? normalizePersonName(firstName) : firstName
+    const normLast = mode === "new" ? normalizePersonName(lastName) : lastName
+    if (mode === "new") {
+      setFirstName(normFirst)
+      setLastName(normLast)
+    }
     setSaving(true)
     try {
       const res = await fetch("/api/admin/karta/single-entry", {
@@ -105,15 +127,21 @@ export function AdminKartaSingleEntry() {
         body: JSON.stringify({
           mode,
           researcher_id: selectedRes?.id,
-          first_name: firstName,
-          last_name: lastName,
+          first_name: normFirst,
+          last_name: normLast,
           email,
           phone,
           start_year: Number(startYear),
           share_phone_allowed: sharePhoneAllowed,
           admin_note: adminNote,
           send_email: sendEmail,
-          entries: entries.map(({ key: _k, ...rest }) => rest),
+          entries: entries.map(({ key: _k, ...rest }) => ({
+            ...rest,
+            country: cleanCountry(rest.country),
+            place_name: normalizePlaceName(rest.place_name),
+            parish: normalizeParishName(rest.parish),
+            surnames_raw: normalizeSurnamesRaw(rest.surnames_raw),
+          })),
         }),
       })
       const d = await res.json()
@@ -221,8 +249,24 @@ export function AdminKartaSingleEntry() {
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 gap-4">
-                <div className="space-y-1"><Label>Ime *</Label><Input required value={firstName} onChange={(e) => setFirstName(e.target.value)} /></div>
-                <div className="space-y-1"><Label>Prezime *</Label><Input required value={lastName} onChange={(e) => setLastName(e.target.value)} /></div>
+                <div className="space-y-1">
+                  <Label>Ime *</Label>
+                  <Input
+                    required
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    onBlur={() => setFirstName((v) => normalizePersonName(v))}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Prezime *</Label>
+                  <Input
+                    required
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    onBlur={() => setLastName((v) => normalizePersonName(v))}
+                  />
+                </div>
                 <div className="space-y-1"><Label>E-mail *</Label><Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
                 <div className="space-y-1"><Label>Telefon</Label><Input value={phone} onChange={(e) => setPhone(e.target.value)} /></div>
                 <div className="space-y-1"><Label>Godina početka *</Label><Input type="number" min={1940} max={new Date().getFullYear()} value={startYear} onChange={(e) => setStartYear(e.target.value)} /></div>
@@ -246,7 +290,9 @@ export function AdminKartaSingleEntry() {
           </Button>
         </div>
 
-        {entries.map((en, i) => (
+        {entries.map((en, i) => {
+          const placeCheck = validateSinglePlaceName(en.place_name)
+          return (
           <Card key={en.key} className="bg-white">
             <CardHeader className="py-2.5 px-5 bg-[#FBF9F6] border-b border-border/60 flex flex-row items-center justify-between space-y-0">
               <span className="text-xs font-bold">Mjesto #{i + 1}</span>
@@ -258,9 +304,56 @@ export function AdminKartaSingleEntry() {
             </CardHeader>
             <CardContent className="p-5 space-y-4">
               <div className="grid sm:grid-cols-4 gap-3">
-                <div className="space-y-1"><Label className="text-xs">Država *</Label><Input required value={en.country} onChange={(e) => updateEntry(en.key, { country: e.target.value })} /></div>
-                <div className="space-y-1"><Label className="text-xs">Mjesto *</Label><Input required value={en.place_name} onChange={(e) => updateEntry(en.key, { place_name: e.target.value })} /></div>
-                <div className="space-y-1"><Label className="text-xs">Župa</Label><Input value={en.parish} onChange={(e) => updateEntry(en.key, { parish: e.target.value })} /></div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Država *</Label>
+                  <KartaCountrySelect
+                    required
+                    value={en.country}
+                    onChange={(val) => updateEntry(en.key, { country: val })}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Mjesto *</Label>
+                  <Input
+                    required
+                    value={en.place_name}
+                    onChange={(e) => updateEntry(en.key, { place_name: e.target.value })}
+                    onBlur={() => {
+                      if (validateSinglePlaceName(en.place_name).valid) {
+                        updateEntry(en.key, { place_name: normalizePlaceName(en.place_name) })
+                      }
+                    }}
+                    className={!placeCheck.valid ? "border-red-500 focus-visible:ring-red-500" : undefined}
+                  />
+                  {placeCheck.valid ? (
+                    <p className="text-[11px] text-muted-foreground">Unesite samo jedno mjesto po unosu.</p>
+                  ) : (
+                    <div className="rounded-lg border border-red-300 bg-red-50 p-2 text-[11px] text-red-800 space-y-1.5">
+                      <div className="flex items-start gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-red-600" />
+                        <span>{placeCheck.error}</span>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 rounded-full border-red-300 bg-white text-red-800 hover:bg-red-100 text-[11px] px-2.5"
+                        onClick={() => setEntries((p) => [...p, emptyEntry()])}
+                      >
+                        <Plus className="h-3 w-3 mr-1" />
+                        Dodaj još jedno mjesto
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Župa</Label>
+                  <Input
+                    value={en.parish}
+                    onChange={(e) => updateEntry(en.key, { parish: e.target.value })}
+                    onBlur={() => updateEntry(en.key, { parish: normalizeParishName(en.parish) })}
+                  />
+                </div>
                 <div className="space-y-1">
                   <Label className="text-xs">Status</Label>
                   <select value={en.status} onChange={(e) => updateEntry(en.key, { status: e.target.value as any })} className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs">
@@ -270,7 +363,14 @@ export function AdminKartaSingleEntry() {
                   </select>
                 </div>
               </div>
-              <div className="space-y-1"><Label className="text-xs">Prezimena</Label><Input value={en.surnames_raw} onChange={(e) => updateEntry(en.key, { surnames_raw: e.target.value })} /></div>
+              <div className="space-y-1">
+                <Label className="text-xs">Prezimena</Label>
+                <Input
+                  value={en.surnames_raw}
+                  onChange={(e) => updateEntry(en.key, { surnames_raw: e.target.value })}
+                  onBlur={() => updateEntry(en.key, { surnames_raw: normalizeSurnamesRaw(en.surnames_raw) })}
+                />
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {KARTA_RELIGION_OPTIONS.map((rel) => (
                   <label key={rel} className={`rounded-full border px-2.5 py-0.5 text-[11px] cursor-pointer ${en.religions.includes(rel) ? "bg-[#1E3A5F] text-white border-[#CEA369]" : "bg-[#FBF9F6]"}`}>
@@ -290,12 +390,16 @@ export function AdminKartaSingleEntry() {
               <MiniPinPickerMap
                 latitude={en.latitude}
                 longitude={en.longitude}
-                searchQuery={`${en.place_name}, ${en.country}`}
+                placeName={en.place_name}
+                country={en.country}
+                autoLocate={true}
+                placeInvalid={!placeCheck.valid}
                 onChange={(lat, lng) => updateEntry(en.key, { latitude: lat, longitude: lng })}
               />
             </CardContent>
           </Card>
-        ))}
+          )
+        })}
 
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FBF9F6] border-2 border-border rounded-2xl p-4">
           <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
